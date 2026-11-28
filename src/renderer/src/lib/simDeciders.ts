@@ -80,7 +80,7 @@ function simSnapshot(seat: SimSeat, hs: HandState): SpotSnapshot {
   }))
   return {
     seats: hs.seats.map((s, i) => ({
-      idx: i, position: s.position, isHero: s.id === seat.id, level: Math.max(1, Math.min(3, s.tier || 2)), human: false,
+      idx: i, position: s.position, isHero: s.id === seat.id, level: Math.max(1, Math.min(3, s.tier || 2)), human: false, levelKnown: true,
       dealt: s.inHand, folded: s.folded, allIn: s.allIn, stack: s.stack, bet: s.bet,
     })),
     dealerIdx: hs.buttonIdx, phase: hs.street, board: hs.board, pot: totalPot(hs), currentBet: hs.currentBet, bb: hs.bb,

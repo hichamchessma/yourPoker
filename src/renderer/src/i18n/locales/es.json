@@ -831,6 +831,8 @@
     "szValueBet": "apuesta por valor (~{{frac}} bote, {{amt}})",
     "szSemiBluff": "semifarol (~1/2 bote, {{amt}})",
     "szCheckPotControl": "pasa (control del bote)",
+    "multiwayProtect": "Bote contra {{n}} rivales en un board lleno de proyectos: apuesto ~½ bote por valor/protección — pasar daría carta gratis a todos esos proyectos.",
+    "vsRecValue": "Probables recreativos en la mano (limp, stack corto): pagan amplio, el valor/protección rinde.",
     "szCheckToRaiser": "PASO — dejo la iniciativa al agresor",
     "initiativeCheckShove": "Fuera de posición contra el agresor (SPR {{spr}}): paso para que apueste sus faroles y manos peores, y voy all-in sobre su apuesta.",
     "initiativeCheckCall": "Fuera de posición contra el agresor (SPR {{spr}}): paso para que apueste sus faroles y manos peores, y pago.",

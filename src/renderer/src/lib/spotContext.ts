@@ -59,6 +59,8 @@ export function isAggroAction(a: PfAction & { isHero?: boolean }, deadAllIn: Set
 // ── Snapshot: the raw table state at the hero's decision ────────────────────────
 export interface SpotSeat {
   idx: number; position: string; isHero: boolean; level: number; human: boolean
+  /** The level is KNOWN (visible profiles, or the hero tagged him) — else it's a guess. */
+  levelKnown: boolean
   dealt: boolean        // in THIS hand (had cards; not sitting out / eliminated)
   folded: boolean; allIn: boolean
   stack: number         // chips still behind
@@ -70,6 +72,8 @@ export interface SpotSnapshot {
   actions: HistoryAction[]   // this hand's actions BEFORE the decision (incl. street events)
   icmTighten: number         // tournament ICM factor frozen for the hand (1 = none)
   live?: boolean             // "live" table dynamic (the bots limp / call wide — see preflopProbs)
+  /** Seats that limp a lot this SESSION (hidden tables: a recreational tell). */
+  frequentLimpers?: number[]
 }
 
 // Live table → snapshot. Takes the GamePage seat shape structurally (no import of the page).
@@ -82,15 +86,18 @@ export function liveSnapshot(g: {
   hiddenProfiles?: boolean; live?: boolean
   /** …unless the hero tagged him (manual note → level 1 recreational / 2 tight reg / 3 aggro reg). */
   readLevels?: Record<number, number>
+  frequentLimpers?: number[]
 }): SpotSnapshot {
   return {
     seats: g.seats.map(s => ({
       idx: s.idx, position: s.position, isHero: s.isHero, level: g.hiddenProfiles ? (g.readLevels?.[s.idx] ?? 2) : s.level ?? 2, human: !s.isHero && s.seatType === 'human',
+      levelKnown: !g.hiddenProfiles || g.readLevels?.[s.idx] !== undefined,
       dealt: !s.isSittingOut && !s.isEliminated && (s.holeCards[0] !== null || s.holeCards[1] !== null),
       folded: s.isFolded, allIn: s.isAllIn, stack: s.stack, bet: s.bet,
     })),
     dealerIdx: g.dealerIdx, phase: g.phase, board: g.community.filter(Boolean) as Card[],
     pot: g.pot, currentBet: g.currentBet, bb: g.bb, actions: g.actions, icmTighten: g.icmTighten ?? 1, live: !!g.live,
+    frequentLimpers: g.frequentLimpers,
   }
 }
 
@@ -131,6 +138,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
       const stack = p.startStack - (committed[p.idx] ?? 0)
       return {
         idx: p.idx, position: p.position, isHero: p.isHero, level: record.hiddenProfiles ? (record.readLevels?.[p.idx] ?? 2) : p.level ?? 2, human: !p.isHero && p.seatType === 'human',
+        levelKnown: !record.hiddenProfiles || record.readLevels?.[p.idx] !== undefined,
         dealt: p.holeCards[0] !== null || p.holeCards[1] !== null,
         // a blind/bet that took the whole stack is all-in too (no ALL-IN label on it)
         folded: folded.has(p.idx), allIn: allIn.has(p.idx) || (stack <= 0 && (committed[p.idx] ?? 0) > 0),
@@ -139,7 +147,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
     }),
     dealerIdx, phase: act.phase, board: boardAt(record.board, act.phase),
     pot, currentBet, bb: record.bb, actions: record.actions.slice(0, actionIdx), icmTighten: record.icmTighten ?? 1,
-    live: record.tableStyle === 'live',
+    live: record.tableStyle === 'live', frequentLimpers: record.frequentLimpers,
   }
 }
 
@@ -164,6 +172,11 @@ export interface SpotContext {
   aggression: number; barrels: number; aggressors: number; villainTier?: VillainTier
   cappedRange: boolean; callPressure: number; donkLead: boolean; facingRaise: boolean
   villainLoose: boolean
+  /** At least one live opponent is (probably) a recreational: known level 1, or — when the
+   *  profiles are hidden and untagged — he limped this hand, started it on ≤25 BB, or limps
+   *  a lot this session. Seats in `recSeats`. */
+  likelyRecreational: boolean
+  recSeats: number[]
   /** The opponent who holds the INITIATIVE (last aggressor) acts AFTER the hero postflop. */
   villainHasInitiative: boolean
   /** Bot level (1 Amateur · 2 Pro · 3 Expert) of the opponent the decision is about. */
@@ -286,6 +299,27 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const callPressure = Math.min(0.85, calledStreets * 0.25 + (multiway ? 0.15 : 0))
   // EXPLOIT: every live opponent is a tier-1 loose-passive "station".
   const villainLoose = villains.length > 0 && villains.every(x => x.level <= 1)
+  // RECREATIONAL READ. Chips each seat put in this hand (→ the stack it started with) and
+  // who limped (called the blind before any raise) — the classic live recreational tells.
+  const committed: Record<number, number> = {}, lastAmt: Record<number, number> = {}
+  const limpedSeats = new Set<number>()
+  let curPhase: Phase | '' = '', lTop = bb, lRaised = false
+  for (const a of actions) {
+    if (a.seatIdx < 0) continue
+    if (a.phase !== curPhase) { curPhase = a.phase; for (const k in lastAmt) lastAmt[k] = 0 }
+    if (a.actionType !== 'FOLD' && a.actionType !== 'CHECK') {
+      committed[a.seatIdx] = (committed[a.seatIdx] ?? 0) + Math.max(0, a.amount - (lastAmt[a.seatIdx] ?? 0))
+      lastAmt[a.seatIdx] = a.amount
+    }
+    if (a.phase === 'preflop' && a.actionType !== 'SB' && a.actionType !== 'BB') {
+      if (a.amount > lTop + 1e-6 && a.actionType !== 'CALL') { lTop = a.amount; lRaised = true }
+      else if (a.actionType === 'CALL' && !lRaised) limpedSeats.add(a.seatIdx)
+    }
+  }
+  const freq = new Set(s.frequentLimpers ?? [])
+  const recSeats = villains.filter(v => v.levelKnown
+    ? v.level <= 1
+    : limpedSeats.has(v.idx) || (bb > 0 && (v.stack + (committed[v.idx] ?? 0)) / bb <= 25) || freq.has(v.idx)).map(v => v.idx)
   // INITIATIVE: who made the last aggressive move (a genuine preflop raise, or a postflop
   // bet/raise — the hero's own included). If it's a live opponent who acts AFTER the
   // hero, betting into him gives up the bluffs he'd have fired: check to the raiser.
@@ -312,7 +346,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     heroBet: hero.bet, currentBet, minRaise, callersAfterRaise, limpers,
     numAllIn, raiserBehindJam, jam, icmTighten: s.icmTighten,
     aggression, barrels, aggressors, villainTier, cappedRange, callPressure, donkLead, facingRaise,
-    villainLoose, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
+    villainLoose, likelyRecreational: recSeats.length > 0, recSeats, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
     villainRanges, oppOrder, iters: COACH_ITERS,
   }
 }
@@ -385,6 +419,7 @@ export function coachPostflopAdvice(c: SpotContext, hole: Card[]): Advice {
     villainTier: c.villainTier, villainLoose: c.villainLoose, aggressors: c.aggressors, cappedRange: c.cappedRange,
     callPressure: c.callPressure, donkLead: c.donkLead, facingRaise: c.facingRaise, notClosing: c.notClosing,
     villainHasInitiative: c.villainHasInitiative, villainLevel: c.villainLevel, pre: preRangesOf(c),
+    likelyRecreational: c.likelyRecreational,
     iters: c.iters,
   })
 }

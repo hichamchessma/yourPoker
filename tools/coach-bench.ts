@@ -461,6 +461,51 @@ console.log('N. Sizing exact (squeeze, all-in, iso, postflop) + pastilles:')
 }
 function nKeys2(r: any): number { return Object.keys(r ?? {}).length }
 
+// ════ O. PROTECTION MULTIWAY SUR BOARD HUMIDE + LECTURE DES RÉCRÉATIFS ════
+console.log('O. Protection multiway / récréatifs probables:')
+{
+  const AO = (hole: any, board: any, o: any = {}) => getPostflopAdvice({ hole, board, pot: 1000, toCall: 0, heroStack: 4000, effStack: 4000,
+    opponents: o.opp ?? 3, inPosition: true, aggression: 0, barrels: 0, bb: 50, likelyRecreational: o.rec } as any)
+  const qq = AO(H('QsQd'), BD('Kh 6h 4c 7c'))
+  console.log(`   QQ à 4 sur K♥6♥4♣7♣, checké : ${qq.action} ${bf(qq).toFixed(2)} (équité ${(qq.equity * 100).toFixed(0)}%)`)
+  t(qq.action === 'BET' && bf(qq) >= 0.45 && bf(qq) <= 0.55, 'QQ multiway sur board à deux tirages couleur, checké → BET value/protection ~½ pot')
+  t(AO(H('QsQd'), BD('Kh 6h 4c 7c'), { opp: 2 }).action === 'BET', '… aussi à 3 joueurs')
+  t(AO(H('QsQd'), BD('Kh 8c 2d'), { opp: 3 }).action === 'CHECK', 'board SEC multiway (pas de tirages) → pas de mise forcée')
+  t(AO(H('2s2d'), BD('Kh 6h 4c 7c'), { opp: 3 }).action === 'CHECK', 'petite paire dominée (sans tirage) → pas de « protection »')
+
+  // ── lecture des récréatifs sur une table masquée (Marrakech) ──
+  const P = (idx: number, pos: string, isHero: boolean, hole: string, start = 2000) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: start, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop') =>
+    ({ phase, seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  // UTG limpe, héros BTN relance QQ, SB / BB / UTG paient ; flop K♥6♥4♣ et turn 7♣ checkés jusqu au héros.
+  const rec = (read?: any) => ({
+    id: 30, handNum: 30, date: new Date(), sb: 25, bb: 50, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    hiddenProfiles: true, readLevels: read, tableStyle: 'live', board: BD('Kh 6h 4c 7c 2s'),
+    players: [P(0, 'BTN', true, 'QsQd'), P(1, 'SB', false, 'Ah5h'), P(2, 'BB', false, '8c7d', 1000), P(3, 'UTG', false, 'Tc9c'), P(4, 'HJ', false, '3d2d'), P(5, 'CO', false, 'Jd4s')],
+    actions: [ac(1, 'SB', 25, 25), ac(2, 'BB', 50, 75), ac(-1, 'PREFLOP', 0, 75), ac(3, 'CALL', 50, 125), ac(4, 'FOLD', 0, 125), ac(5, 'FOLD', 0, 125),
+      ac(0, 'RAISE', 250, 375), ac(1, 'CALL', 250, 600), ac(2, 'CALL', 250, 800), ac(3, 'CALL', 250, 1000),
+      ac(-1, 'FLOP', 0, 1000, 'flop'), ac(1, 'CHECK', 0, 1000, 'flop'), ac(2, 'CHECK', 0, 1000, 'flop'), ac(3, 'CHECK', 0, 1000, 'flop'), ac(0, 'CHECK', 0, 1000, 'flop'),
+      ac(-1, 'TURN', 0, 1000, 'turn'), ac(1, 'CHECK', 0, 1000, 'turn'), ac(2, 'CHECK', 0, 1000, 'turn'), ac(3, 'CHECK', 0, 1000, 'turn'), ac(0, 'BET', 500, 1500, 'turn')],
+  }) as any
+  const cx = buildSpotContext(snapshotFromRecord(rec(), 19)!)!
+  t(cx.likelyRecreational && cx.recSeats.includes(3), 'profils masqués, sans pastille : le limper (UTG) est lu « récréatif probable »')
+  t(cx.recSeats.includes(2) && !cx.recSeats.includes(1), '… ainsi que le joueur parti à 20 BB (BB) ; pas le SB à 40 BB qui n a pas limpé')
+  const cxTagged = buildSpotContext(snapshotFromRecord(rec({ 3: 2, 2: 2 }), 19)!)!
+  t(!cxTagged.recSeats.includes(3) && !cxTagged.recSeats.includes(2), 'une pastille posée (jaune = Reg) prime sur la déduction')
+  const advRec = coachPostflopAdvice(cx, H('QsQd'))
+  t(advRec.action === 'BET' && bf(advRec) >= 0.45 && bf(advRec) <= 0.55, 'contexte réel : QQ à 4, checké au turn humide → BET ~½ pot (value/protection)')
+  const seat = (idx: number, pos: string, isHero: boolean, hole: string, stack: number, o: any = {}) =>
+    ({ idx, position: pos, isHero, level: 2, seatType: isHero ? 'human' : 'bot', isSittingOut: false, isEliminated: false, holeCards: H(hole), isFolded: !!o.folded, isAllIn: false, stack, bet: 0 })
+  const liveCx = buildSpotContext(liveSnapshot({
+    seats: [seat(0, 'BTN', true, 'QsQd', 1750), seat(1, 'SB', false, 'Ah5h', 1750), seat(2, 'BB', false, '8c7d', 750), seat(3, 'UTG', false, 'Tc9c', 1750),
+      seat(4, 'HJ', false, '3d2d', 2000, { folded: true }), seat(5, 'CO', false, 'Jd4s', 2000, { folded: true })],
+    dealerIdx: 0, phase: 'turn', community: [...BD('Kh 6h 4c 7c'), null], pot: 1000, currentBet: 0, bb: 50,
+    actions: rec().actions.slice(0, 19), icmTighten: 1, hiddenProfiles: true, live: true,
+  }))!
+  t(JSON.stringify(liveCx) === JSON.stringify(cx), 'PARITÉ lecture des récréatifs : contexte live = contexte rejoué')
+}
+
 console.log('\n' + '═'.repeat(52))
 console.log(fail.length === 0 ? `✅ ${n} INVARIANTS — TOUS PASSENT` : `⚠️  ${fail.length}/${n} ÉCHEC(S):\n  - ` + fail.join('\n  - '))
 if (fail.length) process.exit(1)

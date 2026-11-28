@@ -505,6 +505,7 @@ export function getPostflopAdvice(input: {
   villainHasInitiative?: boolean  // the last aggressor is an opponent who acts AFTER the hero → check to the raiser
   villainLevel?: number    // bot level of the opponent the decision is about (1 Amateur · 2 Pro · 3 Expert)
   pre?: PreRanges          // each opponent's own preflop range (equity model)
+  likelyRecreational?: boolean  // a (probable) recreational is in the pot — wide caller → value / protection pays
 }): Advice {
   const { hole, board, pot, opponents, inPosition } = input
   // You can NEVER call more than your remaining stack. Facing a bet bigger than your
@@ -800,6 +801,20 @@ export function getPostflopAdvice(input: {
     // early when in position (or the hand is genuinely strong).
     const thinValueVsCapped = !!input.cappedRange && isOnePair && !isStrongValue && effPair !== 'top'
       && (board.length >= 5 ? eq >= 0.60 : (eq >= 0.70 && (inPosition || eq >= 0.82)))
+    // MULTIWAY PROTECTION on a DRAW-HEAVY board: 3+ players, checked to us, a strong one-pair
+    // (overpair / top pair / an over-pocket under one big card, e.g. QQ on K-6-4-7) that is
+    // still AHEAD of its fair share — but two flush draws (or connected cards) are out there.
+    // Checking hands a free card to 3-4 drawing ranges; a ~½-pot bet charges them all (and
+    // recreationals call it wide). Not for a dominated pair, nor on a completed danger board.
+    // an over-pocket under ONE big card (QQ on K-7-6-4): above every board card but the top one
+    const bDesc = board.map(c => RV[c.rank]).sort((x, y) => y - x)
+    const strongUnderTop = hole[0].rank === hole[1].rank && RV[hole[0].rank] > (bDesc[1] ?? 0) && RV[hole[0].rank] < bDesc[0]
+    const suitPairsB = Object.values(suitCntB).filter(n => n === 2).length
+    const drawHeavy = board.length < 5 && (suitPairsB >= 2 || straightPossibleB)
+    const recBonus = input.likelyRecreational ? 0.05 : 0.1
+    const multiwayProtect = Math.max(1, opponents) >= 2 && isOnePair && !playsBoard && drawHeavy && !dangerKind
+      && (effPair === 'overpair' || effPair === 'top' || strongUnderTop)
+      && eq >= 1 / (Math.max(1, opponents) + 1) + recBonus
     // PROTECTION / equity-denial bet: a VULNERABLE made pair (2nd/weak) that is still
     // the LIKELY BEST hand vs a capped range — above its fair share of the pot (1/(n+1))
     // — but can be outdrawn (under-pairs → sets, overcards → pairs). With cards still to
@@ -844,9 +859,13 @@ export function getPostflopAdvice(input: {
       const plan = eq >= 0.45 && spr <= 2.5 ? 'cadv.initiativeCheckShove' : eq >= 0.3 ? 'cadv.initiativeCheckCall' : 'cadv.initiativeCheckFold'
       reasons.push(tt(plan, { spr: spr.toFixed(1), eq: pct(eq) }))
       confidence = 'moyenne'
-    } else if (isStrongValue || (isOnePair && effPair === 'top' && eq >= 0.6) || thinValueVsCapped || protectionBet || protectVsDraw) {
+    } else if (isStrongValue || (isOnePair && effPair === 'top' && eq >= (input.likelyRecreational ? 0.55 : 0.6)) || thinValueVsCapped || protectionBet || protectVsDraw || multiwayProtect) {
       action = 'BET'
-      if (protectionBet) {
+      if (multiwayProtect && !isStrongValue) {
+        sizingText = tt('cadv.szProtectionHalf', { amt: money(round(pot * 0.5)) }); betFrac = 0.5
+        reasons.push(tt('cadv.multiwayProtect', { n: Math.max(1, opponents) }))
+        if (input.likelyRecreational) reasons.push(tt('cadv.vsRecValue'))
+      } else if (protectionBet) {
         sizingText = tt('cadv.szProtectionHalf', { amt: money(round(pot * 0.5)) }); betFrac = 0.5
         reasons.push(tt('cadv.protectionBet'))
       } else if (protectVsDraw) {

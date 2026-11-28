@@ -831,6 +831,8 @@
     "szValueBet": "mise pour la valeur (~{{frac}} pot, {{amt}})",
     "szSemiBluff": "semi-bluff (~½ pot, {{amt}})",
     "szCheckPotControl": "checke (contrôle du pot)",
+    "multiwayProtect": "Pot à {{n}} adversaires sur un board plein de tirages : je mise ~½ pot en value/protection — checker offrirait une carte gratuite à tous ces tirages.",
+    "vsRecValue": "Des récréatifs probables dans le coup (limp, petit tapis) : ils paient large, la value/protection rapporte.",
     "szCheckToRaiser": "CHECK — je laisse l'initiative à l'agresseur",
     "initiativeCheckShove": "Hors de position face à l'agresseur (SPR {{spr}}) : je checke pour le laisser miser ses bluffs et ses mains moins fortes, puis je fais tapis sur sa mise.",
     "initiativeCheckCall": "Hors de position face à l'agresseur (SPR {{spr}}) : je checke pour le laisser miser ses bluffs et ses mains moins fortes, puis je paie.",

@@ -34,6 +34,8 @@ export interface HandHistoryRecord {
   /** On a hidden-profile table: the hero's notes on each player at the end of the hand
    *  (seat idx → read level 1 recreational / 2 tight reg / 3 aggro reg). */
   readLevels?: Record<number, number>
+  /** Seats flagged as frequent limpers this session when the hand was dealt (recreational tell). */
+  frequentLimpers?: number[]
   /** Table dynamic the bots played with ("live" = Marrakech-style low-stakes live game). */
   tableStyle?: 'live'
 }

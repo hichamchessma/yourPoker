@@ -564,6 +564,10 @@ export default function GamePage(): JSX.Element {
   // screen edges, so the docks fold into the free top corners (menu + "tools") and only
   // unfold on demand.
   const [dockOpen, setDockOpen] = useState(false)
+  // Session limp tracking (hidden tables): a seat that limps ≥35% of its hands (≥4 seen) reads
+  // as a recreational. Frozen for the hand being played so the replay judges with the same list.
+  const limpStatsRef = useRef<Record<number, { hands: number; limps: number }>>({})
+  const handFreqLimpersRef = useRef<number[]>([])
   const [playerTags, setPlayerTags] = useState<Record<number, PlayerTag>>({})
   const playerTagsRef = useRef(playerTags)
   const cycleTag = (idx: number): void => setPlayerTags(prev => {
@@ -876,9 +880,27 @@ export default function GamePage(): JSX.Element {
       icmTighten: handIcmRef.current.icm,
       hiddenProfiles: cfg.hideProfiles || undefined,
       readLevels: cfg.hideProfiles ? tagLevels(playerTagsRef.current) : undefined,
+      frequentLimpers: handFreqLimpersRef.current.length ? handFreqLimpersRef.current : undefined,
       tableStyle: cfg.tableStyle,
     }
     handHistoryRef.current = [...handHistoryRef.current, record]
+    // Update the session limp stats with this hand, for the NEXT hand's read.
+    {
+      let top = bbAmt, raised = false
+      const limped = new Set<number>()
+      for (const a of record.actions) {
+        if (a.phase !== 'preflop' || a.seatIdx < 0 || a.actionType === 'SB' || a.actionType === 'BB') continue
+        if (a.amount > top + 1e-6 && a.actionType !== 'CALL') { top = a.amount; raised = true }
+        else if (a.actionType === 'CALL' && !raised) limped.add(a.seatIdx)
+      }
+      record.players.forEach(p => {
+        if (p.isHero || (p.holeCards[0] === null && p.holeCards[1] === null)) return
+        const st = limpStatsRef.current[p.idx] ?? { hands: 0, limps: 0 }
+        limpStatsRef.current[p.idx] = { hands: st.hands + 1, limps: st.limps + (limped.has(p.idx) ? 1 : 0) }
+      })
+      handFreqLimpersRef.current = Object.entries(limpStatsRef.current)
+        .filter(([, st]) => st.hands >= 4 && st.limps / st.hands >= 0.35).map(([k]) => Number(k))
+    }
     setHandHistory(handHistoryRef.current)
     currentHandActionsRef.current = []
     // Tournament: if the hero just busted (freezeout), finish the tournament with
@@ -2680,6 +2702,7 @@ export default function GamePage(): JSX.Element {
     seats: st.seats, dealerIdx: st.dealerIdx, phase: st.phase, community: st.community,
     pot: st.pot, currentBet: st.currentBet, bb: bbAmt, actions: currentHandActionsRef.current, icmTighten,
     hiddenProfiles: !!cfg.hideProfiles, live: cfg.tableStyle === 'live', readLevels: tagLevels(playerTags),
+    frequentLimpers: handFreqLimpersRef.current,
   }))
   const spot = hero ? spotFor(gs) : null
   const canCheck = isHeroTurn && gs.currentBet === (hero?.bet ?? 0)

@@ -831,6 +831,8 @@
     "szValueBet": "bet for value (~{{frac}} pot, {{amt}})",
     "szSemiBluff": "semi-bluff (~1/2 pot, {{amt}})",
     "szCheckPotControl": "check (pot control)",
+    "multiwayProtect": "Pot against {{n}} opponents on a draw-heavy board: I bet ~½ pot for value/protection — checking would give every one of those draws a free card.",
+    "vsRecValue": "Likely recreationals in the pot (limp, short stack): they call wide, value/protection pays.",
     "szCheckToRaiser": "CHECK — leave the initiative to the aggressor",
     "initiativeCheckShove": "Out of position vs the aggressor (SPR {{spr}}): I check so they bet their bluffs and weaker hands, then I shove over their bet.",
     "initiativeCheckCall": "Out of position vs the aggressor (SPR {{spr}}): I check so they bet their bluffs and weaker hands, then I call.",
