@@ -8,7 +8,9 @@
 // Assertions use clear-cut hands (not razor-edge equities) so Monte-Carlo noise can't
 // flake them. A failing line prints "❌ <reason>". Green = no behavioural regression.
 import { getPostflopAdvice, buildEquityReasoning } from '../src/renderer/src/lib/postflopAdvisor'
-import { buildRangeMap } from '../src/renderer/src/lib/preflopRanges'
+import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
+import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
+import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { applyAction, initRange, madeStrength, hasStrongDraw } from '../src/renderer/src/lib/rangeEstimator'
 
 const C = (r: string, s: string) => ({ rank: r, suit: s })
@@ -187,6 +189,85 @@ console.log("J. Coherence bots <-> estimateur:")
   // personne n est cense faire face a un tapis de 100bb) ne doit PAS vider la range,
   // sinon la heatmap devient blanche et tout ce qui avait ete appris est perdu.
   t(width(callRange(100, 100)) > 0, "observation inexplicable -> range preservee (heatmap jamais blanche)")
+}
+
+// ════ K. 4-BET / 5-BET + CONTEXTE UNIFIÉ (live ⇄ replay) ════
+console.log('K. vs 4-bet / 5-bet tapis + parité contexte:')
+{
+  // ── branche vs-4bet selon la profondeur ──
+  const v4 = (eff: number, pos = 'BTN', heroIP?: boolean, icm = 1) => buildRangeMap('vs4bet', pos, undefined, { effBB: eff, heroIP, icmTighten: icm })
+  t(v4(30).get('QQ') === '4bet', 'QQ vs 4-bet à 30bb → 5-bet TAPIS (push/fold, pas de flat)')
+  t(v4(30).get('AKo') === '4bet' && v4(30).get('JJ') === 'fold', '30bb : AKo tapis, JJ fold')
+  t(![...v4(35).values()].includes('call'), '≤40bb : aucun flat-call')
+  t(v4(60).get('QQ') === '4bet' && v4(60).get('AKs') === '4bet', '60bb : QQ+ / AKs en 5-bet tapis')
+  t(v4(60, 'BTN', true).get('AKo') === 'call' && v4(60, 'SB', false).get('AKo') === 'fold', '60bb : AKo call IP, fold OOP')
+  t(v4(100).get('QQ') === 'call', 'QQ vs 4-bet à 100bb en BTN → CALL')
+  t(v4(100).get('KK') === '4bet' && v4(100).get('AKs') === '4bet', '100bb : KK+ / AKs en 5-bet tapis')
+  t(v4(100, 'BTN', true).get('AKo') === 'call' && v4(100, 'BB', false).get('AKo') === 'fold', '100bb : AKo call seulement IP')
+  t(v4(30, 'BTN', true, 0.75).get('QQ') === 'fold' && v4(30, 'BTN', true, 0.75).get('KK') === '4bet', 'ICM forte : QQ sort du tapis, KK reste')
+  t(isFiveBetJam({ scenario: 'vs4bet' }, '4bet') && !isFiveBetJam({ scenario: 'vs3bet' }, '4bet'), 'le "4bet" vs un 4-bet = 5-bet ALL-IN (auto-play)')
+
+  // ── face à un 5-bet TAPIS sans lecture du jammeur : KK+ seulement ──
+  const j5 = buildJamCallMap(100, 1, 1, false, { raiseLevel: 4 })
+  t(j5.get('KK') === 'call' && j5.get('QQ') === 'fold' && j5.get('AKs') === 'fold', '5-bet tapis 100bb (générique) → KK+ seulement')
+
+  // ── une main réelle : BTN héros open / SB 3-bet / héros 4-bet / SB 5-bet TAPIS 100bb ──
+  const P = (idx: number, pos: string, isHero: boolean, hole: string, level = 2) =>
+    ({ idx, name: isHero ? 'Hero' : 'Bot' + idx, isHero, position: pos, startStack: 1000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level, seatType: isHero ? 'human' : 'bot' })
+  const act = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop', heroIdx = 0) =>
+    ({ phase, seatIdx, name: seatIdx === heroIdx ? 'Hero' : 'Bot' + seatIdx, isHero: seatIdx === heroIdx, actionType, amount, potAfter })
+  const jamHand = (hero: string, heroMove: string) => ({
+    id: 1, handNum: 1, date: new Date(), sb: 5, bb: 10, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: [null, null, null, null, null],
+    players: [P(0, 'BTN', true, hero), P(1, 'SB', false, 'AhAd'), P(2, 'BB', false, '7c2d'), P(3, 'UTG', false, '8c3d'), P(4, 'HJ', false, '9c4d'), P(5, 'CO', false, 'Tc5d')],
+    actions: [act(1, 'SB', 5, 5), act(2, 'BB', 10, 15), act(-1, 'PREFLOP', 0, 15), act(3, 'FOLD', 0, 15), act(4, 'FOLD', 0, 15), act(5, 'FOLD', 0, 15),
+      act(0, 'RAISE', 25, 40), act(1, 'RAISE', 90, 125), act(2, 'FOLD', 0, 125), act(0, 'RAISE', 210, 310), act(1, 'ALL-IN', 1000, 1220),
+      act(0, heroMove, heroMove === 'CALL' ? 1000 : 0, 1220)],
+  }) as any
+  const recQQ = jamHand('QsQd', 'CALL')
+  const ctxRec = buildSpotContext(snapshotFromRecord(recQQ, 11)!)!
+  console.log(`   5-bet tapis: scénario ${ctxRec.scenario}, niveau ${ctxRec.jam.raiseLevel}, cote ${(ctxRec.potOdds * 100).toFixed(0)}%`)
+  t(ctxRec.scenario === 'vs4bet' && ctxRec.numAllIn === 1 && ctxRec.jam.raiseLevel === 4, 'le 5-bet tapis est reconnu (vs4bet, 1 tapis, niveau 4)')
+  t(ctxRec.jam.jammer?.priorRaises === 3, 'le jammeur faisait face à 3 relances (comptage des bots)')
+  const jm = coachPreflopMap(ctxRec)
+  t(jm.get('QQ') === 'fold', 'QQ face à un 5-bet tapis de bot à 100bb → FOLD (range réelle AA-KK)')
+  t(jm.get('AKs') === 'fold' && jm.get('KK') === 'fold', 'AKs et KK fold aussi vs AA-KK')
+  t(jm.get('AA') === 'call', 'AA paie le 5-bet tapis')
+  t(critiqueHeroMove(recQQ, 11)?.verdict === 'mistake', 'Juge mon coup : payer QQ = erreur')
+  t(critiqueHeroMove(jamHand('AsAc', 'CALL'), 11)?.verdict === 'good', 'Juge mon coup : payer AA = bon')
+
+  // ── PARITÉ : le contexte live (état de table) = le contexte rejoué (record) ──
+  const seat = (idx: number, pos: string, isHero: boolean, hole: string, stack: number, bet: number, o: any = {}) =>
+    ({ idx, position: pos, isHero, level: o.level ?? 2, isSittingOut: false, isEliminated: false, holeCards: H(hole), isFolded: !!o.folded, isAllIn: !!o.allIn, stack, bet })
+  const liveJam = buildSpotContext(liveSnapshot({
+    seats: [seat(0, 'BTN', true, 'QsQd', 790, 210), seat(1, 'SB', false, 'AhAd', 0, 1000, { allIn: true }), seat(2, 'BB', false, '7c2d', 990, 10, { folded: true }),
+      seat(3, 'UTG', false, '8c3d', 1000, 0, { folded: true }), seat(4, 'HJ', false, '9c4d', 1000, 0, { folded: true }), seat(5, 'CO', false, 'Tc5d', 1000, 0, { folded: true })],
+    dealerIdx: 0, phase: 'preflop', community: [null, null, null, null, null], pot: 1220, currentBet: 1000, bb: 10,
+    actions: recQQ.actions.slice(0, 11), icmTighten: 1,
+  }))!
+  t(JSON.stringify(liveJam) === JSON.stringify(ctxRec), 'PARITÉ préflop : contexte live = contexte rejoué (5-bet tapis)')
+
+  // Postflop multiway : héros CO relance, BTN + BB paient ; flop : BB mise, BTN encore derrière.
+  const board = BD('Kh 8c 3d 2s 9h')
+  const postRec = {
+    id: 2, handNum: 2, date: new Date(), sb: 5, bb: 10, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 0.8,
+    board,
+    players: [P(0, 'BTN', false, 'JcTc', 1), P(1, 'SB', false, '7c2d'), P(2, 'BB', false, 'Kd9s', 1), P(3, 'UTG', false, '8d3c'), P(4, 'HJ', false, '6c4d'), P(5, 'CO', true, 'AhKs')],
+    actions: [act(1, 'SB', 5, 5, 'preflop', 5), act(2, 'BB', 10, 15, 'preflop', 5), act(-1, 'PREFLOP', 0, 15, 'preflop', 5), act(3, 'FOLD', 0, 15, 'preflop', 5), act(4, 'FOLD', 0, 15, 'preflop', 5),
+      act(5, 'RAISE', 25, 40, 'preflop', 5), act(0, 'CALL', 25, 65, 'preflop', 5), act(1, 'FOLD', 0, 65, 'preflop', 5), act(2, 'CALL', 25, 80, 'preflop', 5),
+      act(-1, 'FLOP', 0, 80, 'flop', 5), act(2, 'BET', 40, 120, 'flop', 5), act(5, 'CALL', 40, 160, 'flop', 5)],
+  } as any
+  const ctxPostRec = buildSpotContext(snapshotFromRecord(postRec, 11)!)!
+  const livePost = buildSpotContext(liveSnapshot({
+    seats: [seat(0, 'BTN', false, 'JcTc', 975, 0, { level: 1 }), seat(1, 'SB', false, '7c2d', 995, 0, { folded: true }), seat(2, 'BB', false, 'Kd9s', 935, 40, { level: 1 }),
+      seat(3, 'UTG', false, '8d3c', 1000, 0, { folded: true }), seat(4, 'HJ', false, '6c4d', 1000, 0, { folded: true }), seat(5, 'CO', true, 'AhKs', 975, 0)],
+    dealerIdx: 0, phase: 'flop', community: [...board.slice(0, 3), null, null], pot: 120, currentBet: 40, bb: 10,
+    actions: postRec.actions.slice(0, 11), icmTighten: 0.8,
+  }))!
+  t(JSON.stringify(livePost) === JSON.stringify(ctxPostRec), 'PARITÉ postflop : contexte live = contexte rejoué (multiway, ICM, lecture loose)')
+  t(ctxPostRec.inPosition === false, 'CO face au BTN = HORS de position (vrai ordre, plus un label)')
+  t(ctxPostRec.notClosing === true && ctxPostRec.villainLoose === true && ctxPostRec.icmTighten === 0.8, 'sandwich + lecture loose + ICM de la main relus du record')
+  t(ctxPostRec.iters === 1800 && ctxRec.iters === 1800, 'même budget Monte-Carlo partout (1800)')
 }
 
 console.log('\n' + '═'.repeat(52))

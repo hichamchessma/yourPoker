@@ -2,10 +2,11 @@ import { useMemo, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import {
-  GRID_RANKS, buildRangeMap, buildJamCallMap, handKeyFromCards, cellKey,
+  GRID_RANKS, handKeyFromCards, cellKey, FIVE_BET_LABEL,
   ACTION_LABEL, SCENARIO_LABEL, type Scenario, type RangeAction,
 } from '../lib/preflopRanges'
-import { getPostflopAdvice, monteCarloEquity, buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning, type VillainTier } from '../lib/postflopAdvisor'
+import { monteCarloEquity, buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
+import { coachPreflopMap, coachPostflopAdvice, type SpotContext } from '../lib/spotContext'
 import { useIsPro } from '../lib/entitlements'
 import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
@@ -44,47 +45,15 @@ interface UnifiedAdvice {
 }
 
 export default function RangeAssistant({
-  card1, card2, position, scenario, activePlayers, playersBehind,
-  board, pot, toCall, heroStack, effStack, inPosition, aggression, barrels, bb,
-  raiseToBB, multiway, numCallers = 0, vsOpenerPos, reRaiseRatio, threeBettorIP, numAllIn = 0,
-  raiserBehindJam = false, aggressors, cappedRange, callPressure, donkLead, facingRaise, notClosing,
-  icmTighten = 1, icmPressure = 0, actionRecap, onClose, villainTier, villainLoose = false, heroOpened = false,
+  spot, card1, card2, icmPressure = 0, actionRecap, onClose,
   embedded = false, representedView = null, representedMeta = null, onCollapse, fitScale = 1,
 }: {
+  /** The spot, derived ONCE by spotContext — the same object feeds "Suivre le coach" and
+   *  the replay verdict, so the panel can never disagree with them. */
+  spot: SpotContext
   card1: Card | null
   card2: Card | null
-  position: string
-  scenario: Scenario | 'postflop'
-  activePlayers: number
-  playersBehind: number
-  board: Card[]
-  pot: number
-  toCall: number
-  heroStack: number
-  effStack: number
-  inPosition: boolean
-  aggression: number
-  barrels: number
-  bb: number
-  raiseToBB: number
-  multiway: boolean
-  numCallers?: number
-  vsOpenerPos?: string
-  reRaiseRatio?: number
-  threeBettorIP?: boolean
-  numAllIn?: number
-  raiserBehindJam?: boolean
-  aggressors?: number
-  cappedRange?: boolean
-  callPressure?: number
-  donkLead?: boolean
-  facingRaise?: boolean
-  notClosing?: boolean
-  icmTighten?: number
   icmPressure?: number
-  villainTier?: VillainTier
-  villainLoose?: boolean
-  heroOpened?: boolean
   actionRecap: string[]
   onClose: () => void
   embedded?: boolean
@@ -96,17 +65,20 @@ export default function RangeAssistant({
   representedMeta?: { move: string; effect: string } | null
 }) {
   const { t, i18n } = useTranslation()
+  const {
+    position, scenario, activePlayers, board, pot, toCall, inPosition,
+    raiseToBB, multiway, numAllIn, reRaiseRatio, closingAction, effBB,
+  } = spot
+  const heroOpened = spot.heroRaisedPre
+  const potOddsPre = spot.potOdds
   const isPro = useIsPro()
   const isPreflop = scenario !== 'postflop'
   const heroKey = card1 && card2 ? handKeyFromCards(card1, card2) : null
-  const effBB = bb > 0 ? effStack / bb : 100
   // Facing an all-in jam (one or more) → call-off range, not the normal flat range.
   const vsJam = isPreflop && numAllIn >= 1
-  const potOddsPre = toCall > 0 ? toCall / (pot + toCall) : 0
-  const closingAction = playersBehind === 0 // BB last to act preflop
-  const rangeMap = !isPreflop ? null
-    : vsJam ? buildJamCallMap(effBB, numAllIn, icmTighten, raiserBehindJam)
-    : buildRangeMap(scenario as Scenario, position, playersBehind, { effBB, raiseToBB, multiway, numCallers, vsOpenerPos, reRaiseRatio, threeBettorIP, icmTighten, closingAction, potOdds: potOddsPre })
+  const rangeMap = !isPreflop ? null : coachPreflopMap(spot)
+  // vs a 4-bet, the "4bet" cell is a 5-bet ALL-IN (label + sizing say so).
+  const fiveBet = scenario === 'vs4bet' && !vsJam
   const heroChartAction: RangeAction | null = rangeMap && heroKey ? rangeMap.get(heroKey) ?? 'fold' : null
   // Re-shove (3-bet jam) zone: 14-25bb facing an open/squeeze, the chart marks jam
   // hands as 'raise' (not '3bet') → a 'raise' here means an ALL-IN re-shove, not an open.
@@ -116,6 +88,8 @@ export default function RangeAssistant({
   const formatLabel = activePlayers <= 2 ? t('coach.headsUp') : t('coach.activePlayers', { n: activePlayers })
 
   const boardSig = board.map(c => c.rank + c.suit).join('')
+  // Every input of the advice lives in `spot` → its content is the memo key.
+  const spotSig = JSON.stringify(spot)
   const opponents = Math.max(1, activePlayers - 1)
 
   // Unified advice — preflop (chart action + raw equity) or postflop (full sim).
@@ -131,7 +105,7 @@ export default function RangeAssistant({
       const sizingText = chart === 'fold' ? t('padv.szFold')
         : chart === 'call' ? (vsJam ? t('padv.szCallJam') : t('padv.szCall'))
         : chart === '3bet' ? (shortStack ? t('padv.szAllin') : t('padv.sz3bet'))
-        : chart === '4bet' ? t('padv.sz4bet')
+        : chart === '4bet' ? (fiveBet ? t('padv.szAllin') : t('padv.sz4bet'))
         : reshove ? t('padv.szReshove')
         : shortStack ? t('padv.szAllin') : t('padv.szOpen')
       const situationLabel = vsJam
@@ -174,19 +148,19 @@ export default function RangeAssistant({
         raiseToBB, vsJam, effBB, inPosition, reshove, heroRaised: heroOpened,
       }) : undefined
       return {
-        actionText: reshove ? t('padv.reshoveAction') : ACTION_LABEL[chart], color: ACTION_COLOR[chart].bg, sizingText,
+        actionText: reshove ? t('padv.reshoveAction') : fiveBet && chart === '4bet' ? FIVE_BET_LABEL : ACTION_LABEL[chart], color: ACTION_COLOR[chart].bg, sizingText,
         equity, potOdds, madeHand: heroKey ?? '—', draws: [], strongDraw: false, reasons, story,
         confidence: chart === 'fold' && equity < 0.35 ? 'haute' : (chart === 'raise' || chart === '3bet') && equity > 0.55 ? 'haute' : 'moyenne',
       }
     }
     if (board.length < 3) return null
-    const a = getPostflopAdvice({ hole: [card1, card2], board, pot, toCall, heroStack, effStack, opponents, inPosition, aggression, barrels, bb, villainTier, villainLoose, aggressors, cappedRange, callPressure, donkLead, facingRaise, notClosing })
+    const a = coachPostflopAdvice(spot, [card1, card2])
     return { actionText: a.action, color: ADVICE_COLOR[a.action], sizingText: a.sizingText, equity: a.equity, potOdds: a.potOdds, madeHand: a.madeHand, draws: a.draws, strongDraw: a.strongDraw, reasons: a.reasons, confidence: a.confidence, facePlan: a.facePlan, proPlan: a.proPlan, story: a.story, outs: a.outs }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // i18n.language: the reasons/sizing/madeHand are built with t() INSIDE this memo,
     // so they must rebuild when the language changes (otherwise the coach panel stays
     // frozen in the previous language while the chrome around it switches).
-  }, [i18n.language, isPreflop, scenario, heroKey, boardSig, pot, toCall, activePlayers, inPosition, position, aggression, barrels, effStack, numAllIn, raiserBehindJam, raiseToBB, reRaiseRatio, icmTighten, icmPressure, closingAction, potOddsPre, villainTier, villainLoose, aggressors, cappedRange, callPressure])
+  }, [i18n.language, heroKey, spotSig, icmPressure])
 
   // "How a pro reasons about the price" — POSTFLOP only. Pre-flop the decision is a
   // RANGE call (domination / realizability), not a pot-odds one: a hand can clear the
@@ -429,7 +403,7 @@ export default function RangeAssistant({
                       {t('coach.icmBanner', { n: Math.round(icmPressure * 100) })}
                     </p>
                   )}
-                  {rangeMap && <RangeGrid rangeMap={rangeMap} heroKey={heroKey} legend={preLegend} isReshove={isReshove} />}
+                  {rangeMap && <RangeGrid rangeMap={rangeMap} heroKey={heroKey} legend={preLegend} isReshove={isReshove} fiveBet={fiveBet} />}
                 </>
               ) : representedView && (
                 <>
@@ -480,7 +454,7 @@ export default function RangeAssistant({
               : t('coach.representedRange')}
           </p>
           {isPreflop && rangeMap
-            ? <RangeGrid rangeMap={rangeMap} heroKey={heroKey} legend={preLegend} isReshove={isReshove} compact />
+            ? <RangeGrid rangeMap={rangeMap} heroKey={heroKey} legend={preLegend} isReshove={isReshove} fiveBet={fiveBet} compact />
             : representedView && (
               <RangeHeatmap view={representedView} move={representedMeta?.move ?? '—'} effect={representedMeta?.effect ?? ''}
                 name={t('coach.youRepresented')} heroKey={heroKey} width={246} />
@@ -515,9 +489,10 @@ export default function RangeAssistant({
 
 // The 13×13 pre-flop range grid + its legend. Reused by the full panel and the compact
 // intro card (smaller cells when `compact`).
-function RangeGrid({ rangeMap, heroKey, legend, isReshove, compact }: {
-  rangeMap: Map<string, RangeAction>; heroKey?: string | null; legend: RangeAction[]; isReshove?: boolean; compact?: boolean
+function RangeGrid({ rangeMap, heroKey, legend, isReshove, fiveBet, compact }: {
+  rangeMap: Map<string, RangeAction>; heroKey?: string | null; legend: RangeAction[]; isReshove?: boolean; fiveBet?: boolean; compact?: boolean
 }) {
+  const label = (a: RangeAction) => fiveBet && a === '4bet' ? FIVE_BET_LABEL : ACTION_LABEL[a]
   const { t } = useTranslation()
   const fs = compact ? 7 : 9
   return (
@@ -529,7 +504,7 @@ function RangeGrid({ rangeMap, heroKey, legend, isReshove, compact }: {
           const c = ACTION_COLOR[action]
           const isHero = key === heroKey
           return (
-            <div key={`${i}-${j}`} title={`${key} — ${ACTION_LABEL[action]}`}
+            <div key={`${i}-${j}`} title={`${key} — ${label(action)}`}
               className="relative flex items-center justify-center rounded-[3px] select-none"
               style={{
                 aspectRatio: '1', fontSize: fs, fontWeight: 700, background: c.bg, color: c.fg,
@@ -547,7 +522,7 @@ function RangeGrid({ rangeMap, heroKey, legend, isReshove, compact }: {
         {legend.map(a => (
           <div key={a} className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm" style={{ background: ACTION_COLOR[a].bg }} />
-            <span className="text-[9px] text-white/55 font-bold uppercase tracking-wide">{isReshove && a === 'raise' ? t('coach.reshoveLabel') : ACTION_LABEL[a]}</span>
+            <span className="text-[9px] text-white/55 font-bold uppercase tracking-wide">{isReshove && a === 'raise' ? t('coach.reshoveLabel') : label(a)}</span>
           </div>
         ))}
       </div>

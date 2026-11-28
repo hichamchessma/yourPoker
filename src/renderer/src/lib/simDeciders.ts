@@ -124,6 +124,7 @@ function coachDecision(seat: SimSeat, hs: HandState): SimDecision {
     if (chart === 'call') return toCall <= 0 ? { action: 'check' } : { action: 'call' }
     if (effBB <= 13 || vsJam) return { action: 'allin' }
     if (chart === 'raise' && (scenario === 'vsopen' || scenario === 'squeeze')) return { action: 'allin' } // re-shove zone
+    if (chart === '4bet' && scenario === 'vs4bet') return { action: 'allin' } // a 5-bet is all-in, never a 2.3× raise
     let to: number
     if (chart === '3bet') to = Math.round(hs.currentBet * 3)
     else if (chart === '4bet') to = Math.round(hs.currentBet * 2.3)

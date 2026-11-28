@@ -31,7 +31,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
-| **Coach** (56) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur** | `npm run bench:coach` |
+| **Coach** (79) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay** | `npm run bench:coach` |
 | **Moteur** (57) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture** | `npm run bench:engine` |
 
 Un banc échoué **sort en code 1** et liste les invariants cassés. Les assertions utilisent des mains
@@ -54,6 +54,11 @@ franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Mon
 - **`src/renderer/src/lib/handTypes.ts`** — vocabulaire partagé de l'historique (`Card`, `Phase`,
   `HandHistoryRecord`, `SessionEval`, `LeakKind`…). **Types purs** : les stores et les pages importent
   d'ici, jamais de `GamePage`.
+- **`src/renderer/src/lib/spotContext.ts`** — LE contexte d'un spot du héros (`buildSpotContext`, à partir de
+  `liveSnapshot` (table live) ou `snapshotFromRecord` (main enregistrée)) + les deux points d'entrée du coach
+  `coachPreflopMap` / `coachPostflopAdvice`. Panneau coach, « Suivre le coach », « Juge mon coup » et rapport de
+  session passent TOUS par là (même `inPosition` réel, ICM figé par main, `villainLoose`, `COACH_ITERS`) : **ne
+  re-dérive jamais ces entrées ailleurs**, le banc vérifie la parité live ⇄ replay.
 - **`src/renderer/src/lib/handCritique.ts`** — rejeu PUR d'une main enregistrée : `computeStepState`,
   `reconstructRanges`, `critiqueHeroMove` (le verdict « 👁 Juge mon coup ») et `evaluateSession`
   (le rapport de perf). Utilise le MÊME `getPostflopAdvice` que le coach live → les deux ne peuvent

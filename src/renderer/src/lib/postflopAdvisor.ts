@@ -167,6 +167,31 @@ export function computeOuts(hole: Card[], board: Card[]): OutCard[] {
 // ── Range-aware Monte-Carlo equity ───────────────────────────────────────────
 function fullDeck(): Card[] { return SUITS.flatMap(s => RANKS.map(r => ({ rank: r, suit: s }))) }
 
+// All-in equity of `hole` vs ONE opponent drawn from a WEIGHTED list of exact combos
+// (e.g. the hands a bot actually 5-bet jams), board run out to the river. Combos that
+// collide with the hero's cards are dropped (card removal). Deterministic per input.
+export function equityVsCombos(hole: Card[], combos: { cards: [Card, Card]; w: number }[], iters = 700): number {
+  const used = new Set(hole.map(c => c.rank + c.suit))
+  const live = combos.filter(c => c.w > 0 && !used.has(c.cards[0].rank + c.cards[0].suit) && !used.has(c.cards[1].rank + c.cards[1].suit))
+  const totW = live.reduce((a, c) => a + c.w, 0)
+  if (!live.length || totW <= 0) return 1
+  const rnd = mulberry32(seedFrom(['vsCombos', hole.map(c => c.rank + c.suit).join(''), live.length, Math.round(totW * 1000), iters]))
+  const deck = fullDeck().filter(c => !used.has(c.rank + c.suit))
+  let win = 0
+  for (let it = 0; it < iters; it++) {
+    let r = rnd() * totW, k = 0
+    while (k < live.length - 1 && r >= live[k].w) { r -= live[k].w; k++ }
+    const v = live[k].cards
+    const vk = new Set([v[0].rank + v[0].suit, v[1].rank + v[1].suit])
+    const pool = deck.filter(c => !vk.has(c.rank + c.suit))
+    for (let i = 0; i < 5; i++) { const j = i + Math.floor(rnd() * (pool.length - i)); [pool[i], pool[j]] = [pool[j], pool[i]] }
+    const b = pool.slice(0, 5)
+    const h = best7(hole.concat(b)), o = best7([v[0], v[1], ...b])
+    win += h > o ? 1 : h === o ? 0.5 : 0
+  }
+  return win / iters
+}
+
 // Plain equity vs N uniformly random opponents (used preflop / aggression 0).
 export function monteCarloEquity(hole: Card[], board: Card[], opponents: number, iters = 1500): number {
   return rangeEquity(hole, board, opponents, 0, iters)
@@ -293,13 +318,23 @@ function seedFrom(parts: (string | number)[]): number {
   return h >>> 0
 }
 
+const EQ_CACHE = new Map<string, number>()
 export function rangeEquity(hole: Card[], board: Card[], opponents: number, aggression: number, iters = 1800, tier?: VillainTier, aggressors?: number, donkLead = false, facingRaise = false): number {
   if (opponents < 1) return 1
   // Deterministic per spot → the same situation always returns the same equity.
-  const rnd = mulberry32(seedFrom([
+  const parts = [
     hole.map(c => c.rank + c.suit).join(''), board.map(c => c.rank + c.suit).join(''),
     opponents, Math.round(aggression * 100), tier ?? '', aggressors ?? -1, donkLead ? 1 : 0, facingRaise ? 1 : 0, iters,
-  ]))
+  ]
+  const ck = parts.join('|')
+  const hit = EQ_CACHE.get(ck)
+  if (hit !== undefined) return hit
+  const eq = rangeEquityRun(hole, board, opponents, aggression, iters, tier, aggressors, donkLead, facingRaise, mulberry32(seedFrom(parts)))
+  if (EQ_CACHE.size > 600) EQ_CACHE.delete(EQ_CACHE.keys().next().value as string)
+  EQ_CACHE.set(ck, eq)
+  return eq
+}
+function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggression: number, iters: number, tier: VillainTier | undefined, aggressors: number | undefined, donkLead: boolean, facingRaise: boolean, rnd: () => number): number {
   const known = new Set([...hole, ...board].map(c => c.rank + c.suit))
   const deck = fullDeck().filter(c => !known.has(c.rank + c.suit))
   const needBoard = 5 - board.length
@@ -887,7 +922,7 @@ export function buildPreflopStory(f: {
   let dec: string
   if (f.vsJam && f.chart === 'call') dec = tt('pstory.decCallJam', { key, eq: Math.round(f.eq * 100) })
   else if (f.reshove || (short && aggr && f.scenario !== 'rfi' && f.scenario !== 'iso')) dec = tt('pstory.decJam', { key })
-  else if (f.chart === '4bet') dec = tt('pstory.dec4bet', { key })
+  else if (f.chart === '4bet') dec = f.scenario === 'vs4bet' ? tt('pstory.decJam', { key }) : tt('pstory.dec4bet', { key }) // vs a 4-bet the "4bet" cell is a 5-bet jam
   else if (f.chart === '3bet') dec = f.eq < 0.5 ? tt('pstory.dec3betBluff', { key }) : tt('pstory.dec3betValue', { key })
   else if (f.chart === 'raise') dec = f.scenario === 'iso' ? tt('pstory.decIso', { key }) : tt('pstory.decOpen', { key })
   else if (f.chart === 'call' && setMineSpot) dec = tt('pstory.decSetMine', { key })

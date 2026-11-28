@@ -26,6 +26,9 @@ export interface HandHistoryRecord {
   board: (Card|null)[]; actions: HistoryAction[]
   finalPot: number; sb: number; bb: number
   heroProfit: number; winnerNames: string[]
+  /** Tournament ICM factor frozen for this hand (1 = none) — so the replay verdict
+   *  judges with the same pressure the live coach used. Absent on older records. */
+  icmTighten?: number
 }
 
 // -- Coach critique of one hero action (the "Juge mon coup" verdict) --

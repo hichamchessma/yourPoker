@@ -5,7 +5,9 @@
 // combos) form each range. Approximation of common 6-max charts, not a solver.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { rfiRange, isoRange, vsOpenChart, squeezeChart, vs3betChart, vs4betChart, pushBucket, pushFoldRange } from './preflopCharts'
+import { rfiRange, isoRange, vsOpenChart, squeezeChart, vs3betChart, pushBucket, pushFoldRange } from './preflopCharts'
+import { preflopProbs, preflopStrength, POS_BONUS } from './rangeEstimator'
+import { equityVsCombos, type Card } from './postflopAdvisor'
 
 export type RangeAction = 'raise' | '3bet' | '4bet' | 'call' | 'fold'
 export type Scenario = 'rfi' | 'iso' | 'vsopen' | 'squeeze' | 'vs3bet' | 'vs4bet'
@@ -110,6 +112,7 @@ export interface RangeOpts {
   closingAction?: boolean // hero is LAST to act preflop (BB) → can defend by price
   potOdds?: number      // toCall / (pot + toCall) — drives the closing-action defense width
   numCallers?: number   // squeeze: cold-callers already in — each extra one tightens the re-jam
+  heroIP?: boolean      // vs-4bet: hero acts AFTER the 4-bettor postflop (flats only make sense IP)
 }
 
 // Action map for every hand in the grid, for a given scenario + hero position.
@@ -220,12 +223,27 @@ export function buildRangeMap(scenario: Scenario, position: string, playersBehin
       map.set(h.key, a)
     }
   } else if (scenario === 'vs4bet') {
-    // Facing a 4-bet (after our 3-bet): jam the nuts, flat the next tier IP, fold.
-    const chart = vs4betChart(position)
-    for (const h of RANKED) {
-      const a: RangeAction = chart.value.has(h.key) ? '4bet' : chart.call.has(h.key) ? 'call' : 'fold'
-      map.set(h.key, a)
+    // Facing a 4-bet (after our 3-bet). The "4bet" cell here is a 5-BET ALL-IN. Depth
+    // decides whether a flat even exists: shallow, a call commits you anyway → jam or
+    // fold; deeper, only the very top jams and a few hands flat — and a flat needs
+    // POSITION (OOP you play a bloated, low-SPR pot without the initiative).
+    const eff = opts.effBB ?? 100
+    const ip = opts.heroIP ?? ['BTN', 'BTN/SB', 'CO'].includes(position)
+    const jam = new Set<string>(), call = new Set<string>()
+    if (eff <= 40) {
+      ;['AA', 'KK', 'QQ', 'AKs', 'AKo'].forEach(k => jam.add(k))
+    } else if (eff <= 80) {
+      ;['AA', 'KK', 'QQ', 'AKs'].forEach(k => jam.add(k))
+      if (ip) call.add('AKo')
+    } else {
+      ;['AA', 'KK', 'AKs'].forEach(k => jam.add(k))
+      call.add('QQ')                 // QQ continues either way (a tight call OOP)…
+      if (ip) call.add('AKo')        // …AKo only with position
     }
+    // ICM (bubble / pay jumps): the marginal jams and every flat go first.
+    if (icm < 0.9) { jam.delete('AKo'); call.delete('AKo') }
+    if (icm < 0.8) { jam.delete('QQ'); call.clear() }
+    for (const h of RANKED) map.set(h.key, jam.has(h.key) ? '4bet' : call.has(h.key) ? 'call' : 'fold')
   } else {
     // Reference vs-3bet chart (4-bets + bluffs + flat band). The flat band shrinks
     // with the 3-bet RATIO (small 2× = great price → keep all; big 3.5×+ → trim),
@@ -272,7 +290,56 @@ const JAM_PRIORITY = [
   '87s','A8o','Q8s','K9o','97s','J8s','76s','T7s','65s','A7o','Q9o','86s','54s','K6s','75s',
 ]
 function combosOfKey(k: string): number { return k.length === 2 ? 6 : (k[2] === 's' ? 4 : 12) }
-export function buildJamCallMap(effBB: number, numAllIn: number, icmTighten = 1, raiserBehind = false): Map<string, RangeAction> {
+// Who jammed and from which spot (filled by spotContext): lets the call-off use the
+// range that player ACTUALLY jams there instead of a generic top-x%.
+export interface JamContext {
+  raiseLevel?: number    // genuine preflop raises incl. the jam (1 open-jam, 2 3-bet jam, 3 4-bet jam, 4 5-bet jam)
+  potOdds?: number       // price of the call (capped to the hero's stack)
+  jammer?: { position: string; level: number; priorRaises: number; priceBB: number }
+}
+
+// The hands a bot jams in that spot, as exact weighted combos (the bots' own policy).
+function jammerCombos(j: NonNullable<JamContext['jammer']>): { cards: [Card, Card]; w: number }[] {
+  const tier = Math.max(1, Math.min(3, j.level || 2))
+  const posBonus = POS_BONUS[j.position] ?? 0.75
+  const out: { cards: [Card, Card]; w: number }[] = []
+  const S = ['♠', '♥', '♦', '♣'] as const
+  for (const h of RANKED) {
+    const r1 = h.key[0], r2 = h.key[1]
+    const rep1: Card = { rank: r1, suit: '♠' }, rep2: Card = { rank: r2, suit: h.key.endsWith('s') ? '♠' : '♥' }
+    const w = preflopProbs(preflopStrength(rep1, rep2), posBonus, j.priorRaises, tier, 1, j.priceBB).aggr
+    if (w <= 0) continue
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+      if (h.key.length === 2 ? b <= a : h.key.endsWith('s') ? a !== b : a === b) continue
+      out.push({ cards: [{ rank: r1, suit: S[a] }, { rank: r2, suit: S[b] }], w })
+    }
+  }
+  return out
+}
+const JAM_EQ_CACHE = new Map<string, Map<string, RangeAction>>()
+
+export function buildJamCallMap(effBB: number, numAllIn: number, icmTighten = 1, raiserBehind = false, jam: JamContext = {}): Map<string, RangeAction> {
+  // A single 4-bet+ jam (deep, the jammer faced ≥2 raises): call ONLY with the equity
+  // the price demands vs the hands that player really jams there. A generic top-3% kept
+  // QQ/AK/JJ calling a bot's AA-KK 5-bet shove (~18% / ~13% equity vs ~40% needed).
+  if (numAllIn === 1 && jam.jammer && jam.jammer.priorRaises >= 2 && jam.potOdds !== undefined && jam.potOdds > 0) {
+    const need = Math.min(0.95, jam.potOdds / Math.max(0.5, icmTighten) + (raiserBehind ? 0.08 : 0))
+    const ck = [jam.jammer.position, jam.jammer.level, jam.jammer.priorRaises, Math.round(jam.jammer.priceBB), Math.round(need * 100)].join('|')
+    const hit = JAM_EQ_CACHE.get(ck)
+    if (hit) return hit
+    const range = jammerCombos(jam.jammer)
+    const map = new Map<string, RangeAction>()
+    for (const h of RANKED) map.set(h.key, 'fold')
+    // Walk the call-off priority (≈ equity order) and stop after a run of folds.
+    let misses = 0
+    for (const k of JAM_PRIORITY) {
+      if (misses >= 3) break
+      const hole: Card[] = [{ rank: k[0], suit: '♠' }, { rank: k[1], suit: k.endsWith('s') ? '♠' : '♥' }]
+      if (equityVsCombos(hole, range, 500) >= need) { map.set(k, 'call'); misses = 0 } else misses++
+    }
+    JAM_EQ_CACHE.set(ck, map)
+    return map
+  }
   let pct = effBB <= 10 ? 42 : effBB <= 18 ? 22 : effBB <= 30 ? 13 : effBB <= 50 ? 8 : effBB <= 80 ? 5 : 3.2
   pct *= Math.pow(0.52, Math.max(0, numAllIn - 1))   // each extra jam ~halves the call-off
   pct *= icmTighten                                  // ICM: calling-off tighter near the bubble / pay jumps
@@ -280,6 +347,8 @@ export function buildJamCallMap(effBB: number, numAllIn: number, icmTighten = 1,
   // their range is stronger and they can re-jam over your call → tighten hard.
   if (raiserBehind) pct *= 0.55
   pct = Math.max(1.2, Math.min(95, pct))             // never below the very top (AA/KK/QQ)
+  // A deep 5-bet+ shove with no read on the jammer: still only the very top calls (KK+).
+  if ((jam.raiseLevel ?? 0) >= 4 && effBB >= 60) pct = Math.min(pct, 0.9)   // = AA + KK (12 combos)
   const target = (pct / 100) * TOTAL_COMBOS
   const call = new Set<string>()
   let acc = 0
@@ -322,6 +391,8 @@ export function cellKey(i: number, j: number): string {
   return GRID_RANKS[j] + GRID_RANKS[i] + 'o'
 }
 
+/** vs-4bet: the "4bet" action is a 5-bet ALL-IN. */
+export const FIVE_BET_LABEL = '5-BET ALL-IN'
 export const ACTION_LABEL: Record<RangeAction, string> = {
   raise: 'OPEN / RAISE', '3bet': '3-BET', '4bet': '4-BET', call: 'CALL', fold: 'FOLD',
 }

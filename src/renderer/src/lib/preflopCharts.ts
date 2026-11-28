@@ -257,15 +257,3 @@ export function vs3betChart(heroPos: string): ChartRange {
   const e = VS_3BET[heroPos] ?? VS_3BET.DEFAULT
   return { value: expandRange(e.value), bluff: expandOrdered(e.bluff), call: expandRange(e.call) }
 }
-
-// ── vs-4BET (we 3-bet, face a 4-bet) — very tight: jam the nuts, flat the next
-//    tier IP, fold the rest. `value` = 5-bet jam, `call` = flat. ────────────────
-const VS_4BET: Record<string, DefEntry> = {
-  BTN: { value: ['KK+', 'AKs'], bluff: [], call: ['QQ', 'JJ', 'AKo', 'AQs'] },
-  CO:  { value: ['KK+', 'AKs'], bluff: [], call: ['QQ', 'AKo'] },
-  DEFAULT: { value: ['KK+', 'AKs'], bluff: [], call: ['QQ', 'AKo'] },
-}
-export function vs4betChart(heroPos: string): ChartRange {
-  const e = VS_4BET[heroPos] ?? VS_4BET.DEFAULT
-  return { value: expandRange(e.value), bluff: expandOrdered(e.bluff), call: expandRange(e.call) }
-}

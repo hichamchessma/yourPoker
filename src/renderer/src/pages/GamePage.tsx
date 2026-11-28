@@ -9,8 +9,8 @@ import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
 import RangeAssistant from '../components/RangeAssistant'
 import RangeEvolution, { type RangeStep } from '../components/RangeEvolution'
-import { type Scenario, handKeyFromCards, buildRangeMap, buildJamCallMap } from '../lib/preflopRanges'
-import { getPostflopAdvice, handCatLabel } from '../lib/postflopAdvisor'
+import { handKeyFromCards } from '../lib/preflopRanges'
+import { handCatLabel } from '../lib/postflopAdvisor'
 import { bestHandScore, computeSidePots, distributePayouts, resolveAction } from '../lib/pokerEngine'
 import { setCurrency, setMoneyLocale, money, curSymbol, bbLabel } from '../lib/money'
 import { isElectron } from '../lib/platform'
@@ -33,7 +33,8 @@ import { saveSession, deleteSession, type SessionKind } from '../lib/historyStor
 // replay UI now live outside this file (lib/handTypes, lib/handCritique,
 // components/HandHistoryModal). GamePage orchestrates the LIVE table, nothing else.
 import type { Suit, Phase, Card, HistoryAction, HandHistoryRecord, SessionEval } from '../lib/handTypes'
-import { computeStepState, reconstructRanges, evaluateSession, realPreflopRaises, isAggroAction } from '../lib/handCritique'
+import { computeStepState, reconstructRanges, evaluateSessionAsync } from '../lib/handCritique'
+import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, isFiveBetJam } from '../lib/spotContext'
 import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
 import { loadPerfs, savePerf } from '../lib/perfStore'
@@ -824,6 +825,7 @@ export default function GamePage(): JSX.Element {
       bb: bbAmt,
       heroProfit,
       winnerNames,
+      icmTighten: handIcmRef.current.icm,
     }
     handHistoryRef.current = [...handHistoryRef.current, record]
     setHandHistory(handHistoryRef.current)
@@ -2376,19 +2378,19 @@ export default function GamePage(): JSX.Element {
     if (perfReturnRef.current) { perfReturnRef.current = false; setPerfOpen(true) }
   }
   // Run (or re-open) the session perf report. The coach critique sweeps every hero
-  // decision (Monte-Carlo equity), so defer past a paint to show the spinner first.
+  // decision at the full coach budget, so it runs hand by hand, yielding to the browser
+  // (the spinner paints and the page stays responsive).
   function openPerf() {
     if (perfEval) { setPerfOpen(true); return }
     setPerfLoading(true)
-    setTimeout(() => {
-      const ev = evaluateSession(handHistoryRef.current)
+    void evaluateSessionAsync(handHistoryRef.current).then(ev => {
       const kind: SessionKind = tournament ? 'tournament' : 'cash'
       const prev = loadPerfs(kind)
       const avg = prev.length ? Math.round(prev.reduce((s, p) => s + p.score, 0) / prev.length) : null
       savePerf(kind, { date: new Date().toISOString(), score: ev.score, grade: ev.grade, decisions: ev.decisions })
       setPerfTrend({ avg, prevCount: prev.length })
       setPerfEval(ev); setPerfLoading(false); setPerfOpen(true)
-    }, 50)
+    })
   }
   // Jump from a flagged spot in the report straight into that hand's replay. Mark that
   // we should return to the report (not the result panel) when the replay is closed.
@@ -2593,54 +2595,6 @@ export default function GamePage(): JSX.Element {
   const preCanCheck = !!hero && gs.currentBet <= hero.bet          // no bet to call → check
   const preCallAmt = hero ? Math.min(gs.currentBet - hero.bet, hero.stack) : 0
 
-  // Situation detection from the RECORDED actions of this hand (robust: a raiser
-  // who later folded/re-acted is still counted correctly).
-  const handActions = currentHandActionsRef.current
-  // Genuine preflop raises only — a short jam UNDER the current bet is dead money,
-  // not a 3-bet (mirrors the replay critique exactly).
-  const pfLive = realPreflopRaises(handActions, bbAmt)
-  const preflopRaiseActions = pfLive.count
-  const preflopCallers = handActions.filter(a => a.seatIdx >= 0 && a.phase === 'preflop' && a.actionType === 'CALL').length
-  const heroScenario: Scenario | 'postflop' =
-    gs.phase !== 'preflop' ? 'postflop'
-    : preflopRaiseActions >= 3 ? 'vs4bet'
-    : preflopRaiseActions === 2 ? 'vs3bet'
-    : preflopRaiseActions === 1 ? (preflopCallers > 0 ? 'squeeze' : 'vsopen')
-    : preflopCallers > 0 ? 'iso' : 'rfi'
-  // Did the HERO themselves already put in a pre-flop raise? In a 2-raise (vs-3bet) or
-  // 3-raise (vs-4bet) pot this distinguishes "I opened and got 3-bet" from facing the
-  // raises COLD in the blinds (SB/BB never opened) — the story must not claim "I opened".
-  const heroRaisedPre = !!hero && handActions.some(a => a.seatIdx === hero.idx && a.phase === 'preflop'
-    && (a.actionType === 'RAISE' || a.actionType === 'ALL-IN'))
-  // The last GENUINE pre-flop raiser (opener for vs-open, 3-bettor for vs-3bet) —
-  // a dead short jam is not the raiser we're facing.
-  const lastPreRaiserSeat = pfLive.lastRaiserSeat
-  // Position of the opener we're facing (vs-open) → defend wider vs a late/wide
-  // open, tighter vs a tight UTG open. Same source as the critique to stay coherent.
-  const heroVsOpenerPos = heroScenario === 'vsopen' ? gs.seats[lastPreRaiserSeat]?.position : undefined
-  // Number of opponents currently all-in preflop → "facing a jam" call-off coach.
-  // Only count an all-in that is at the TOP of the action (its bet ≥ the current
-  // bet). A short all-in that's been raised OVER by a bigger live raise (e.g. a SB
-  // all-in for 0.4bb behind an 800 raise) is just dead money — the real decision is
-  // vs the raiser (vsopen/3bet), not a jam call-off, so it must not trigger vsJam.
-  const heroAiSeats = gs.phase === 'preflop'
-    ? gs.seats.filter(s => !s.isHero && !s.isFolded && s.isAllIn && s.bet >= gs.currentBet)
-    : []
-  // A SMALL all-in (tiny vs the deep stacks) that a still-deep player has FLAT-CALLED
-  // is NOT a call-off — it's a SQUEEZE/iso spot (you raise to isolate the deep caller
-  // and charge the field, the all-in is just dead money). Don't force jam/call mode
-  // there, or premiums get mis-advised to "just call" (e.g. KK flatting a 1.75bb shove
-  // behind two 100bb callers). Gate: shove < half your stack AND a deep live caller.
-  const heroJamShove = heroAiSeats.reduce((m, s) => Math.max(m, s.bet), 0)
-  const heroJamIsoable = heroAiSeats.length >= 1 && hero != null
-    && heroJamShove < (hero.stack + hero.bet) * 0.5
-    && gs.seats.some(s => !s.isHero && !s.isFolded && !s.isAllIn && s.bet >= gs.currentBet && s.stack >= bbAmt * 10)
-  const heroNumAllIn = heroJamIsoable ? 0 : heroAiSeats.length
-  // Facing a jam but a live RAISER/squeezer is still to act behind (raised above the
-  // BB, hasn't matched the jam, not folded/all-in) → you don't close the action; their
-  // range is stronger and they can re-jam → the call-off must tighten hard.
-  const heroRaiserBehindJam = gs.phase === 'preflop' && heroNumAllIn >= 1 &&
-    gs.seats.some(s => !s.isHero && !s.isFolded && !s.isAllIn && s.bet > bbAmt && s.bet < gs.currentBet)
   // Tournament ICM pressure (0..1): peaks on the bubble, lingers ITM from pay
   // jumps. Tightens the coach's gambling ranges (push/fold, call-offs, flats).
   const icmPressure = tournament ? (() => {
@@ -2651,99 +2605,21 @@ export default function GamePage(): JSX.Element {
     if (toBubble <= 0) return 0.22 // already in the money — mild pay-jump pressure
     return Math.max(0, Math.min(1, 1 - toBubble / (tournament.field * 0.12 + 6)))
   })() : 0
-  const icmTighten = 1 - icmPressure * 0.45
-  // vs-3bet: size of the 3-bet relative to the open (3 ≈ standard) → continue width.
-  const heroReRaiseRatio = pfLive.amts.length >= 2 && pfLive.amts[0] > 0 ? pfLive.amts[1] / pfLive.amts[0] : undefined
-  // Villain aggression → range-aware equity. Count opponents' bets/raises this hand
-  // (a dead short jam under the bet is NOT a barrel); barrels = post-flop streets fired.
-  const villainAggro = handActions.filter(a => isAggroAction(a, pfLive.deadAllIn))
-  // Distinct opponents who actually BET/RAISED POSTFLOP — only their range is
-  // polarized to value. The others merely called (capped range), so multiway equity
-  // isn't crushed by treating every caller as a value-bettor.
-  const heroAggressors = new Set(villainAggro.filter(a => a.phase === 'flop' || a.phase === 'turn' || a.phase === 'river').map(a => a.seatIdx)).size
-  // Pre-flop pot type → premium-heavy villain range (3-bet/4-bet) for the equity model.
-  const heroVillainTier = preflopRaiseActions >= 3 ? '4bet' as const : preflopRaiseActions === 2 ? '3bet' as const : undefined
-  const preAggrFloor = preflopRaiseActions >= 3 ? 0.6 : preflopRaiseActions === 2 ? 0.4 : 0
-  const heroBarrels = new Set(villainAggro.filter(a => a.phase === 'flop' || a.phase === 'turn' || a.phase === 'river').map(a => a.phase)).size
-  // Size-aware aggression — MUST mirror the replay critique exactly, otherwise the live
-  // coach (and the "Suivre le coach" auto-play) can CALL a spot the "Juge mon coup"
-  // verdict then calls a FOLD. A big bet polarizes the range far more than a bet count.
-  const heroToCallNow = hero ? Math.max(0, gs.currentBet - hero.bet) : 0
-  const heroSizeFrac = heroToCallNow > 0 && (gs.pot - heroToCallNow) > 0 ? heroToCallNow / (gs.pot - heroToCallNow) : 0
-  const heroSizeBoost = heroSizeFrac >= 1 ? 0.55 : heroSizeFrac >= 0.66 ? 0.45 : heroSizeFrac >= 0.45 ? 0.36 : heroSizeFrac >= 0.25 ? 0.22 : 0.08
-  const heroAggression = Math.min(0.85, Math.max(preAggrFloor, villainAggro.length * 0.28, heroSizeBoost + (heroBarrels - 1) * 0.18))
-  // CAPPED / "delayed" bet: an earlier postflop street was CHECKED THROUGH (no bet)
-  // and now the hero faces a bet → the strongest hands usually fired earlier, so this
-  // betting range is capped (more bluff-heavy). Softens the value-polarization so a
-  // bluff-catcher correctly calls (e.g. QQ vs a turn bet after a checked-back ace flop).
-  const heroCappedRange = (['flop', 'turn', 'river'] as Phase[]).indexOf(gs.phase) > 0 &&
-    (['flop', 'turn', 'river'] as Phase[]).slice(0, (['flop', 'turn', 'river'] as Phase[]).indexOf(gs.phase)).some(st => {
-      const acts = handActions.filter(a => a.seatIdx >= 0 && a.phase === st)
-      return acts.length > 0 && !acts.some(a => a.actionType === 'BET' || a.actionType === 'RAISE' || a.actionType === 'ALL-IN')
-    })
-  // DONK-LEAD: the player whose bet the hero faces is NOT the pre-flop aggressor — a
-  // passive caller leading/barrelling out (often OOP into the field). That line is far
-  // more value-defined than a c-bet → concentrate the villain range on real value so a
-  // marginal bluff-catcher (2nd pair / underpair) folds earlier instead of paying down.
-  const heroPostAggro = villainAggro.filter(a => (a.phase === 'flop' || a.phase === 'turn' || a.phase === 'river') && a.seatIdx !== hero?.idx)
-  const heroLastPostAggressor = heroPostAggro.length ? heroPostAggro[heroPostAggro.length - 1].seatIdx : -1
-  const heroDonkLead = heroToCallNow > 0 && lastPreRaiserSeat >= 0 && heroLastPostAggressor >= 0 && heroLastPostAggressor !== lastPreRaiserSeat
-  // FACING A RAISE: a bet was RAISED on the current street (≥2 aggressive actions) and
-  // the hero must call the raise. A raise is the strongest line (two-pair+/sets) — far
-  // stronger than a bet/lead — so a lone (even top) pair should not stack off.
-  const heroCurStreetAggro = handActions.filter(a => a.phase === gs.phase && (a.actionType === 'BET' || a.actionType === 'RAISE' || a.actionType === 'ALL-IN')).length
-  const heroFacingRaise = heroToCallNow > 0 && gs.phase !== 'preflop' && heroCurStreetAggro >= 2
-  // Range width is driven by how many *active* players (still in the hand, dealt
-  // in, not folded / sitting out / busted) remain to act after the hero — NOT by
-  // the static table size. So a fold-around to the SB becomes a true blind-vs-
-  // blind spot, and eliminations/sit-outs shrink the effective table.
-  const seatsN = gs.seats.length
-  const bbOffsetN = seatsN === 2 ? 1 : 2
-  const firstOffsetN = (bbOffsetN + 1) % seatsN
-  const actIndexOf = (seatIdx: number) =>
-    ((((seatIdx - gs.dealerIdx) % seatsN + seatsN) % seatsN) - firstOffsetN + seatsN) % seatsN
-  const inHand = (s: Seat) => !s.isSittingOut && !s.isEliminated && (s.holeCards[0] !== null || s.holeCards[1] !== null)
-  const heroActiveCount = gs.seats.filter(s => inHand(s) && !s.isFolded).length // players still live in the hand
-  // EXPLOIT signal: every live opponent is a tier-1 loose-passive "station" (level 1) →
-  // the coach sizes value UP and skips bluffs. Conservative: any reg in the field cancels it.
-  const heroLiveVillains = hero ? gs.seats.filter(s => s.idx !== hero.idx && inHand(s) && !s.isFolded) : []
-  const heroVillainLoose = heroLiveVillains.length > 0 && heroLiveVillains.every(s => (s.level ?? 2) <= 1)
-  const heroPlayersBehind = hero
-    ? gs.seats.filter(s => s.idx !== hero.idx && inHand(s) && !s.isFolded && actIndexOf(s.idx) > actIndexOf(hero.idx)).length
-    : 1
-  // Postflop action order starts left of the button (offset 1), button acts last
-  // → hero is "in position" if no live opponent acts after them postflop.
-  const postActIndexOf = (seatIdx: number) =>
-    ((((seatIdx - gs.dealerIdx) % seatsN + seatsN) % seatsN) - 1 + seatsN) % seatsN
-  const heroInPosition = hero
-    ? !gs.seats.some(s => s.idx !== hero.idx && inHand(s) && !s.isFolded && postActIndexOf(s.idx) > postActIndexOf(hero.idx))
-    : true
-  // SANDWICH: facing a bet, a LIVE player still to act behind hero (later postflop order,
-  // hasn't matched the current bet, still has chips) who isn't the bettor → hero can be
-  // raised behind and must beat two ranges. Multiway only (heads-up, hero always closes).
-  const heroNotClosing = !!hero && (gs.currentBet - hero.bet) > 0 && heroActiveCount >= 3
-    && gs.seats.some(s => s.idx !== hero.idx && inHand(s) && !s.isFolded && s.stack > 0
-      && postActIndexOf(s.idx) > postActIndexOf(hero.idx) && s.bet < gs.currentBet)
-  // vs-3bet: is the 3-bettor in position (acts after us post-flop) → flat tighter.
-  const heroThreeBettorIP = heroScenario === 'vs3bet' && lastPreRaiserSeat >= 0 && hero
-    ? postActIndexOf(lastPreRaiserSeat) > postActIndexOf(hero.idx)
-    : undefined
-  // Effective stack (chips that can actually be played for) = min of hero's and
-  // the biggest live opponent's total chips → drives SPR / commit decisions.
-  const heroEffStack = (() => {
-    if (!hero) return 0
-    const live = gs.seats.filter(s => s.idx !== hero.idx && inHand(s) && !s.isFolded)
-    const heroTotal = hero.stack + hero.bet
-    const maxVill = live.length ? Math.max(...live.map(s => s.stack + s.bet)) : heroTotal
-    return Math.min(heroTotal, maxVill)
-  })()
-  const heroMultiway = heroActiveCount > 2
-  // CALL PRESSURE: opponents who CALL several postflop streets (esp. multiway) have a
-  // strong, value-heavy range → de-value the hero's lone overpair/one-pair (don't keep
-  // barrelling / stack off). Distinct postflop streets an opponent called + multiway.
-  const heroCalledStreets = new Set(handActions.filter(a => a.seatIdx >= 0 && !a.isHero && a.actionType === 'CALL' && (a.phase === 'flop' || a.phase === 'turn' || a.phase === 'river')).map(a => a.phase)).size
-  const heroCallPressure = Math.min(0.85, heroCalledStreets * 0.25 + (heroMultiway ? 0.15 : 0))
-  const heroRaiseToBB = bbAmt > 0 ? gs.currentBet / bbAmt : 2.5
+  // ICM factor FROZEN for the hand: the field keeps busting while you play, but a decision
+  // (and its replay verdict, which reads it back from the record) must be judged with the
+  // pressure the hand was dealt under.
+  const handIcmRef = useRef({ hand: -1, icm: 1 })
+  if (handIcmRef.current.hand !== gs.handNum) handIcmRef.current = { hand: gs.handNum, icm: 1 - icmPressure * 0.45 }
+  const icmTighten = handIcmRef.current.icm
+
+  // ── The hero's spot, derived ONCE (lib/spotContext) — the coach panel, the "Suivre le
+  // coach" auto-play and the replay verdict ("Juge mon coup", session report) all read
+  // the same object, so they can't disagree on position, ICM, players behind, reads…
+  const spotFor = (st: GState) => buildSpotContext(liveSnapshot({
+    seats: st.seats, dealerIdx: st.dealerIdx, phase: st.phase, community: st.community,
+    pot: st.pot, currentBet: st.currentBet, bb: bbAmt, actions: currentHandActionsRef.current, icmTighten,
+  }))
+  const spot = hero ? spotFor(gs) : null
   const canCheck = isHeroTurn && gs.currentBet === (hero?.bet ?? 0)
   const callAmt = isHeroTurn ? Math.min((gs.currentBet - (hero?.bet ?? 0)), hero?.stack ?? 0) : 0
   // Raise sizing (all "raise to" totals): minimum legal raise, all-in cap, and
@@ -2786,41 +2662,33 @@ export default function GamePage(): JSX.Element {
     if (!h || !h.isActive || manualModeRef.current || cur.paused) return null
     const c1 = h.holeCards[0], c2 = h.holeCards[1]
     if (!c1 || !c2) return null
+    const sp = spotFor(cur)
+    if (!sp) return null
     const toCall = Math.max(0, cur.currentBet - h.bet)
     const allInTo = h.bet + h.stack
     const minTo = Math.min(allInTo, cur.currentBet + cur.minRaise)
     const canCheck = toCall === 0
     const rb = (x: number) => Math.max(bbAmt, Math.round(x / bbAmt) * bbAmt)
-    const effBB = (heroEffStack > 0 ? heroEffStack : h.stack) / bbAmt
 
     if (cur.phase === 'preflop') {
-      const heroKey = handKeyFromCards(c1, c2)
-      const vsJam = heroNumAllIn >= 1
-      const potOddsPre = toCall > 0 ? toCall / (cur.pot + toCall) : 0
-      const map = vsJam
-        ? buildJamCallMap(effBB, heroNumAllIn, icmTighten, heroRaiserBehindJam)
-        : buildRangeMap(heroScenario as Scenario, h.position, heroPlayersBehind,
-            { effBB, raiseToBB: heroRaiseToBB, multiway: heroMultiway, numCallers: preflopCallers, vsOpenerPos: heroVsOpenerPos, reRaiseRatio: heroReRaiseRatio, threeBettorIP: heroThreeBettorIP, icmTighten, closingAction: heroPlayersBehind === 0, potOdds: potOddsPre })
-      const chart = map.get(heroKey) ?? 'fold'
+      const chart = coachPreflopMap(sp).get(handKeyFromCards(c1, c2)) ?? 'fold'
       if (chart === 'fold') return { action: canCheck ? 'CHECK' : 'FOLD', amount: 0 }
       if (chart === 'call') return { action: canCheck ? 'CHECK' : 'CALL', amount: toCall }
-      if (effBB <= 13 || vsJam) return { action: 'ALL-IN', amount: allInTo } // short stack → jam
-      if (chart === 'raise' && (heroScenario === 'vsopen' || heroScenario === 'squeeze')) return { action: 'ALL-IN', amount: allInTo } // re-shove zone
+      if (sp.effBB <= 13 || sp.numAllIn >= 1) return { action: 'ALL-IN', amount: allInTo } // short stack → jam
+      if (isFiveBetJam(sp, chart)) return { action: 'ALL-IN', amount: allInTo }            // 5-bet = all-in, never a 2.3× raise
+      if (chart === 'raise' && (sp.scenario === 'vsopen' || sp.scenario === 'squeeze')) return { action: 'ALL-IN', amount: allInTo } // re-shove zone
       let to: number
       if (chart === '3bet') to = Math.round(cur.currentBet * 3)
       else if (chart === '4bet') to = Math.round(cur.currentBet * 2.3)
       else { // open / iso-raise
         const limpers = cur.seats.filter(s => !s.isFolded && !s.isHero && s.bet >= bbAmt && s.bet < cur.currentBet).length
-        to = Math.round((heroScenario === 'iso' ? 3.5 : 2.5) * bbAmt) + limpers * bbAmt
+        to = Math.round((sp.scenario === 'iso' ? 3.5 : 2.5) * bbAmt) + limpers * bbAmt
       }
       return { action: 'RAISE', amount: Math.min(allInTo, Math.max(minTo, rb(to))) }
     }
 
-    // ── Postflop: same advice engine as the panel ──
-    const board = cur.community.filter(Boolean) as Card[]
-    const adv = getPostflopAdvice({ hole: [c1, c2], board, pot: cur.pot, toCall,
-      heroStack: h.stack, effStack: heroEffStack, opponents: Math.max(1, heroActiveCount - 1),
-      inPosition: heroInPosition, aggression: heroAggression, barrels: heroBarrels, bb: bbAmt, villainTier: heroVillainTier, aggressors: heroAggressors, cappedRange: heroCappedRange, callPressure: heroCallPressure, donkLead: heroDonkLead, facingRaise: heroFacingRaise, notClosing: heroNotClosing })
+    // ── Postflop: same advice entry point as the panel and the verdict ──
+    const adv = coachPostflopAdvice(sp, [c1, c2])
     if (adv.action === 'FOLD') return { action: canCheck ? 'CHECK' : 'FOLD', amount: 0 }
     if (adv.action === 'CHECK') return { action: 'CHECK', amount: 0 }
     if (adv.action === 'CALL') return { action: 'CALL', amount: toCall }
@@ -3982,13 +3850,14 @@ export default function GamePage(): JSX.Element {
             🧠 {t('coach.expand')} <ChevronRight size={13}/>
           </motion.button>
         )}
-        {coachOpen && hero && !coachMin && (
+        {coachOpen && hero && spot && !coachMin && (
           // Click-through row under the top bar: the coach sits on the left edge and the
           // range card on the right edge, clear of the board, the pot and the header.
           <div key="coach-cards" className={`fixed inset-x-0 z-[70] pointer-events-none ${compactTable ? 'top-[44px] px-[54px]' : 'top-[60px] px-[80px]'}`}
             onMouseEnter={() => { if (coachTimerRef.current) clearTimeout(coachTimerRef.current); heroPanelHoverRef.current = true; setHeroPanelHover(true) }}
             onMouseLeave={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false) }}>
               <RangeAssistant
+                spot={spot}
                 embedded
                 fitScale={compactTable ? 0.5 : 1}
                 onCollapse={() => setCoachMinimized(true)}
@@ -3996,37 +3865,6 @@ export default function GamePage(): JSX.Element {
                 representedMeta={heroRepMeta}
                 card1={hero.holeCards[0]}
                 card2={hero.holeCards[1]}
-                position={hero.position}
-                scenario={heroScenario}
-                activePlayers={heroActiveCount}
-                playersBehind={heroPlayersBehind}
-                board={gs.community.filter(Boolean) as Card[]}
-                pot={gs.pot}
-                toCall={Math.max(0, gs.currentBet - hero.bet)}
-                heroStack={hero.stack}
-                effStack={heroEffStack}
-                inPosition={heroInPosition}
-                aggression={heroAggression}
-                barrels={heroBarrels}
-                villainTier={heroVillainTier}
-                villainLoose={heroVillainLoose}
-                heroOpened={heroRaisedPre}
-                aggressors={heroAggressors}
-                cappedRange={heroCappedRange}
-                donkLead={heroDonkLead}
-                facingRaise={heroFacingRaise}
-                notClosing={heroNotClosing}
-                callPressure={heroCallPressure}
-                bb={bbAmt}
-                raiseToBB={heroRaiseToBB}
-                multiway={heroMultiway}
-                numCallers={preflopCallers}
-                vsOpenerPos={heroVsOpenerPos}
-                reRaiseRatio={heroReRaiseRatio}
-                threeBettorIP={heroThreeBettorIP}
-                numAllIn={heroNumAllIn}
-                raiserBehindJam={heroRaiserBehindJam}
-                icmTighten={icmTighten}
                 icmPressure={icmPressure}
                 actionRecap={gs.log.slice(-10)}
                 onClose={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false); setHoverSeat(null) }}
