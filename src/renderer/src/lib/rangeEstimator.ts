@@ -136,7 +136,11 @@ export function policyFor(tier: number, human: boolean, mood = 0): PolicyParams 
 //    priorRaises = number of raises already made this street before the player acts:
 //      0 = unopened (RFI / limped) · 1 = vs an open · 2 = vs a 3-bet · ≥3 = vs a 4-bet+.
 //    `psv` is the raw 1..10 hand-chart value (preflopStrength).
-export function preflopProbs(psv: number, posBonus: number, priorRaises: number, tier: number, toCall: number, priceBB = 0): Record<ActCat, number> {
+// Extra preflop context: the hand's 169 key (some ranges are hand-specific, e.g. a Pro
+// 4-bets AKs but not AKo), the "live" table dynamic (Marrakech-style low-stakes live game)
+// and the number of limpers already in.
+export interface PreflopStyle { key?: string; live?: boolean; limpers?: number }
+export function preflopProbs(psv: number, posBonus: number, priorRaises: number, tier: number, toCall: number, priceBB = 0, st: PreflopStyle = {}): Record<ActCat, number> {
   // Chen-scale thresholds. openTh maps to realistic widths:
   //   UTG≈6.7 (~17%) · HJ≈5.9 (~24%) · CO≈5.3 (~27%) · BTN≈4.7 (~42%).
   // ── Tier PERSONALITY (preflop) ──
@@ -145,26 +149,34 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
   //   solid baseline (no modifier → identical to before). The anti-jam discipline below
   //   still applies to EVERY tier (nobody calls off 100bb with trash).
   const fish = tier === 1, shark = tier === 3
-  const openTh = (10.0 - posBonus * 5.3) - (fish ? 0.9 : 0) + (shark ? 0.3 : 0)
+  // LIVE table (Marrakech): recreationals limp / over-limp a lot, call raises wide out of
+  // position with dominated hands, and only re-raise with monsters; the regs punish the
+  // limpers with WIDER iso-raises.
+  const live = !!st.live
+  const limpers = st.limpers ?? 0
+  const isoWiden = live && !fish && priorRaises <= 0 && limpers > 0 ? 0.6 + 0.25 * Math.min(3, limpers) : 0
+  const openTh = (10.0 - posBonus * 5.3) - (fish ? 0.9 : 0) + (shark ? 0.3 : 0) - isoWiden
   const RAISE: Record<ActCat, number> = { fold: 0, check: 0, call: 0, aggr: 1 }
 
   // Unopened pot — open our position range, otherwise check (BB) / fold.
   if (priorRaises <= 0) {
     if (toCall <= 0) return psv >= openTh ? RAISE : { fold: 0, check: 1, call: 0, aggr: 0 }  // BB option: raise limpers or check free
     if (psv >= openTh) {
-      // The fish OPEN-LIMPS half of its (non-premium) opening range instead of raising.
-      if (fish && psv < 11) return { fold: 0, check: 0, call: 0.5, aggr: 0.5 }
+      // The fish OPEN-LIMPS half of its (non-premium) opening range instead of raising
+      // (most of it at a live table).
+      if (fish && psv < 11) return live ? { fold: 0, check: 0, call: 0.8, aggr: 0.2 } : { fold: 0, check: 0, call: 0.5, aggr: 0.5 }
       return RAISE                               // raise-first-in over limpers / blinds
     }
     // Below opening strength: the fish LIMPS a wide junk range; pros/experts fold.
-    const limp = fish && psv >= openTh - 3 ? 0.55 : 0
+    const limp = fish && psv >= openTh - (live ? 4.5 : 3) ? (live ? 0.85 : 0.55) : 0
     return { fold: 1 - limp, check: 0, call: limp, aggr: 0 }
   }
 
   // vs a single OPEN → 3-bet (value QQ+/AK/strong broadways + a few bluffs) / FLAT / fold.
   if (priorRaises === 1) {
-    const value3bet = 10 - (shark ? 0.5 : 0)     // ~ QQ+, JJ, TT, AK, AQs… (expert a touch wider)
-    const flatLo = (openTh - 0.5) - (fish ? 1.2 : 0) + (shark ? 0.4 : 0)   // fish calls wider, expert tighter
+    // A live recreational 3-bets only monsters (QQ+) — when he does, believe him.
+    const value3bet = fish && live ? 14 : 10 - (shark ? 0.5 : 0)     // ~ QQ+, JJ, TT, AK, AQs… (expert a touch wider)
+    const flatLo = (openTh - 0.5) - (fish ? (live ? 2.5 : 1.2) : 0) + (shark ? 0.4 : 0)   // fish calls wider (much wider live), expert tighter
     // The flat/continue range TIGHTENS with the PRICE: you can flat a 2-3bb open wide,
     // but a big re-raise / ALL-IN (e.g. a 100bb jam) is a CALL-OFF — only strong hands
     // continue. Without this the bots flat-called shoves with trash (87o vs a 100bb jam).
@@ -180,21 +192,22 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
     return { fold: 1, check: 0, call: 0, aggr: 0 }
   }
 
-  // vs a 3-BET → 4-bet ONLY premiums (QQ+), FLAT the value core (JJ-TT, AK, AQs,
+  // vs a 3-BET → 4-bet the premiums (by level, below), FLAT the value core (JJ-TT, AK, AQs,
   // suited broadways, suited connectors…), fold the junk. This makes a "call vs
   // 3-bet" range correctly capped & condensed (~9%) instead of a 27%-wide soup.
   if (priorRaises === 2) {
-    const value4bet = 14 - (shark ? 1 : 0)       // AA, KK, QQ (expert 4-bets a touch wider)
-    const flatLoBase = 8 - (fish ? 1.5 : 0) + (shark ? 0.5 : 0)   // fish pays 3-bets too wide
+    // 4-bet ranges BY LEVEL: Amateur QQ+ only (pure value) · Pro QQ+, AKs · Expert QQ+,
+    // AK + A5s at a polarized frequency (its bluff).
+    const k = st.key ?? ''
+    const value4 = psv >= 14 || (!fish && k === 'AKs') || (shark && k === 'AKo')
+    const flatLoBase = 8 - (fish ? (live ? 2.3 : 1.5) : 0) + (shark ? 0.5 : 0)   // fish pays 3-bets too wide
     // Same call-off tightening for a 3-bet JAM (a normal 3-bet ~8bb doesn't tighten; a
     // 3-bet shove for 30bb+ does → fold the flat core, keep only the call-off premiums).
     const jamLift = Math.max(0, Math.min(1, (priceBB - 18) / 30))
-    const flatLo = flatLoBase + jamLift * Math.max(0, value4bet - 1 - flatLoBase)
-    if (psv >= value4bet) return RAISE
-    if (psv >= flatLo) {
-      const bluff = shark && jamLift < 0.4 && psv < flatLo + 1 ? 0.10 : 0
-      return { fold: 0, check: 0, call: 1 - bluff, aggr: bluff }
-    }
+    const flatLo = flatLoBase + jamLift * Math.max(0, 13 - flatLoBase)
+    if (value4) return RAISE
+    if (shark && k === 'A5s' && jamLift < 0.4) return { fold: 0.5, check: 0, call: 0, aggr: 0.5 }  // polarized 4-bet bluff
+    if (psv >= flatLo) return { fold: 0, check: 0, call: 1, aggr: 0 }
     return { fold: 1, check: 0, call: 0, aggr: 0 }
   }
 
@@ -205,11 +218,11 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
 }
 
 // ── Probability of each action category for a given hand strength ────────────
-function actionProbs(preflop: boolean, strength: number, draw: boolean, toCall: number, potOdds: number, posBonus: number, tier: number, p: PolicyParams, priorRaises: number, betFrac = 0.66, priceBB = 0): Record<ActCat, number> {
+function actionProbs(preflop: boolean, strength: number, draw: boolean, toCall: number, potOdds: number, posBonus: number, tier: number, p: PolicyParams, priorRaises: number, betFrac = 0.66, priceBB = 0, st: PreflopStyle = {}): Record<ActCat, number> {
   // priceBB (the price in big blinds) is what tells a flat-call from a CALL-OFF: without
   // it the estimator showed a bot calling a 100bb jam with its whole opening range while
   // the bot itself (which does pass priceBB) only continues with premiums.
-  if (preflop) return preflopProbs(strength, posBonus, priorRaises, tier, toCall, priceBB)
+  if (preflop) return preflopProbs(strength, posBonus, priorRaises, tier, toCall, priceBB, st)
   if (toCall <= 0) {
     // SIZE-AWARE betting range. A BIG bet is POLARIZED — strong value + bluffs, the
     // MEDIUM made hands check (pot control). A SMALL bet is MERGED — medium hands bet
@@ -249,6 +262,8 @@ export interface ActionCtx {
                        // a big bet POLARIZES the read (medium hands cut), small MERGES it
   priceBB?: number     // preflop: the price this player faced, in BB → a jam is a CALL-OFF
                        // (premiums only), not a flat-call of the whole opening range
+  live?: boolean       // preflop: "live" table dynamic (Marrakech preset) — see preflopProbs
+  limpers?: number     // preflop: limpers already in when this player acted
 }
 
 const RANK_BLOCK = (board: Card[]) => {
@@ -270,7 +285,7 @@ export function applyAction(range: RangeWeights, observed: ActCat, ctx: ActionCt
     // Pre-flop: raw chart value (1..10); post-flop: made-hand strength (0..1).
     const strength = ctx.preflop ? preflopStrength(a, b) : madeStrength([a, b], ctx.board)
     const draw = ctx.preflop ? false : hasStrongDraw([a, b], ctx.board)
-    const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB)
+    const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, { key: h.key, live: ctx.live, limpers: ctx.limpers })
     const nw = w * probs[observed]
     out[h.key] = nw; total += nw
   }

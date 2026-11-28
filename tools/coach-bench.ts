@@ -11,7 +11,9 @@ import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity } from '../sr
 import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
 import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
-import { applyAction, initRange, madeStrength, hasStrongDraw } from '../src/renderer/src/lib/rangeEstimator'
+import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
+import { playTournament } from '../src/renderer/src/lib/simEngine'
+import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
 
 // Suits as the engine writes them (♠♥♦♣) — letters would never block combos nor leave the deck.
 const SUIT: Record<string, string> = { s: '♠', h: '♥', d: '♦', c: '♣' }
@@ -305,9 +307,9 @@ console.log('L. Initiative / boards dangereux / ranges réelles / niveaux:')
   const c4 = buildSpotContext(snapshotFromRecord(pot4, 12)!)!
   t(c4.villainHasInitiative && c4.villainTier === '4bet' && !c4.inPosition, 'contexte : le 4-betteur (BTN) garde l initiative, héros hors de position')
   const r4 = c4.villainRanges[0] ?? {}
-  t((r4['QQ'] ?? 0) > 0 && (r4['AA'] ?? 0) > 0 && !(r4['AKs'] > 0) && !(r4['AKo'] > 0), 'range estimée du 4-betteur bot = QQ+ (pas d AK)')
+  t((r4['QQ'] ?? 0) > 0 && (r4['AA'] ?? 0) > 0 && (r4['AKs'] ?? 0) > 0 && !(r4['AKo'] > 0) && !(r4['JJ'] > 0), 'range estimée du 4-betteur bot (Pro) = QQ+ et AKs (pas AKo, pas JJ)')
   const adv4 = coachPostflopAdvice(c4, H('QsQd'))
-  console.log(`   QQ vs 4-betteur (range réelle QQ+) sur 7-4-2 : ${adv4.action}, équité ${(adv4.equity * 100).toFixed(0)}%`)
+  console.log(`   QQ vs 4-betteur (range réelle du bot) sur 7-4-2 : ${adv4.action}, équité ${(adv4.equity * 100).toFixed(0)}%`)
   t(adv4.action === 'CHECK', 'coach (contexte rejoué) : QQ checke au 4-betteur')
   t(adv4.equity < 0.3 && plan(adv4).includes('CheckFold'), 'vs la vraie range QQ+ : QQ dominé → check-fold annoncé (pas « check-shove »)')
   t(critiqueHeroMove(pot4, 12)?.verdict !== 'good', 'Juge mon coup : donk-bet QQ dans le 4-betteur ≠ bon coup (même règle)')
@@ -345,6 +347,70 @@ console.log('L. Initiative / boards dangereux / ranges réelles / niveaux:')
   const bluff = (lvl: number) => AX(H('3c2d'), BD('Ah Kh 9h 7s 4d'), { aggr: 0.5, ip: true, lvl }).action
   t(bluff(3) === 'BET' && bluff(1) === 'CHECK', 'river air vs range cappée : bluff vs Expert, JAMAIS vs Amateur')
   t(bf(AX(H('AsKd'), BD('Ad Kc 6h'), { lvl: 1 })) > bf(AX(H('AsKd'), BD('Ad Kc 6h'), { lvl: 2 })) + 0.08, 'value plus grosse vs Amateur')
+}
+
+// ════ M. 4-BET PAR NIVEAU, DYNAMIQUE LIVE, PROFILS MASQUÉS, SIMULATION ════
+console.log('M. 4-bet par niveau / live Marrakech / profils masqués / simulation:')
+{
+  const card2 = (key: string) => [{ rank: key[0], suit: '♠' }, { rank: key[1], suit: key.endsWith('s') ? '♠' : '♥' }] as any
+  const pp = (key: string, tier: number, priorRaises: number, o: any = {}) => {
+    const [a, b] = card2(key)
+    return preflopProbs(preflopStrength(a, b), POS_BONUS[o.pos ?? 'CO'] ?? 0.8, priorRaises, tier, o.toCall ?? 1, o.priceBB ?? 3, { key, live: o.live, limpers: o.limpers })
+  }
+  // 4-bet (face à un 3-bet) par niveau
+  t(pp('QQ', 1, 2).aggr === 1 && pp('AKs', 1, 2).aggr === 0, 'Amateur 4-bet : QQ+ pur (pas d AKs)')
+  t(pp('AKs', 2, 2).aggr === 1 && pp('AKo', 2, 2).aggr === 0 && pp('JJ', 2, 2).aggr === 0, 'Pro 4-bet : QQ+ et AKs (pas AKo, pas JJ)')
+  t(pp('AKo', 3, 2).aggr === 1 && pp('A5s', 3, 2).aggr === 0.5, 'Expert 4-bet : QQ+, AK + A5s polarisé (50%)')
+  // l estimateur (Range Vision / coach) lit exactement la même range
+  const est = (tier: number) => applyAction(initRange(), 'aggr', { preflop: true, board: [], toCall: 60, potOdds: 0.3, posBonus: 0.88, tier, human: false, mood: 0, priorRaises: 2, priceBB: 6 } as any) as any
+  t((est(2)['AKs'] ?? 0) > 0 && !(est(2)['AKo'] > 0) && !(est(1)['AKs'] > 0) && (est(3)['A5s'] ?? 0) > 0, 'estimateur ⇄ bots : mêmes ranges de 4-bet par niveau')
+
+  // dynamique « Marrakech live »
+  t(pp('K9o', 1, 0, { pos: 'UTG', live: true }).call > pp('K9o', 1, 0, { pos: 'UTG' }).call, 'live : le récréatif limpe plus large (K9o UTG)')
+  t(pp('AKs', 1, 1, { live: true }).aggr === 0 && pp('AKs', 1, 1).aggr === 1, 'live : le récréatif ne 3-bet que des monstres (AKs juste payé)')
+  t(pp('QQ', 1, 1, { live: true }).aggr === 1, 'live : … QQ+ reste un 3-bet (sa range de 3-bet = très forte)')
+  t(pp('A4o', 1, 1, { pos: 'BB', live: true }).call >= pp('A4o', 1, 1, { pos: 'BB' }).call && pp('A4o', 1, 1, { pos: 'BB', live: true }).call === 1, 'live : il paie les relances large (A4o dominé)')
+  t(pp('Q9o', 2, 0, { pos: 'HJ', live: true, limpers: 2 }).aggr === 1 && pp('Q9o', 2, 0, { pos: 'HJ', limpers: 2 }).aggr === 0, 'live : le Reg iso-relance plus large derrière 2 limpers (Q9o HJ)')
+
+  // ── profils masqués : le coach lit tout le monde comme un Reg standard, live = replay ──
+  const P = (idx: number, pos: string, isHero: boolean, hole: string, level: number) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 1000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop') =>
+    ({ phase, seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 5, actionType, amount, potAfter })
+  const fogRec = (hidden: boolean, live: boolean) => ({
+    id: 9, handNum: 9, date: new Date(), sb: 5, bb: 10, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    hiddenProfiles: hidden || undefined, tableStyle: live ? 'live' : undefined, board: BD('Kh 8c 3d 2s 9h'),
+    players: [P(0, 'BTN', false, 'JcTc', 1), P(1, 'SB', false, '7c2d', 1), P(2, 'BB', false, 'Kd9s', 1), P(3, 'UTG', false, 'Ks9c', 1), P(4, 'HJ', false, '6c4d', 1), P(5, 'CO', true, 'AhKs', 0)],
+    actions: [ac(1, 'SB', 5, 5), ac(2, 'BB', 10, 15), ac(-1, 'PREFLOP', 0, 15), ac(3, 'CALL', 10, 25), ac(4, 'FOLD', 0, 25),
+      ac(5, 'RAISE', 50, 75), ac(0, 'CALL', 50, 125), ac(1, 'FOLD', 0, 125), ac(2, 'CALL', 50, 165), ac(3, 'CALL', 50, 205),
+      ac(-1, 'FLOP', 0, 205, 'flop'), ac(2, 'BET', 100, 305, 'flop'), ac(5, 'CALL', 100, 405, 'flop')],
+  }) as any
+  const open = buildSpotContext(snapshotFromRecord(fogRec(false, false), 12)!)!
+  const fog = buildSpotContext(snapshotFromRecord(fogRec(true, false), 12)!)!
+  t(open.villainLoose === true && open.villainLevel === 1, 'profils visibles : le coach exploite les récréatifs (loose, niveau 1)')
+  t(fog.villainLoose === false && fog.villainLevel === 2, 'profils MASQUÉS : aucune info de niveau ne fuit vers le coach')
+  const seat = (idx: number, pos: string, isHero: boolean, hole: string, stack: number, bet: number, o: any = {}) =>
+    ({ idx, position: pos, isHero, level: 1, seatType: 'bot', isSittingOut: false, isEliminated: false, holeCards: H(hole), isFolded: !!o.folded, isAllIn: false, stack, bet })
+  const liveFog = buildSpotContext(liveSnapshot({
+    seats: [seat(0, 'BTN', false, 'JcTc', 950, 0), seat(1, 'SB', false, '7c2d', 995, 0, { folded: true }), seat(2, 'BB', false, 'Kd9s', 850, 100),
+      seat(3, 'UTG', false, 'Ks9c', 950, 0), seat(4, 'HJ', false, '6c4d', 1000, 0, { folded: true }), { ...seat(5, 'CO', true, 'AhKs', 950, 0), level: 0, seatType: 'human' }],
+    dealerIdx: 0, phase: 'flop', community: [...BD('Kh 8c 3d'), null, null], pot: 305, currentBet: 100, bb: 10,
+    actions: fogRec(true, false).actions.slice(0, 12), icmTighten: 1, hiddenProfiles: true,
+  }))!
+  t(JSON.stringify(liveFog) === JSON.stringify(fog), 'PARITÉ profils masqués : contexte live = contexte rejoué')
+  const liveDyn = buildSpotContext(snapshotFromRecord(fogRec(false, true), 12)!)!
+  const nKeys = (r: any) => Object.keys(r ?? {}).length
+  t(nKeys(liveDyn.villainRanges[3]) > nKeys(open.villainRanges[3]), 'table live : la range estimée d un limper récréatif est plus large')
+
+  // ── simulation : le coach du simulateur passe par le contexte unifié ──
+  const levels = [{ sb: 25, bb: 50, ante: 0 }, { sb: 50, bb: 100, ante: 0 }]
+  let simOk = true, simHands = 0
+  try {
+    const r = playTournament({ players: [{ kind: 'coach', tier: 2 }, { kind: 'bot', tier: 1 }, { kind: 'bot', tier: 2 }, { kind: 'bot', tier: 3 }], startStack: 2000, levels, handsPerLevel: 10, maxHands: 25 }, makeSimDecider)
+    simHands = r.hands
+  } catch (e) { simOk = false; console.log('   sim error', e) }
+  console.log(`   simulation : ${simHands} mains jouées par le coach unifié`)
+  t(simOk && simHands > 0, 'simulation : le coach (spotContext) joue un tournoi complet sans erreur')
 }
 
 console.log('\n' + '═'.repeat(52))

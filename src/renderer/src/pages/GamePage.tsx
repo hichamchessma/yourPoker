@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu } from 'lucide-react'
+import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X } from 'lucide-react'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
@@ -74,7 +74,14 @@ interface GameConfig {
   gameSpeed?: 'slow' | 'normal' | 'fast'
   /** Anonymous table: the hero is seated under a neutral name (nothing personal on screen). */
   anonymousMode?: boolean
-  slots: Array<{ type: string; level: number }>
+  slots: Array<{ type: string; level: number; stackBB?: number }>
+  /** "Brouillard de guerre": bot levels are hidden (neutral names / avatars, and the coach
+   *  and Range Vision read every opponent as a standard reg) — profile them by their play. */
+  hideProfiles?: boolean
+  /** Cash: a busted bot re-buys automatically for a random stack in [min, max] BB. */
+  autoRebuyBB?: [number, number]
+  /** "live": low-stakes live dynamic (limps, wide calls, multiway; regs iso wider). */
+  tableStyle?: 'live'
   scenario?: ScenarioCfg
   playLive?: boolean
   tournament?: TournamentCfg
@@ -120,6 +127,8 @@ const BNAMES: Record<number, string[]> = {
   3:['Semi-Pro Kim','GTO Greg','Smart Sara','Exploit Ed','Optimal Opus','Solver Sven','PIO Master','Balanced Bo'],
 }
 const HUMAN_NAMES = ['Alex','Marco','Nadia','Leo','Sofia','Yanis','Karim','Lina','Diego','Emma','Hugo','Inès']
+// Hidden-profile tables: names that say nothing about how the player plays.
+const NEUTRAL_NAMES = ['Youssef','Karim','Salma','Mehdi','Nadia','Omar','Rachid','Amine','Hamza','Leila','Anas','Zineb','Ayoub','Ilyas','Soukaina','Driss']
 const LGRAD: Record<number,[string,string]> = {
   0:['#0d2235','#00d4ff'], 1:['#0d2a0d','#22aa44'], 2:['#2a2008','#c9a227'], 3:['#300818','#cc3366'],
 }
@@ -222,13 +231,23 @@ function DockButton({ icon, label, onClick, side, tone, active = false, badge, t
   )
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0 }: {
+// The pure engine labels a sized action "RAISE $300" (it knows nothing of currencies) —
+// show it in the table's currency ("RAISE 300 DH").
+function actionLabel(label: string): string {
+  const m = /^(BET|RAISE) \$(\d+(?:\.\d+)?)$/.exec(label)
+  return m ? `${m[1]} ${money(Number(m[2]))}` : label
+}
+
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
+  /** Hidden-profile table: no level-coded colours / avatars. */
+  hideLevel?:boolean
 }) {
   const { t } = useTranslation()
-  const [bgD,bgL] = seat.seatType === 'human' ? HUMAN_GRAD : (LGRAD[seat.level] ?? LGRAD[2])
+  const shownLevel = hideLevel ? 2 : seat.level
+  const [bgD,bgL] = seat.seatType === 'human' ? HUMAN_GRAD : (LGRAD[shownLevel] ?? LGRAD[2])
   const initial = seat.name[0].toUpperCase()
   const hasCard0 = seat.holeCards[0] !== null
   const hasCard1 = seat.holeCards[1] !== null
@@ -315,7 +334,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
         <div className={`flex items-center ${compact?'gap-1.5 px-1.5 pt-1 pb-1':'gap-2 px-2.5 pt-1.5 pb-1'}`}>
           <div className="relative shrink-0 rounded-full"
             style={{boxShadow:seat.isActive?'0 0 0 2px rgba(0,212,255,0.6)':'0 0 0 1px rgba(255,255,255,0.12)'}}>
-            <PlayerAvatar spec={avatarForSeat(seat.level, seat.idx, seat.isHero, seat.seatType === 'human')} size={avatarSize} photo={seat.isHero ? '/assets/player-avatar.webp' : undefined}/>
+            <PlayerAvatar spec={avatarForSeat(shownLevel, seat.idx, seat.isHero, seat.seatType === 'human')} size={avatarSize} photo={seat.isHero ? '/assets/player-avatar.webp' : undefined}/>
             {seat.isActive&&(
               <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#00d4ff] border-2 border-[#040a18]">
                 <div className="w-full h-full rounded-full bg-[#00d4ff] animate-ping opacity-70"/>
@@ -329,7 +348,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
             </div>
             <div className="flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0 shadow-[0_0_4px_rgba(52,211,153,0.7)]"/>
-              <span className={`text-[12px] font-bold font-mono tabular-nums tracking-tight ${isLoser?'text-emerald-300/60':'text-emerald-300'}`}
+              <span className={`text-[12px] font-bold font-mono tabular-nums tracking-tight whitespace-nowrap ${isLoser?'text-emerald-300/60':'text-emerald-300'}`}
                 style={{textShadow:'0 1px 3px rgba(0,0,0,0.9)'}}>
                 {money(seat.stack)}
               </span>
@@ -357,7 +376,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
             :seat.lastAction==='ALL-IN'?'text-purple-300 bg-purple-900/30 border-purple-700/40'
             :seat.lastAction==='CHECK'?'text-sky-400 bg-sky-900/20 border-sky-700/30'
             :'text-emerald-400 bg-emerald-900/30 border-emerald-700/40'}`}>
-            {seat.lastAction}
+            {actionLabel(seat.lastAction)}
           </div>
         )}
         {isWinner&&seat.handStrength&&(
@@ -407,7 +426,7 @@ export default function GamePage(): JSX.Element {
   // Random button at the start of a fresh game → your POSITION (BTN/SB/BB/UTG…) is
   // random each time instead of always the button (positions rotate off the dealer).
   const randomDealer = () => Math.floor(Math.random() * Math.max(1, numPlayers))
-  const slots = cfg.slots ?? Array.from({length: numPlayers - 1}, () => ({type:'bot', level:2}))
+  const slots: GameConfig['slots'] = cfg.slots ?? Array.from({length: numPlayers - 1}, () => ({type:'bot', level:2}))
   const decisionTimer = cfg.decisionTimer && cfg.decisionTimer > 0 ? cfg.decisionTimer : 25
   // Table pacing from the setup: the bots think longer (slow) or snappier (fast). The
   // accelerator/turbo override it entirely, so this only shapes NORMAL-speed play.
@@ -526,6 +545,11 @@ export default function GamePage(): JSX.Element {
   const [hoverSeat, setHoverSeat] = useState<number | null>(null)
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null)
   const [heroPanelHover, setHeroPanelHover] = useState(false)
+  // Phone table with a FULL ring (7+ seats): the side seats fill the whole height of the
+  // screen edges, so the docks fold into the free top corners (menu + "tools") and only
+  // unfold on demand.
+  const [dockOpen, setDockOpen] = useState(false)
+  const crowdedDock = compactTable && gs.seats.length >= 7
   // Side docks — the "how does this work" tip on the look-at-a-player tool (tap to show).
   const [lookTip, setLookTip] = useState(false)
   useEffect(() => { if (!lookTip) return; const tm = setTimeout(() => setLookTip(false), 2600); return () => clearTimeout(tm) }, [lookTip])
@@ -826,6 +850,8 @@ export default function GamePage(): JSX.Element {
       heroProfit,
       winnerNames,
       icmTighten: handIcmRef.current.icm,
+      hiddenProfiles: cfg.hideProfiles || undefined,
+      tableStyle: cfg.tableStyle,
     }
     handHistoryRef.current = [...handHistoryRef.current, record]
     setHandHistory(handHistoryRef.current)
@@ -918,7 +944,7 @@ export default function GamePage(): JSX.Element {
         seatType = slot.type === 'human' ? 'human' : 'bot'
         // Clamp to the 3 bot tiers; a human plays on a Pro base + a live mood.
         level = Math.max(1, Math.min(3, slot.level ?? 2))
-        const pool = seatType === 'human' ? HUMAN_NAMES : (botNames[level as keyof typeof botNames] ?? botNames[2])
+        const pool = seatType === 'human' ? HUMAN_NAMES : cfg.hideProfiles ? NEUTRAL_NAMES : (botNames[level as keyof typeof botNames] ?? botNames[2])
         const available = pool.filter(n => !usedNames.has(n))
         name = available.length > 0
           ? available[Math.floor(Math.random() * available.length)]
@@ -926,8 +952,9 @@ export default function GamePage(): JSX.Element {
         usedNames.add(name)
       }
 
+      const slotStackBB = isHero ? undefined : slots[i < selectedSeat ? i : i - 1]?.stackBB
       return {
-        idx: i, name, isHero, stack, level, seatType,
+        idx: i, name, isHero, stack: slotStackBB ? Math.round(slotStackBB) * bbAmt : stack, level, seatType,
         holeCards: [null, null], cardsFaceUp: isHero,
         bet: 0, totalBet: 0, isFolded: false, isAllIn: false,
         isActive: false, lastAction: null,
@@ -943,10 +970,15 @@ export default function GamePage(): JSX.Element {
     // Decide who is dealt out this hand: the hero if they chose to sit out, and
     // anyone with no chips left (busted / eliminated). Sitting-out players start
     // the hand "folded" so every action/contention filter skips them.
-    const prepared = seats.map(s => ({
-      ...s,
-      isSittingOut: (s.isHero && sitOutRef.current) || s.stack <= 0 || s.isEliminated,
-    }))
+    const rebuy = !tournament ? cfg.autoRebuyBB : undefined
+    const prepared = seats.map(s => {
+      // Live cash: a busted bot re-buys straight away (40-60 BB on the Marrakech preset).
+      const re = rebuy && !s.isHero && s.seatType === 'bot' && (s.stack <= 0 || s.isEliminated)
+        ? { stack: Math.round(rebuy[0] + Math.random() * (rebuy[1] - rebuy[0])) * bbAmt, isEliminated: false }
+        : null
+      const t = re ? { ...s, ...re } : s
+      return { ...t, isSittingOut: (t.isHero && sitOutRef.current) || t.stack <= 0 || t.isEliminated }
+    })
     const { sbIdx, bbIdx } = findBlinds(prepared, dealerIdx)
     const n = prepared.length
     return prepared.map((s, i) => ({
@@ -1049,12 +1081,14 @@ export default function GamePage(): JSX.Element {
       // all-in CALL is labelled 'ALL-IN' (must NOT count — else everyone behind is wrongly
       // pushed into the vs-3bet tier) and a BB iso-raise is labelled 'BET' (must count).
       // Blinds excluded; maxTo starts at the BB, so only a bet-to above it is a raise.
-      let maxTo = bbAmt, preRaises = 0
+      let maxTo = bbAmt, preRaises = 0, limpers = 0
       for (const a of currentHandActionsRef.current) {
         if (a.phase !== 'preflop' || a.seatIdx < 0 || a.actionType === 'SB' || a.actionType === 'BB') continue
         if (a.amount > maxTo + 1e-6) { preRaises++; maxTo = a.amount }
+        else if (preRaises === 0 && a.actionType === 'CALL') limpers++
       }
-      const pp = preflopProbs(psv, posBonus, preRaises, tier, toCall, bbAmt > 0 ? toCall / bbAmt : 0)
+      const pp = preflopProbs(psv, posBonus, preRaises, tier, toCall, bbAmt > 0 ? toCall / bbAmt : 0,
+        { key: handKeyFromCards(c1, c2), live: cfg.tableStyle === 'live', limpers })
       let acc = pp.aggr
       if (rand < acc) {
         const size = preRaises === 0 ? 0.8 : 0.9     // opens a touch smaller than re-raises
@@ -1136,10 +1170,12 @@ export default function GamePage(): JSX.Element {
     const ctx = {
       preflop, board, toCall, potOdds,
       posBonus: POS_BONUS[seat.position] ?? 0.75,
-      tier: Math.max(1, Math.min(3, seat.level)),
+      tier: cfg.hideProfiles ? 2 : Math.max(1, Math.min(3, seat.level)),
       human: seat.seatType === 'human',
       mood: moodRef.current[seatIdx] ?? 0,
-      priorRaises: raisesSoFar,  // # of raises this player faced (0/1/2/≥3) → open/3-bet/4-bet logic
+      priorRaises: raisesSoFar,
+      live: cfg.tableStyle === 'live',
+      limpers: preflop && raisesSoFar === 0 ? numCallers : 0,  // # of raises this player faced (0/1/2/≥3) → open/3-bet/4-bet logic
       // The PRICE in big blinds — a jam is a call-off, not a flat-call. The bots already
       // decide on it (preflopProbs priceBB); without it here the SHOWN range stayed wide
       // on exactly the spots that matter most (a 100bb shove).
@@ -1225,7 +1261,7 @@ export default function GamePage(): JSX.Element {
       amount: actualAmount,
     }, newPot)
 
-    const newLog = [...currentGs.log, `${seat.name}: ${lastAction}`]
+    const newLog = [...currentGs.log, `${seat.name}: ${actionLabel(lastAction)}`]
     return {
       ...currentGs,
       seats,
@@ -2618,6 +2654,7 @@ export default function GamePage(): JSX.Element {
   const spotFor = (st: GState) => buildSpotContext(liveSnapshot({
     seats: st.seats, dealerIdx: st.dealerIdx, phase: st.phase, community: st.community,
     pot: st.pot, currentBet: st.currentBet, bb: bbAmt, actions: currentHandActionsRef.current, icmTighten,
+    hiddenProfiles: !!cfg.hideProfiles, live: cfg.tableStyle === 'live',
   }))
   const spot = hero ? spotFor(gs) : null
   const canCheck = isHeroTurn && gs.currentBet === (hero?.bet ?? 0)
@@ -3013,13 +3050,19 @@ export default function GamePage(): JSX.Element {
             of the coach cards): coach & reading tools on the left, flow controls on the
             right. Desktop: the left dock leaves the menu's hover strip free; touch: the
             dock's first button opens the menu (it replaces the old edge tab). */}
-        <div className={`absolute top-1/2 -translate-y-1/2 z-40 flex flex-col ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+        <div className={`absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
           style={{ left: isTouch ? 'max(4px, env(safe-area-inset-left))' : 24 }}
           onClick={e => e.stopPropagation()}>
           {isTouch && (
             <DockButton side="left" icon={<Menu size={18}/>} label={t('game.dockMenu')}
               onClick={() => window.dispatchEvent(new Event('yp:open-menu'))}/>
           )}
+          {crowdedDock && (
+            <DockButton side="left" icon={dockOpen ? <X size={18}/> : <MoreVertical size={18}/>} label={t('game.dockTools')}
+              active={dockOpen} tone={{ border: 'rgba(0,212,255,0.55)', bg: 'rgba(0,212,255,0.16)', fg: '#67e8f9' }}
+              onClick={() => setDockOpen(v => !v)}/>
+          )}
+          {(!crowdedDock || dockOpen) && <>
           {hero && !noHelp && gs.phase !== 'idle' && (
             <DockButton side="left" icon={<Brain size={18}/>}
               label={coachOpen && !coachMin ? t('coach.collapse') : t('game.dockCoach')}
@@ -3048,6 +3091,7 @@ export default function GamePage(): JSX.Element {
                 </span>
               ) : undefined}/>
           )}
+          </>}
           {/* "Follow the coach" — tournament auto-pilot: one click plays EXACTLY the
               coach's recommended move (precise size). Shortcut: S. Lives in the dock so
               it never sits on the Fold button. */}
@@ -3060,8 +3104,8 @@ export default function GamePage(): JSX.Element {
           )}
         </div>
 
-        {gs.phase !== 'idle' && (
-          <div className={`absolute top-1/2 -translate-y-1/2 z-40 flex flex-col ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+        {gs.phase !== 'idle' && (!crowdedDock || dockOpen) && (
+          <div className={`absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
             style={{ right: isTouch ? 'max(4px, env(safe-area-inset-right))' : 16 }}
             onClick={e => e.stopPropagation()}>
             {sessionFormat && !simMode && (
@@ -3296,6 +3340,7 @@ export default function GamePage(): JSX.Element {
                   seat={seat}
                   compact={compactTable}
                   bbUnit={showBB ? bbAmt : 0}
+                  hideLevel={!!cfg.hideProfiles}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)` : pos.transform }}
                   isWinner={isWinner}

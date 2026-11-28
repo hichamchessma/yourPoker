@@ -319,7 +319,7 @@ export async function evaluateSessionAsync(records: HandHistoryRecord[]): Promis
 export function reconstructRanges(record: HandHistoryRecord, stepIdx: number): Record<number, RangeWeights> {
   const ranges: Record<number, RangeWeights> = {}
   record.players.forEach(p => { ranges[p.idx] = initRange() })
-  let currentBet = 0, pot = 0, preRaises = 0
+  let currentBet = 0, pot = 0, preRaises = 0, limpers = 0
   const bet: Record<number, number> = {}
   record.players.forEach(p => { bet[p.idx] = 0 })
   for (let i = 0; i <= stepIdx && i < record.actions.length; i++) {
@@ -339,9 +339,11 @@ export function reconstructRanges(record: HandHistoryRecord, stepIdx: number): R
       ranges[a.seatIdx] = applyAction(ranges[a.seatIdx] ?? initRange(board), cat, {
         preflop, board, toCall, potOdds: toCall > 0 ? toCall / (pot + toCall) : 0,
         posBonus: POS_BONUS[p.position] ?? 0.75,
-        tier: Math.max(1, Math.min(3, p.level)),
+        tier: record.hiddenProfiles ? 2 : Math.max(1, Math.min(3, p.level)),
         human: p.seatType === 'human', mood: 0,
         priorRaises: preRaises,
+        live: record.tableStyle === 'live',
+        limpers: preflop && preRaises === 0 ? limpers : 0,
         // size of a BET or RAISE as a fraction of the pot → a big size polarizes the
         // read, a small one merges it.
         betFrac: !preflop && cat === 'aggr' && pot > 0 ? a.amount / pot : undefined,
@@ -352,6 +354,7 @@ export function reconstructRanges(record: HandHistoryRecord, stepIdx: number): R
     if (a.actionType === 'FOLD') { /* stays */ }
     else if (a.actionType !== 'CHECK') { bet[a.seatIdx] = a.amount; if (a.amount > currentBet) currentBet = a.amount; pot = a.potAfter }
     if (a.actionType === 'RAISE' || a.actionType === 'BET' || a.actionType === 'ALL-IN') preRaises++
+    else if (a.phase === 'preflop' && a.actionType === 'CALL' && preRaises === 0) limpers++
   }
   return ranges
 }

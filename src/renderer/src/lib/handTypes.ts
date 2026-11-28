@@ -29,6 +29,10 @@ export interface HandHistoryRecord {
   /** Tournament ICM factor frozen for this hand (1 = none) — so the replay verdict
    *  judges with the same pressure the live coach used. Absent on older records. */
   icmTighten?: number
+  /** Hidden-profile table: the coach / Range Vision read every bot as a standard reg. */
+  hiddenProfiles?: boolean
+  /** Table dynamic the bots played with ("live" = Marrakech-style low-stakes live game). */
+  tableStyle?: 'live'
 }
 
 // -- Coach critique of one hero action (the "Juge mon coup" verdict) --

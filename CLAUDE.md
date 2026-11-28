@@ -31,7 +31,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
-| **Coach** (102) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots | `npm run bench:coach` |
+| **Coach** (116) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation | `npm run bench:coach` |
 | **Moteur** (57) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture** | `npm run bench:engine` |
 
 Un banc échoué **sort en code 1** et liste les invariants cassés. Les assertions utilisent des mains

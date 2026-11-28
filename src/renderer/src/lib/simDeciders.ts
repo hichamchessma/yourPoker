@@ -1,15 +1,15 @@
 // Decision functions for the simulation engine. The BOT decider ports the in-game
-// decideBotAction; the COACH decider reuses the REAL coach brain (buildRangeMap /
-// buildJamCallMap pre-flop, getPostflopAdvice post-flop) with the same context the
-// live coach reconstructs — so the sim measures the actual coach, not an approximation.
+// decideBotAction; the COACH decider builds the SAME spot context as the live table and
+// the replay (lib/spotContext) and calls the shared coach entry points — so the sim
+// measures the actual coach, not an approximation.
 import { preflopProbs, policyFor, madeStrength, preflopStrength, hasStrongDraw, POS_BONUS } from './rangeEstimator'
-import { getPostflopAdvice, type VillainTier } from './postflopAdvisor'
-import { buildRangeMap, buildJamCallMap, handKeyFromCards, type Scenario } from './preflopRanges'
+import { handKeyFromCards } from './preflopRanges'
+import { buildSpotContext, coachPreflopMap, coachPostflopAdvice, isFiveBetJam, type SpotSnapshot } from './spotContext'
+import type { HistoryAction } from './handTypes'
 import type { SimSeat, HandState, SimDecision, Decider } from './simEngine'
 
 
 const totalPot = (hs: HandState) => hs.pot + hs.seats.reduce((a, s) => a + s.bet, 0)
-const liveSeats = (hs: HandState) => hs.seats.filter(s => s.inHand && !s.folded)
 
 // Count REAL pre-flop raises so far (open + 3-bet + 4-bet + all-in raises) by walking
 // the bet level; an all-in CALL doesn't raise the level so it isn't counted.
@@ -18,28 +18,6 @@ function preflopRaises(hs: HandState): number {
   for (const a of hs.actions) { if (a.street !== 'preflop') continue; if ((a.type === 'BET' || a.type === 'RAISE' || a.type === 'ALL-IN') && a.amount > mx) { r++; mx = a.amount } }
   return r
 }
-const preflopCallers = (hs: HandState) => hs.actions.filter(a => a.street === 'preflop' && a.type === 'CALL').length
-
-// Action-order helpers (seat distance from the first actor of the street).
-function orderIdx(hs: HandState, seatIdx: number, firstActorIdx: number): number {
-  const n = hs.seats.length
-  return ((seatIdx - firstActorIdx) % n + n) % n
-}
-function firstActor(hs: HandState, preflop: boolean): number {
-  const n = hs.seats.length
-  // pre-flop: first live seat after the BB (button+2, or button+1 heads-up); post-flop: first live after button
-  const nLive = hs.seats.filter(s => s.inHand).length
-  const base = preflop ? (nLive === 2 ? hs.buttonIdx : (hs.buttonIdx + 2) % n) : hs.buttonIdx
-  for (let k = 1; k <= n; k++) { const i = (base + k) % n; const s = hs.seats[i]; if (s.inHand && !s.folded) return i }
-  return (base + 1) % n
-}
-
-function effectiveStack(hs: HandState, seat: SimSeat): number {
-  const mine = seat.stack + seat.bet
-  const villains = liveSeats(hs).filter(s => s.id !== seat.id).map(s => s.stack + s.bet)
-  return villains.length ? Math.min(mine, Math.max(...villains)) : mine
-}
-
 // ── BOT ──────────────────────────────────────────────────────────────────────
 function botDecision(seat: SimSeat, hs: HandState): SimDecision {
   const c1 = seat.hole![0], c2 = seat.hole![1]
@@ -62,7 +40,7 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
   const raiseTo = (frac: number) => Math.min(allInTo, Math.max(minTo, hs.currentBet + roundBB((pot + toCall) * frac)))
   if (!onBoard) {
     const psv = preflopStrength(c1, c2)
-    const pp = preflopProbs(psv, posBonus, preflopRaises(hs), tier, toCall, bb > 0 ? toCall / bb : 0)
+    const pp = preflopProbs(psv, posBonus, preflopRaises(hs), tier, toCall, bb > 0 ? toCall / bb : 0, { key: handKeyFromCards(c1, c2) })
     let acc = pp.aggr
     if (rand < acc) { const size = preflopRaises(hs) === 0 ? 0.8 : 0.9; return toCall === 0 ? { action: 'bet', to: raiseTo(size) } : { action: 'raise', to: raiseTo(size) } }
     acc += pp.call; if (rand < acc) return toCall > 0 ? { action: 'call' } : { action: 'check' }
@@ -85,88 +63,59 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
 }
 
 // ── COACH (the real brain) ─────────────────────────────────────────────────────
+// The sim's table → the SAME spot snapshot the live table and the replay build, so the
+// coach decides here exactly as it does in a real game (one context, lib/spotContext).
+function simSnapshot(seat: SimSeat, hs: HandState): SpotSnapshot {
+  const idxOf = (id: number) => hs.seats.findIndex(s => s.id === id)
+  const name = (id: number) => 'S' + id
+  // Blinds aren't logged by the sim → re-create them so the raise accounting starts right.
+  const blinds: HistoryAction[] = []
+  hs.seats.forEach((s, i) => {
+    if (!s.inHand) return
+    if (s.position === 'SB' || s.position === 'BTN/SB') blinds.push({ phase: 'preflop', seatIdx: i, name: name(s.id), isHero: s.id === seat.id, actionType: 'SB', amount: hs.sb, potAfter: 0 })
+    if (s.position === 'BB') blinds.push({ phase: 'preflop', seatIdx: i, name: name(s.id), isHero: s.id === seat.id, actionType: 'BB', amount: hs.bb, potAfter: 0 })
+  })
+  const acts: HistoryAction[] = hs.actions.map(a => ({
+    phase: a.street, seatIdx: idxOf(a.id), name: name(a.id), isHero: a.id === seat.id, actionType: a.type, amount: a.amount, potAfter: 0,
+  }))
+  return {
+    seats: hs.seats.map((s, i) => ({
+      idx: i, position: s.position, isHero: s.id === seat.id, level: Math.max(1, Math.min(3, s.tier || 2)), human: false,
+      dealt: s.inHand, folded: s.folded, allIn: s.allIn, stack: s.stack, bet: s.bet,
+    })),
+    dealerIdx: hs.buttonIdx, phase: hs.street, board: hs.board, pot: totalPot(hs), currentBet: hs.currentBet, bb: hs.bb,
+    actions: [...blinds, ...acts], icmTighten: 1,
+  }
+}
+
 function coachDecision(seat: SimSeat, hs: HandState): SimDecision {
   const c1 = seat.hole![0], c2 = seat.hole![1]
-  const board = hs.board
   const toCall = hs.currentBet - seat.bet
   const allInTo = seat.bet + seat.stack
   const minTo = hs.currentBet + hs.minRaise
   const bb = hs.bb
   const pot = totalPot(hs)
-  const seatIdx = hs.seats.indexOf(seat)
-  const live = liveSeats(hs)
-  const opponents = Math.max(1, live.length - 1)
-  const effStack = effectiveStack(hs, seat)
-  const effBB = effStack / bb
   const rb = (x: number) => Math.max(bb, Math.round(x / bb) * bb)
+  const ctx0 = buildSpotContext(simSnapshot(seat, hs))
+  if (!ctx0) return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
+  // Lighter Monte-Carlo: thousands of simulated tournaments; the stats stay stable.
+  const ctx = { ...ctx0, iters: 400 }
 
-  if (board.length < 3) {
-    // ── pre-flop: REAL charts ──
-    const raises = preflopRaises(hs)
-    const callers = preflopCallers(hs)
-    const scenario: Scenario = raises >= 3 ? 'vs4bet' : raises === 2 ? 'vs3bet'
-      : raises === 1 ? (callers > 0 ? 'squeeze' : 'vsopen') : (callers > 0 ? 'iso' : 'rfi')
-    const fa = firstActor(hs, true)
-    const myOrder = orderIdx(hs, seatIdx, fa)
-    const playersBehind = live.filter(s => s.id !== seat.id && orderIdx(hs, hs.seats.indexOf(s), fa) > myOrder).length
-    const numAllIn = live.filter(s => s.id !== seat.id && s.allIn).length
-    const raiseToBB = bb > 0 ? hs.currentBet / bb : 2.5
-    const potOdds = toCall > 0 ? toCall / (pot + toCall) : 0
-    const lastRaiserSeat = (() => { let mx = hs.bb, idx = -1; for (const a of hs.actions) { if (a.street === 'preflop' && (a.type === 'BET' || a.type === 'RAISE' || a.type === 'ALL-IN') && a.amount > mx) { mx = a.amount; idx = a.id } } return idx })()
-    const vsOpenerPos = scenario === 'vsopen' && lastRaiserSeat >= 0 ? hs.seats.find(s => s.id === lastRaiserSeat)?.position : undefined
-    const key = handKeyFromCards(c1, c2)
-    const vsJam = numAllIn >= 1
-    const map = vsJam
-      ? buildJamCallMap(effBB, numAllIn, 1, false)
-      : buildRangeMap(scenario, seat.position, playersBehind, { effBB, raiseToBB, multiway: live.length > 2, vsOpenerPos, closingAction: playersBehind === 0, potOdds })
-    const chart = map.get(key) ?? 'fold'
+  if (hs.board.length < 3) {
+    const chart = coachPreflopMap(ctx).get(handKeyFromCards(c1, c2)) ?? 'fold'
     if (chart === 'fold') return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
     if (chart === 'call') return toCall <= 0 ? { action: 'check' } : { action: 'call' }
-    if (effBB <= 13 || vsJam) return { action: 'allin' }
-    if (chart === 'raise' && (scenario === 'vsopen' || scenario === 'squeeze')) return { action: 'allin' } // re-shove zone
-    if (chart === '4bet' && scenario === 'vs4bet') return { action: 'allin' } // a 5-bet is all-in, never a 2.3× raise
+    if (ctx.effBB <= 13 || ctx.numAllIn >= 1) return { action: 'allin' }
+    if (chart === 'raise' && (ctx.scenario === 'vsopen' || ctx.scenario === 'squeeze')) return { action: 'allin' } // re-shove zone
+    if (isFiveBetJam(ctx, chart)) return { action: 'allin' } // a 5-bet is all-in, never a 2.3× raise
     let to: number
     if (chart === '3bet') to = Math.round(hs.currentBet * 3)
     else if (chart === '4bet') to = Math.round(hs.currentBet * 2.3)
-    else { const limpers = hs.seats.filter(s => s.inHand && !s.folded && s.id !== seat.id && s.bet >= bb && s.bet < hs.currentBet).length; to = Math.round((scenario === 'iso' ? 3.5 : 2.5) * bb) + limpers * bb }
+    else { const limpers = hs.seats.filter(s => s.inHand && !s.folded && s.id !== seat.id && s.bet >= bb && s.bet < hs.currentBet).length; to = Math.round((ctx.scenario === 'iso' ? 3.5 : 2.5) * bb) + limpers * bb }
     return { action: toCall <= 0 ? 'bet' : 'raise', to: Math.min(allInTo, Math.max(minTo, rb(to))) }
   }
 
-  // ── post-flop: REAL getPostflopAdvice with reconstructed context ──
-  const isAggro = (a: typeof hs.actions[number]) => a.type === 'BET' || a.type === 'RAISE' || a.type === 'ALL-IN'
-  const villainAggro = hs.actions.filter(a => isAggro(a) && a.id !== seat.id && a.street !== 'preflop')
-  const postBets = villainAggro
-  const barrels = new Set(postBets.map(a => a.street)).size
-  const aggressors = new Set(postBets.map(a => a.id)).size
-  const streets: ('flop' | 'turn' | 'river')[] = ['flop', 'turn', 'river']
-  const curStreetIdx = streets.indexOf(hs.street as 'flop' | 'turn' | 'river')
-  const cappedRange = curStreetIdx > 0 && streets.slice(0, curStreetIdx).some(st => {
-    const acts = hs.actions.filter(a => a.street === st && a.id !== seat.id)
-    return acts.length > 0 && !acts.some(a => isAggro(a))
-  })
-  const sizeFrac = toCall > 0 && (pot - toCall) > 0 ? toCall / (pot - toCall) : 0
-  const sizeBoost = sizeFrac >= 1 ? 0.55 : sizeFrac >= 0.66 ? 0.45 : sizeFrac >= 0.45 ? 0.36 : sizeFrac >= 0.25 ? 0.22 : 0.08
-  const raisesPre = preflopRaises(hs)
-  const preAggr = raisesPre >= 3 ? 0.6 : raisesPre === 2 ? 0.4 : 0
-  const aggression = Math.min(0.85, Math.max(preAggr, villainAggro.length * 0.28, sizeBoost + (barrels - 1) * 0.18))
-  const villainTier: VillainTier | undefined = raisesPre >= 3 ? '4bet' : raisesPre === 2 ? '3bet' : undefined
-  const calledStreets = new Set(hs.actions.filter(a => a.id !== seat.id && a.type === 'CALL' && a.street !== 'preflop').map(a => a.street)).size
-  const callPressure = Math.min(0.85, calledStreets * 0.25 + (live.length > 2 ? 0.15 : 0))
-  const lastPostAgg = postBets.length ? postBets[postBets.length - 1].id : -1
-  const preRaiserId = (() => { let mx = hs.bb, idx = -1; for (const a of hs.actions) { if (a.street === 'preflop' && isAggro(a) && a.amount > mx) { mx = a.amount; idx = a.id } } return idx })()
-  const donkLead = toCall > 0 && preRaiserId >= 0 && lastPostAgg >= 0 && lastPostAgg !== preRaiserId
-  const curAggro = hs.actions.filter(a => a.street === hs.street && isAggro(a)).length
-  const facingRaise = toCall > 0 && curAggro >= 2
-  // in position: no live opponent acts after the coach post-flop (button acts last)
-  const faPost = hs.buttonIdx
-  const myPost = orderIdx(hs, seatIdx, (faPost + 1) % hs.seats.length)
-  const inPosition = !live.some(s => s.id !== seat.id && !s.allIn && orderIdx(hs, hs.seats.indexOf(s), (faPost + 1) % hs.seats.length) > myPost)
-
-  const adv = getPostflopAdvice({
-    hole: [c1, c2], board, pot, toCall, heroStack: seat.stack, effStack, opponents, inPosition,
-    aggression, barrels, bb, villainTier, aggressors, cappedRange, callPressure, donkLead, facingRaise,
-    iters: 400, // lighter Monte-Carlo: fast enough for thousands of tournaments, stats stay stable
-  })
+  const adv = coachPostflopAdvice(ctx, [c1, c2])
   if (adv.action === 'FOLD') return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
   if (adv.action === 'CHECK') return { action: 'check' }
   if (adv.action === 'CALL') return { action: 'call' }

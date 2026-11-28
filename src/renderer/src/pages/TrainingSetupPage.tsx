@@ -11,7 +11,9 @@ import RotateGate from '../components/RotateGate'
 
 // ── Types ──────────────────────────────────────────────────────────
 type SlotType = 'bot' | 'human' | 'empty'
-interface Slot { type: SlotType; level: number }
+interface Slot { type: SlotType; level: number; stackBB?: number }
+// Table mode set by a preset: hidden bot profiles, live dynamic, automatic bot re-buys.
+interface TableMode { hidden: boolean; live: boolean; autoRebuyBB: [number, number] }
 
 const BOT_LEVELS = [
   { level: 1, nameKey: 'train.botAmateur', color: '#22cc44', descKey: 'train.descAmateur' },
@@ -30,7 +32,20 @@ const POS_LABELS: Record<number, string[]> = {
   9: ['BTN','SB','BB','UTG','UTG+1','MP','MP+1','HJ','CO'],
 }
 
-const PRESETS = [
+interface Preset {
+  id: string; icon: string; nameKey: string; players: number; stack: number; sb: number; bb: number; bots: number[]
+  currency?: string
+  /** Bot stacks in BB by level (range [min, max] → random per seat); default = the hero's. */
+  stacksBB?: Record<number, [number, number]>
+  mode?: TableMode
+}
+const PRESETS: Preset[] = [
+  // "Marrakech 1000": a realistic low-stakes live game — 9-max, 25/50 DH, 4 recreationals on
+  // ~20 BB, 3 regs + 1 aggro reg on 20-150 BB, profiles HIDDEN (read them by their play),
+  // busted bots re-buy 40-60 BB, and the bots play the live dynamic (limps, multiway).
+  { id: 'marrakech', icon: '🕌', nameKey: 'train.presetMarrakechName', players: 9, stack: 40, sb: 25, bb: 50, currency: 'DH',
+    bots: [1, 1, 1, 1, 2, 2, 2, 3], stacksBB: { 1: [20, 20], 2: [20, 150], 3: [20, 150] },
+    mode: { hidden: true, live: true, autoRebuyBB: [40, 60] } },
   { id: 'cash',   icon: '💵', nameKey: 'train.presetCashName',   players: 6, stack: 100, sb: 1,  bb: 2,  bots: [2,2,2,2,2] },
   { id: 'ft',     icon: '🏆', nameKey: 'train.presetFtName',     players: 9, stack: 50,  sb: 5,  bb: 10, bots: [2,2,2,3,3,2,2,3] },
   { id: 'hu',     icon: '⚔️', nameKey: 'train.presetHuName',     players: 2, stack: 200, sb: 1,  bb: 2,  bots: [3] },
@@ -213,6 +228,7 @@ export default function TrainingSetupPage(): JSX.Element {
     Array.from({ length: 8 }, (_, i) => ({ type: i < 5 ? 'bot' : 'empty', level: 2 } as Slot))
   )
   const [activeSeat, setActiveSeat] = useState<number | null>(null)
+  const [tableMode, setTableMode] = useState<TableMode | null>(null)
   // Exact pixel size of the felt, computed to fit (contain) the 300:226 SVG in the
   // available area. Sizing the box with width:100% + maxHeight:100% + aspect-ratio
   // all at once breaks the ratio on short (landscape-phone) viewports — the SVG
@@ -246,16 +262,24 @@ export default function TrainingSetupPage(): JSX.Element {
     if (slotIdx >= 0) updateSlot(slotIdx, update)
   }
 
-  const applyPreset = (p: typeof PRESETS[0]) => {
+  const applyPreset = (p: Preset) => {
     setNumPlayers(p.players)
     setSelectedSeat(0)
     setStackBB(p.stack)
+    if (p.currency) setCurrency(p.currency)
     setSb(p.sb)
     setBb(p.bb)
     setActiveSeat(null)
+    setTableMode(p.mode ?? null)
+    // Hidden profiles: shuffle who sits where, so the seat order gives nothing away.
+    const lv = p.mode?.hidden ? [...p.bots].sort(() => Math.random() - 0.5) : p.bots
+    const stackFor = (level: number) => {
+      const r = p.stacksBB?.[level]
+      return r ? Math.round((r[0] + Math.random() * (r[1] - r[0])) / 5) * 5 : undefined
+    }
     setSlots(prev => prev.map((_s, i) => {
-      const lvl = p.bots[i]
-      return lvl !== undefined ? { type: 'bot', level: lvl } : { type: 'empty', level: 3 }
+      const lvl = lv[i]
+      return lvl !== undefined ? { type: 'bot', level: lvl, stackBB: stackFor(lvl) } : { type: 'empty', level: 3 }
     }))
   }
 
@@ -306,7 +330,8 @@ export default function TrainingSetupPage(): JSX.Element {
     const safeSb = Math.min(safeBb, Math.max(1, Math.round(sb)))
     const safeAnte = Math.max(0, Math.round(ante))
     navigate('/game', {
-      state: { numPlayers, selectedSeat: safeSelectedSeat, stackBB, sb: safeSb, bb: safeBb, ante: safeAnte, decisionTimer, gameVariant, gameSpeed, anonymousMode, slots, displayName, currency }
+      state: { numPlayers, selectedSeat: safeSelectedSeat, stackBB, sb: safeSb, bb: safeBb, ante: safeAnte, decisionTimer, gameVariant, gameSpeed, anonymousMode, slots, displayName, currency,
+        hideProfiles: tableMode?.hidden || undefined, autoRebuyBB: tableMode?.autoRebuyBB, tableStyle: tableMode?.live ? 'live' : undefined }
     })
   }
 
@@ -501,13 +526,14 @@ export default function TrainingSetupPage(): JSX.Element {
                     const isPlayer = i === safeSelectedSeat
                     const slot = isPlayer ? { type: 'bot' as SlotType, level: 1 } : getSlotForSeat(i)
                     const isEmpty = !isPlayer && slot.type === 'empty'
-                    const botColor = slot.type === 'bot' ? (BOT_LEVELS[slot.level - 1]?.color ?? '#f0d060') : '#44aaff'
+                    const fog = !!tableMode?.hidden && slot.type === 'bot'
+                    const botColor = fog ? '#b8c2d0' : slot.type === 'bot' ? (BOT_LEVELS[slot.level - 1]?.color ?? '#f0d060') : '#44aaff'
                     const borderColor = isPlayer ? '#00d4ff' : isEmpty ? 'rgba(255,255,255,0.14)' : botColor
                     const fillColor   = isPlayer ? 'rgba(0,212,255,0.22)' : isEmpty ? 'rgba(255,255,255,0.04)' : 'rgba(10,20,35,0.82)'
                     const isActive    = activeSeat === i
                     const lbl         = labels[i] ?? `S${i+1}`
                     const lblXY       = posLabelXY(i, numPlayers)
-                    const botName     = slot.type === 'bot' ? t(BOT_LEVELS[slot.level - 1]?.nameKey ?? 'train.botPro') : ''
+                    const botName     = fog ? '?' : slot.type === 'bot' ? t(BOT_LEVELS[slot.level - 1]?.nameKey ?? 'train.botPro') : ''
 
                     return (
                       <g key={i} style={{ cursor: isPlayer ? 'default' : 'pointer' }}
@@ -597,6 +623,11 @@ export default function TrainingSetupPage(): JSX.Element {
               </div>
             </div>
 
+            {tableMode && (
+              <div className="flex-shrink-0 -mt-1 px-2.5 py-1 rounded-full border border-white/15 bg-black/40 text-[10px] font-bold uppercase tracking-wider text-white/70 whitespace-nowrap">
+                {t('train.fogBadge', { min: tableMode.autoRebuyBB[0], max: tableMode.autoRebuyBB[1] })}
+              </div>
+            )}
             {/* Hint — under the felt, never over the hero's "YOU" seat */}
             <div className="flex-shrink-0 flex items-center gap-2 -mt-1 md:-mt-2 whitespace-nowrap">
               <span className="text-[10px] text-white/35 uppercase tracking-wide">{t('train.clickSeat')}</span>

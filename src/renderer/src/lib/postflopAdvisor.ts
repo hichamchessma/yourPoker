@@ -272,13 +272,15 @@ function betFrequency(oppHole: Card[], board: Card[], a: number, donkLead = fals
 // stable while still crushing top-pair equity in a 4-bet pot.)
 export type VillainTier = 'raised' | '3bet' | '4bet'
 // Fallback template only — the coach normally passes each opponent's OWN preflop range
-// (PreRanges, replayed through the bots' policy). Kept in line with the bots: a bot
-// 4-bets QQ+ only (never AK).
+// (PreRanges, replayed through the bots' policy). Kept in line with the bots' 4-bets:
+// Amateur QQ+ · Pro QQ+, AKs · Expert QQ+, AK, A5s (part-time bluff) — blended here.
 function preflopWeight(a: Card, b: Card, tier: VillainTier): number {
   const hi = Math.max(RV[a.rank], RV[b.rank]), lo = Math.min(RV[a.rank], RV[b.rank])
   const pair = a.rank === b.rank, suited = a.suit === b.suit
-  if (tier === '4bet') {                          // a bot's 4-bet: QQ+
-    if (pair && lo >= 12) return 1                // QQ+
+  if (tier === '4bet') {
+    if (pair && lo >= 12) return 1                // QQ+ (everyone)
+    if (hi === 14 && lo === 13) return suited ? 0.7 : 0.25  // AKs (Pro/Expert), AKo (Expert)
+    if (hi === 14 && lo === 5 && suited) return 0.15        // A5s (Expert bluff)
     return 0.02
   }
   if (tier === '3bet') {                          // ≈ 99+, AJ+, KQ, suited broadways

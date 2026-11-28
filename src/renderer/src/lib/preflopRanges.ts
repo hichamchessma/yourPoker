@@ -299,7 +299,7 @@ function combosOfKey(k: string): number { return k.length === 2 ? 6 : (k[2] === 
 export interface JamContext {
   raiseLevel?: number    // genuine preflop raises incl. the jam (1 open-jam, 2 3-bet jam, 3 4-bet jam, 4 5-bet jam)
   potOdds?: number       // price of the call (capped to the hero's stack)
-  jammer?: { position: string; level: number; priorRaises: number; priceBB: number }
+  jammer?: { position: string; level: number; priorRaises: number; priceBB: number; live?: boolean }
 }
 
 // A 169-key range (per-combo weight) → the exact weighted combos it contains.
@@ -324,7 +324,7 @@ function jammerCombos(j: NonNullable<JamContext['jammer']>): { cards: [Card, Car
   const range: Record<string, number> = {}
   for (const h of RANKED) {
     const rep1: Card = { rank: h.key[0], suit: '♠' }, rep2: Card = { rank: h.key[1], suit: h.key.endsWith('s') ? '♠' : '♥' }
-    const w = preflopProbs(preflopStrength(rep1, rep2), posBonus, j.priorRaises, tier, 1, j.priceBB).aggr
+    const w = preflopProbs(preflopStrength(rep1, rep2), posBonus, j.priorRaises, tier, 1, j.priceBB, { key: h.key, live: j.live }).aggr
     if (w > 0) range[h.key] = w
   }
   return rangeToCombos(range)
@@ -337,7 +337,7 @@ export function buildJamCallMap(effBB: number, numAllIn: number, icmTighten = 1,
   // QQ/AK/JJ calling a bot's AA-KK 5-bet shove (~18% / ~13% equity vs ~40% needed).
   if (numAllIn === 1 && jam.jammer && jam.jammer.priorRaises >= 2 && jam.potOdds !== undefined && jam.potOdds > 0) {
     const need = Math.min(0.95, jam.potOdds / Math.max(0.5, icmTighten) + (raiserBehind ? 0.08 : 0))
-    const ck = [jam.jammer.position, jam.jammer.level, jam.jammer.priorRaises, Math.round(jam.jammer.priceBB), Math.round(need * 100)].join('|')
+    const ck = [jam.jammer.position, jam.jammer.level, jam.jammer.priorRaises, Math.round(jam.jammer.priceBB), jam.jammer.live ? 'L' : '', Math.round(need * 100)].join('|')
     const hit = JAM_EQ_CACHE.get(ck)
     if (hit) return hit
     const range = jammerCombos(jam.jammer)

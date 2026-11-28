@@ -603,6 +603,8 @@
     "presetSchoolName": "Escuela de Póker",
     "presetSchoolDesc": "Bots mixtos para practicar",
     "presetWildName": "Wild West",
+    "presetMarrakechName": "Marrakech 1000",
+    "fogBadge": "🕶 Perfiles ocultos · juego en vivo · recompra auto {{min}}–{{max}} BB",
     "presetWildDesc": "Mesas caóticas"
   },
   "game": {
@@ -651,6 +653,7 @@
     "startGame": "✦ Empezar la partida ✦",
     "startShort": "Empezar",
     "dockMenu": "Menú",
+    "dockTools": "Herramientas",
     "dockCoach": "Coach",
     "dockHistory": "Historial",
     "followCoach": "Seguir al coach"

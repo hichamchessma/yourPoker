@@ -69,6 +69,7 @@ export interface SpotSnapshot {
   board: Card[]; pot: number; currentBet: number; bb: number
   actions: HistoryAction[]   // this hand's actions BEFORE the decision (incl. street events)
   icmTighten: number         // tournament ICM factor frozen for the hand (1 = none)
+  live?: boolean             // "live" table dynamic (the bots limp / call wide — see preflopProbs)
 }
 
 // Live table → snapshot. Takes the GamePage seat shape structurally (no import of the page).
@@ -77,15 +78,17 @@ export function liveSnapshot(g: {
     holeCards: (Card | null)[]; isFolded: boolean; isAllIn: boolean; stack: number; bet: number }>
   dealerIdx: number; phase: Phase; community: (Card | null)[]; pot: number; currentBet: number; bb: number
   actions: HistoryAction[]; icmTighten?: number
+  /** Hidden-profile table: every bot is read as a standard reg (level 2). */
+  hiddenProfiles?: boolean; live?: boolean
 }): SpotSnapshot {
   return {
     seats: g.seats.map(s => ({
-      idx: s.idx, position: s.position, isHero: s.isHero, level: s.level ?? 2, human: !s.isHero && s.seatType === 'human',
+      idx: s.idx, position: s.position, isHero: s.isHero, level: g.hiddenProfiles ? 2 : s.level ?? 2, human: !s.isHero && s.seatType === 'human',
       dealt: !s.isSittingOut && !s.isEliminated && (s.holeCards[0] !== null || s.holeCards[1] !== null),
       folded: s.isFolded, allIn: s.isAllIn, stack: s.stack, bet: s.bet,
     })),
     dealerIdx: g.dealerIdx, phase: g.phase, board: g.community.filter(Boolean) as Card[],
-    pot: g.pot, currentBet: g.currentBet, bb: g.bb, actions: g.actions, icmTighten: g.icmTighten ?? 1,
+    pot: g.pot, currentBet: g.currentBet, bb: g.bb, actions: g.actions, icmTighten: g.icmTighten ?? 1, live: !!g.live,
   }
 }
 
@@ -125,7 +128,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
     seats: record.players.map(p => {
       const stack = p.startStack - (committed[p.idx] ?? 0)
       return {
-        idx: p.idx, position: p.position, isHero: p.isHero, level: p.level ?? 2, human: !p.isHero && p.seatType === 'human',
+        idx: p.idx, position: p.position, isHero: p.isHero, level: record.hiddenProfiles ? 2 : p.level ?? 2, human: !p.isHero && p.seatType === 'human',
         dealt: p.holeCards[0] !== null || p.holeCards[1] !== null,
         // a blind/bet that took the whole stack is all-in too (no ALL-IN label on it)
         folded: folded.has(p.idx), allIn: allIn.has(p.idx) || (stack <= 0 && (committed[p.idx] ?? 0) > 0),
@@ -134,6 +137,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
     }),
     dealerIdx, phase: act.phase, board: boardAt(record.board, act.phase),
     pot, currentBet, bb: record.bb, actions: record.actions.slice(0, actionIdx), icmTighten: record.icmTighten ?? 1,
+    live: record.tableStyle === 'live',
   }
 }
 
@@ -232,7 +236,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const callAmt = Math.min(toCall, hero.stack)
   const potOdds = toCall > 0 ? callAmt / (pot - (toCall - callAmt) + callAmt) : 0
   const jam: JamContext = { raiseLevel: preflopRaises, potOdds }
-  if (numAllIn === 1) jam.jammer = jammerRead(actions, ai[0], bb)
+  if (numAllIn === 1) jam.jammer = { ...jammerRead(actions, ai[0], bb), live: !!s.live }
 
   // Postflop reads (aggression model inputs).
   const villainAggro = actions.filter(a => isAggroAction(a, pf.deadAllIn))
@@ -276,7 +280,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const focus = aggSeat ?? (lastPostAggressor >= 0 ? villains.find(x => x.idx === lastPostAggressor) : undefined) ?? (villains.length === 1 ? villains[0] : undefined)
   const raiser = lastRaiserSeat >= 0 && lastRaiserSeat !== hero.idx ? s.seats.find(x => x.idx === lastRaiserSeat) : undefined
   const villainRanges: Record<number, Record<string, number>> = {}
-  for (const v of villains) villainRanges[v.idx] = preflopRangeOf(v, actions, bb)
+  for (const v of villains) villainRanges[v.idx] = preflopRangeOf(v, actions, bb, !!s.live)
   const aggOrder = [...new Set(postAggro.map(a => a.seatIdx).reverse())]
   const oppOrder = [...aggOrder.filter(i => villains.some(x => x.idx === i)), ...villains.map(x => x.idx).filter(i => !aggOrder.includes(i))]
 
@@ -297,9 +301,9 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
 // A player's PREFLOP range, replayed action by action through the bots' own policy (the
 // same applyAction as Range Vision), raises counted like the bots count them. Returned as
 // a per-combo weight 0..1 (max = 1) so the equity model can weight each sampled hand.
-function preflopRangeOf(v: SpotSeat, actions: HistoryAction[], bb: number): Record<string, number> {
+function preflopRangeOf(v: SpotSeat, actions: HistoryAction[], bb: number, live: boolean): Record<string, number> {
   let r: RangeWeights = initRange()
-  let maxTo = bb, raises = 0, pot = 0
+  let maxTo = bb, raises = 0, pot = 0, limpers = 0
   const last: Record<number, number> = {}
   for (const a of actions) {
     if (a.phase !== 'preflop' || a.seatIdx < 0) continue
@@ -310,10 +314,11 @@ function preflopRangeOf(v: SpotSeat, actions: HistoryAction[], bb: number): Reco
       r = applyAction(r, cat, {
         preflop: true, board: [], toCall, potOdds: toCall > 0 ? toCall / (pot + toCall) : 0,
         posBonus: POS_BONUS[v.position] ?? 0.75, tier: Math.max(1, Math.min(3, v.level)), human: v.human, mood: 0,
-        priorRaises: raises, priceBB: bb > 0 ? toCall / bb : 0,
+        priorRaises: raises, priceBB: bb > 0 ? toCall / bb : 0, live, limpers,
       })
     }
     if (a.amount > maxTo + 1e-6) { raises++; maxTo = a.amount }
+    else if (raises === 0 && a.actionType === 'CALL') limpers++
     if (a.actionType !== 'FOLD' && a.actionType !== 'CHECK') last[a.seatIdx] = a.amount
     pot = a.potAfter
   }
@@ -328,7 +333,7 @@ function preflopRangeOf(v: SpotSeat, actions: HistoryAction[], bb: number): Reco
 // Who jammed, and in what spot — so the call-off is judged against the range THAT
 // player jams there (the bots' own preflop policy), not a generic "top x%".
 // Raise counting mirrors the bots exactly: a raise = the bet level went UP.
-function jammerRead(actions: HistoryAction[], j: SpotSeat, bb: number): JamContext['jammer'] {
+function jammerRead(actions: HistoryAction[], j: SpotSeat, bb: number): NonNullable<JamContext['jammer']> {
   let maxTo = bb, raises = 0, priorRaises = 0, priceBB = 0
   const last: Record<number, number> = {}
   for (const a of actions) {
