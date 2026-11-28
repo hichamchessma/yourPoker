@@ -10,7 +10,9 @@
 
 import i18n from '../i18n'
 import { money } from './money'
-const tt = (k: string, o?: Record<string, unknown>) => i18n.t(k, o) as string
+// Always a string (the key itself if i18n isn't loaded — e.g. the Node bench), so text
+// helpers like name.toLowerCase() can never crash.
+const tt = (k: string, o?: Record<string, unknown>): string => String(i18n.t(k, o) ?? k)
 
 export interface Card { rank: string; suit: string }
 export type AdviceAction = 'BET' | 'CHECK' | 'CALL' | 'RAISE' | 'FOLD'
@@ -269,15 +271,14 @@ function betFrequency(oppHole: Card[], board: Card[], a: number, donkLead = fals
 // starting hand given the pot type. (Soft weights, not a hard filter, keep the MC
 // stable while still crushing top-pair equity in a 4-bet pot.)
 export type VillainTier = 'raised' | '3bet' | '4bet'
+// Fallback template only — the coach normally passes each opponent's OWN preflop range
+// (PreRanges, replayed through the bots' policy). Kept in line with the bots: a bot
+// 4-bets QQ+ only (never AK).
 function preflopWeight(a: Card, b: Card, tier: VillainTier): number {
   const hi = Math.max(RV[a.rank], RV[b.rank]), lo = Math.min(RV[a.rank], RV[b.rank])
   const pair = a.rank === b.rank, suited = a.suit === b.suit
-  if (tier === '4bet') {                          // ≈ QQ+, AK (+ a few suited-ace bluffs)
+  if (tier === '4bet') {                          // a bot's 4-bet: QQ+
     if (pair && lo >= 12) return 1                // QQ+
-    if (hi === 14 && lo === 13) return 1          // AK
-    if (pair && lo === 11) return 0.35            // JJ (mixed)
-    if (hi === 14 && lo === 12) return 0.3        // AQ (mixed)
-    if (hi === 14 && (lo === 5 || lo === 4) && suited) return 0.25 // A5s/A4s bluff
     return 0.02
   }
   if (tier === '3bet') {                          // ≈ 99+, AJ+, KQ, suited broadways
@@ -319,22 +320,32 @@ function seedFrom(parts: (string | number)[]): number {
 }
 
 const EQ_CACHE = new Map<string, number>()
-export function rangeEquity(hole: Card[], board: Card[], opponents: number, aggression: number, iters = 1800, tier?: VillainTier, aggressors?: number, donkLead = false, facingRaise = false): number {
+// Each opponent slot's PREFLOP range: per-combo weight 0..1 by 169 key (slot order =
+// aggressors first, like the equity model). `sig` identifies it for the seed/cache.
+export interface PreRanges { sig: string; w: (Record<string, number> | null)[] }
+const RANK_ORDER = 'AKQJT98765432'
+function comboKey(a: Card, b: Card): string {
+  if (a.rank === b.rank) return a.rank + b.rank
+  const [h, l] = RANK_ORDER.indexOf(a.rank) < RANK_ORDER.indexOf(b.rank) ? [a, b] : [b, a]
+  return h.rank + l.rank + (a.suit === b.suit ? 's' : 'o')
+}
+export function rangeEquity(hole: Card[], board: Card[], opponents: number, aggression: number, iters = 1800, tier?: VillainTier, aggressors?: number, donkLead = false, facingRaise = false, pre?: PreRanges): number {
   if (opponents < 1) return 1
   // Deterministic per spot → the same situation always returns the same equity.
   const parts = [
     hole.map(c => c.rank + c.suit).join(''), board.map(c => c.rank + c.suit).join(''),
     opponents, Math.round(aggression * 100), tier ?? '', aggressors ?? -1, donkLead ? 1 : 0, facingRaise ? 1 : 0, iters,
+    pre?.sig ?? '',
   ]
   const ck = parts.join('|')
   const hit = EQ_CACHE.get(ck)
   if (hit !== undefined) return hit
-  const eq = rangeEquityRun(hole, board, opponents, aggression, iters, tier, aggressors, donkLead, facingRaise, mulberry32(seedFrom(parts)))
+  const eq = rangeEquityRun(hole, board, opponents, aggression, iters, tier, aggressors, donkLead, facingRaise, mulberry32(seedFrom(parts)), pre)
   if (EQ_CACHE.size > 600) EQ_CACHE.delete(EQ_CACHE.keys().next().value as string)
   EQ_CACHE.set(ck, eq)
   return eq
 }
-function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggression: number, iters: number, tier: VillainTier | undefined, aggressors: number | undefined, donkLead: boolean, facingRaise: boolean, rnd: () => number): number {
+function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggression: number, iters: number, tier: VillainTier | undefined, aggressors: number | undefined, donkLead: boolean, facingRaise: boolean, rnd: () => number, pre?: PreRanges): number {
   const known = new Set([...hole, ...board].map(c => c.rank + c.suit))
   const deck = fullDeck().filter(c => !known.has(c.rank + c.suit))
   const needBoard = 5 - board.length
@@ -348,7 +359,7 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
   const nAgg = aggressors === undefined ? opponents : Math.max(0, Math.min(opponents, aggressors))
   const callerA = a * 0.4 // a continuing (calling) range: slightly above random, NOT polarized to value
 
-  const keepProb = (oppHole: Card[], aggr: number): number => {
+  const keepProb = (oppHole: Card[], aggr: number, slot: number): number => {
     let w = 1
     if (aggr > 0 && board.length >= 3) {
       // Blend a uniform range with the bet-frequency-shaped (polarized-to-value) range.
@@ -357,7 +368,11 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
       const blend = Math.min(1, aggr / 0.45)
       w *= (1 - blend) * 1 + blend * betFrequency(oppHole, board, aggr, donkLead, facingRaise)
     }
-    if (tier === '3bet' || tier === '4bet') w *= preflopWeight(oppHole[0], oppHole[1], tier)
+    // Preflop: THIS opponent's own range when known (the 3-/4-bet level then only weighs
+    // on the player who actually raised), else the pot-type template for everyone.
+    const own = pre?.w[slot]
+    if (own) w *= own[comboKey(oppHole[0], oppHole[1])] ?? 0
+    else if (tier === '3bet' || tier === '4bet') w *= preflopWeight(oppHole[0], oppHole[1], tier)
     return w
   }
 
@@ -374,7 +389,7 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
     let p = needBoard, w = 1, beaten = false, tie = 1
     for (let o = 0; o < opponents; o++) {
       const oh = [pool[p], pool[p + 1]]; p += 2
-      w *= keepProb(oh, o < nAgg ? a : callerA) // first nAgg slots = aggressors, rest = callers
+      w *= keepProb(oh, o < nAgg ? a : callerA, o) // first nAgg slots = aggressors, rest = callers
       const sc = best7(oh.concat(fullBoard))
       if (sc > heroScore) beaten = true
       else if (sc === heroScore) tie++
@@ -485,6 +500,9 @@ export function getPostflopAdvice(input: {
   aggression?: number; barrels?: number; bb?: number; villainTier?: VillainTier; aggressors?: number; cappedRange?: boolean; callPressure?: number; iters?: number; donkLead?: boolean; facingRaise?: boolean
   notClosing?: boolean   // a LIVE player still acts behind hero (sandwich): can be raised behind + must beat TWO ranges → tighten marginal one-pair calls
   villainLoose?: boolean   // EXPLOIT: the relevant opponent is a loose-passive / calling-station type (tier-1 fish) → value bigger, bluff less
+  villainHasInitiative?: boolean  // the last aggressor is an opponent who acts AFTER the hero → check to the raiser
+  villainLevel?: number    // bot level of the opponent the decision is about (1 Amateur · 2 Pro · 3 Expert)
+  pre?: PreRanges          // each opponent's own preflop range (equity model)
 }): Advice {
   const { hole, board, pot, opponents, inPosition } = input
   // You can NEVER call more than your remaining stack. Facing a bet bigger than your
@@ -523,7 +541,11 @@ export function getPostflopAdvice(input: {
   // is getting 10:1+. (The reverse-implied-odds margin is also dropped below.)
   const tinyBet = toCall > 0 && potOdds < 0.15
 
-  const eq = rangeEquity(hole, board, Math.max(1, opponents), aggression, input.iters ?? 1800, input.villainTier, input.aggressors, input.donkLead && !tinyBet, input.facingRaise && !tinyBet)
+  const eq = rangeEquity(hole, board, Math.max(1, opponents), aggression, input.iters ?? 1800, input.villainTier, input.aggressors, input.donkLead && !tinyBet, input.facingRaise && !tinyBet, input.pre)
+  // Bot level of the opponent in front: an AMATEUR is the loose station (value bigger, never
+  // bluff him, his bets are value), an EXPERT bluffs more (bluff-catch wider).
+  const vLevel = input.villainLevel
+  const looseRead = !!input.villainLoose || vLevel === 1
   const { cat, pair, name } = analyseMade(hole, board)
   const drawCodes = detectDraws(hole, board)
   const draws = drawDisplay(drawCodes)
@@ -630,7 +652,8 @@ export function getPostflopAdvice(input: {
   // Facing a TINY bet (huge pot odds, often an all-in closing the action) there's no
   // reverse-implied-odds risk — call on the raw price. Don't stack a safety cushion on
   // top of a 10:1+ price: that's how you fold a made hand getting 17:1 (a catastrophe).
-  const callMargin = tinyBet ? Math.min(rawCallMargin, 0.01) : rawCallMargin
+  const tierAdj = toCall > 0 && !tinyBet && effCat === 1 && !playsBoard ? (vLevel === 1 ? 0.03 : vLevel === 3 ? -0.03 : 0) : 0
+  const callMargin = (tinyBet ? Math.min(rawCallMargin, 0.01) : rawCallMargin) + tierAdj
   // Implied-odds buffer below direct pot odds: generous on the flop (two cards to
   // come), almost none on the turn (one card, little room to get paid).
   const impliedBuf = board.length <= 3 ? 0.05 : 0.01
@@ -654,8 +677,8 @@ export function getPostflopAdvice(input: {
   if (beatenMultiway) reasons.push(tt('cadv.beatenMultiway', { eq: pct(eq) }))
   // Texture-driven value sizing (wetness parabola) — replaces the old "wetter = bigger"
   // binary, which wrongly sized UP on monotone boards (those want SMALL).
-  const vbFrac = cbetFrac(board, opponents, false, isStrongValue, !!input.villainLoose)
-  const vrFrac = cbetFrac(board, opponents, true, isStrongValue, !!input.villainLoose)
+  const vbFrac = cbetFrac(board, opponents, false, isStrongValue, looseRead)
+  const vrFrac = cbetFrac(board, opponents, true, isStrongValue, looseRead)
   const fracLabel = (f: number) => f >= 0.7 ? '¾' : f >= 0.58 ? '⅔' : f >= 0.45 ? '½' : '⅓'
   const valueRaiseSize = round(pot * vrFrac)
   const valueBetSize = round(pot * vbFrac)
@@ -665,11 +688,48 @@ export function getPostflopAdvice(input: {
   // it (it folds out the bluffs you beat). So DON'T value-raise it: call instead.
   const suitCntB: Record<string, number> = {}; board.forEach(c => (suitCntB[c.suit] = (suitCntB[c.suit] ?? 0) + 1))
   const flushPossibleB = Math.max(0, ...Object.values(suitCntB)) >= 3
+  // Straight textures (the ace also plays low): TWO-card straights possible = 3 board
+  // ranks inside a 5-rank window; ONE-card = 4 of them (any single card makes it).
   const bvalsB = [...new Set(board.map(c => RV[c.rank]))]
-  let straightPossibleB = false
-  for (let lo = 2; lo <= 10 && !straightPossibleB; lo++) if (bvalsB.filter(v => v >= lo && v < lo + 5).length >= 3) straightPossibleB = true
-  // hero "has it" if they make a straight+ (effCat>=4) — then they CAN raise for value.
-  const raiseGetsOnlyValue = (flushPossibleB || straightPossibleB) && effCat >= 2 && effCat < 4 && toCall > 0 && aggression >= 0.5
+  const bvalsW = bvalsB.includes(14) ? [...bvalsB, 1] : bvalsB
+  let straightPossibleB = false, straightOneCard = false
+  for (let lo = 1; lo <= 10; lo++) {
+    const k = bvalsW.filter(v => v >= lo && v < lo + 5).length
+    if (k >= 3) straightPossibleB = true
+    if (k >= 4) straightOneCard = true
+  }
+  const maxSuitAll = Math.max(0, ...Object.values(suitCntB))
+  // A value RAISE with a hand that only beats bluffs: a set / two pair / OVERPAIR facing
+  // aggression where a flush, a one-card straight, or (turn/river) a two-card straight is
+  // out. Only real danger counts — a flop set on a merely "connected-ish" board still raises.
+  const raiseGetsOnlyValue = toCall > 0 && aggression >= 0.5 && effCat < 4 && (effCat >= 2 || effPair === 'overpair')
+    && (flushPossibleB || straightOneCard || (straightPossibleB && board.length >= 4))
+  // DANGER: strong-LOOKING hands that only get action from better —
+  //  · a non-nut flush on a 4-flush board (≥2 higher cards of the suit are out),
+  //  · the LOW end of a straight (a higher straight needs ≤2 hole cards),
+  //  · a flush / straight on a PAIRED board (full houses), from the turn,
+  //  · a set / two pair when ONE card makes a straight (and we don't hold it).
+  const weakFlush = effCat === 5 && maxSuitAll >= 4 && (() => {
+    const suit = Object.entries(suitCntB).find(([, n]) => n >= 4)?.[0]
+    if (!suit) return false
+    const mine = Math.max(0, ...hole.filter(c => c.suit === suit).map(c => RV[c.rank]))
+    const seen = new Set([...board, ...hole].filter(c => c.suit === suit).map(c => RV[c.rank]))
+    let higher = 0
+    for (let r = mine + 1; r <= 14; r++) if (!seen.has(r)) higher++
+    return higher >= 2
+  })()
+  const lowEndStraight = effCat === 4 && (() => {
+    const all = new Set([...hole, ...board].map(c => RV[c.rank])); if (all.has(14)) all.add(1)
+    let top = 0
+    for (let lo = 1; lo <= 10; lo++) { let ok = true; for (let k = lo; k < lo + 5; k++) if (!all.has(k)) { ok = false; break } if (ok) top = lo + 4 }
+    for (let t = top + 1; t <= 14; t++) if (bvalsW.filter(v => v >= t - 4 && v <= t).length >= 3) return true
+    return false
+  })()
+  const fullHouseRisk = (effCat === 4 || effCat === 5) && boardPaired && board.length >= 4
+  const setOnStraightBoard = (effCat === 2 || effCat === 3) && straightOneCard
+  const dangerKind = weakFlush ? 'cadv.dangerWeakFlush' : lowEndStraight ? 'cadv.dangerLowStraight'
+    : fullHouseRisk ? 'cadv.dangerPaired' : setOnStraightBoard ? 'cadv.dangerStraightBoard' : ''
+  const noValueRaise = raiseGetsOnlyValue || (toCall > 0 && !!dangerKind)
   // ── OVERBET (polarized value): a NUTTED hand (set+, effCat≥3) with a clear nut advantage
   // on a HIGH-card dry/dynamic board (villain holds inelastic top pairs that can't fold),
   // heads-up, with no completed straight/flush we don't hold. Polarize & bet BIG — bigger
@@ -678,7 +738,7 @@ export function getPostflopAdvice(input: {
   // inelastic range. Tightly gated so it only fires on genuine monsters.
   const maxBoardRank = board.length >= 3 ? Math.max(...board.map(c => RV[c.rank])) : 0
   // vs a loose/station opponent the overbet pays off more readily → relax the equity bar.
-  const overbetSpot = toCall === 0 && effCat >= 3 && eq >= (input.villainLoose ? 0.74 : 0.80) && Math.max(1, opponents) === 1
+  const overbetSpot = toCall === 0 && effCat >= 3 && eq >= (looseRead ? 0.74 : 0.80) && Math.max(1, opponents) === 1 && !dangerKind
     && maxBoardRank >= 12 && !flushPossibleB && !straightPossibleB
     && (textureClass(board) === 'dry' || textureClass(board) === 'dynamic')
 
@@ -691,7 +751,7 @@ export function getPostflopAdvice(input: {
   if (toCall > 0) {
     // ── Facing a bet/raise. Golden rule: NEVER fold when equity beats the pot
     // odds — only raise (strong value) or call/fold around the price. ──
-    if (isStrongValue && eq >= 0.55 && !raiseGetsOnlyValue) {
+    if (isStrongValue && eq >= 0.55 && !noValueRaise) {
       // Strong made hand with the edge → value raise.
       if (spr <= 1.5) { action = 'RAISE'; sizingText = tt('cadv.szRaiseAllinLowSpr'); jam = true }
       else { action = 'RAISE'; sizingText = tt('cadv.szValueRaise', { frac: fracLabel(vrFrac), amt: money(valueRaiseSize) }); betFrac = vrFrac }
@@ -701,7 +761,8 @@ export function getPostflopAdvice(input: {
       // Profitable continue, given the required margin (implied odds lower it for clean
       // draws, reverse implied odds raise it for vulnerable ones). Frame by hand type.
       action = 'CALL'
-      if (raiseGetsOnlyValue) { sizingText = tt('cadv.szBluffCatch', { toCall: money(toCall) }); reasons.push(tt('cadv.bluffCatchBoard', { tex: straightPossibleB ? tt('cadv.straightWord') : tt('cadv.flushWord'), name: name.toLowerCase(), tex2: straightPossibleB ? tt('cadv.straightsWord') : tt('cadv.flushesWord') })); confidence = 'moyenne' }
+      if (dangerKind && isStrongValue) { sizingText = tt('cadv.szBluffCatch', { toCall: money(toCall) }); reasons.push(tt('cadv.dangerBoard', { what: tt(dangerKind) })); confidence = 'moyenne' }
+      else if (raiseGetsOnlyValue) { sizingText = tt('cadv.szBluffCatch', { toCall: money(toCall) }); reasons.push(tt('cadv.bluffCatchBoard', { tex: straightPossibleB ? tt('cadv.straightWord') : tt('cadv.flushWord'), name: name.toLowerCase(), tex2: straightPossibleB ? tt('cadv.straightsWord') : tt('cadv.flushesWord') })); confidence = 'moyenne' }
       else if (isStrongValue) { sizingText = tt('cadv.szCall', { toCall: money(toCall) }); reasons.push(tt('cadv.strongValueCall')); confidence = 'moyenne' }
       else if (drawIsOnlyEquity) {
         sizingText = tt('cadv.szDrawCall', { toCall: money(toCall) })
@@ -711,10 +772,11 @@ export function getPostflopAdvice(input: {
         if (vulnerableDraw) reasons.push(tt('cadv.vulnDraw'))
         confidence = 'basse'
       }
-      else if (isOnePair) { sizingText = tt('cadv.szBluffcatch', { toCall: money(toCall) }); reasons.push(tt('cadv.bluffcatch', { eq: pct(eq), odds: pct(potOdds) })); if (notClosingRisk) reasons.push(tt('cadv.sandwich')); confidence = (notClosingRisk || eq < potOdds + 0.12) ? 'basse' : 'moyenne' }
+      else if (isOnePair) { sizingText = tt('cadv.szBluffcatch', { toCall: money(toCall) }); reasons.push(tt('cadv.bluffcatch', { eq: pct(eq), odds: pct(potOdds) })); if (vLevel === 3) reasons.push(tt('cadv.vsExpertCatch')); if (notClosingRisk) reasons.push(tt('cadv.sandwich')); confidence = (notClosingRisk || eq < potOdds + 0.12) ? 'basse' : 'moyenne' }
       else { sizingText = tt('cadv.szCall', { toCall: money(toCall) }); reasons.push(tt('cadv.callProfit', { eq: pct(eq), odds: pct(potOdds) })); confidence = eq >= potOdds + 0.15 ? 'moyenne' : 'basse' }
     } else {
       action = 'FOLD'; sizingText = tt('cadv.szFold')
+      if (tierAdj > 0) reasons.push(tt('cadv.vsAmateurValue'))
       if (vulnerableDraw) reasons.push(tt('cadv.foldVulnDraw', { eq: pct(eq), req: pct(potOdds + callMargin) }))
       else if (strongDraw) reasons.push(tt('cadv.foldDraw', { eq: pct(eq), odds: pct(potOdds), turn: board.length >= 4 ? tt('cadv.oneCardLeft') : '' }))
       else if (eq >= potOdds) reasons.push(tt('cadv.foldMarginal', { eq: pct(eq), odds: pct(potOdds), dom: effCat === 1 ? tt('cadv.domPair') : tt('cadv.domMarginal'), multi: Math.max(1, opponents) >= 2 ? tt('cadv.multiwaySuffix') : '', aggr: aggression > 0 ? tt('cadv.vsAggrSuffix') : '', oop: !inPosition ? tt('cadv.oopSuffix') : '', req: pct(potOdds + callMargin) }))
@@ -760,9 +822,25 @@ export function getPostflopAdvice(input: {
     // "value" only gets called by flushes (which crush it) and folds out worse. Check
     // and pot-control instead (we still beat non-flushes and may redraw to a full house).
     const boardFlushNoHero = maxSuitB >= 4 && effCat < 5
+    // INITIATIVE: out of position against the 3-/4-bettor, an overpair / top pair CHECKS
+    // to him — leading folds out the bluffs and weaker overpairs he'd fire, and only gets
+    // called by better. Then: low SPR → check-shove his bet; deeper → check-call.
+    const checkToRaiser = !!input.villainHasInitiative && (input.villainTier === '3bet' || input.villainTier === '4bet')
+      && effCat === 1 && (effPair === 'overpair' || effPair === 'top') && !playsBoard
     if (boardFlushNoHero && (isStrongValue || isOnePair)) {
       action = 'CHECK'; sizingText = tt('cadv.szCheckPotControl')
       reasons.push(tt('cadv.flushBoardPotControl', { n: maxSuitB, name: name.toLowerCase() }))
+      confidence = 'moyenne'
+    } else if (dangerKind && isStrongValue) {
+      action = 'CHECK'; sizingText = tt('cadv.szCheckPotControl')
+      reasons.push(tt('cadv.dangerBoard', { what: tt(dangerKind) }))
+      confidence = 'moyenne'
+    } else if (checkToRaiser) {
+      action = 'CHECK'; sizingText = tt('cadv.szCheckToRaiser')
+      // The follow-up depends on how we fare vs HIS range: shove (low SPR) / call a bet when
+      // we're ahead of enough of it, give up when it dominates us (e.g. QQ vs a bot's QQ+).
+      const plan = eq >= 0.45 && spr <= 2.5 ? 'cadv.initiativeCheckShove' : eq >= 0.3 ? 'cadv.initiativeCheckCall' : 'cadv.initiativeCheckFold'
+      reasons.push(tt(plan, { spr: spr.toFixed(1), eq: pct(eq) }))
       confidence = 'moyenne'
     } else if (isStrongValue || (isOnePair && effPair === 'top' && eq >= 0.6) || thinValueVsCapped || protectionBet || protectVsDraw) {
       action = 'BET'
@@ -807,7 +885,11 @@ export function getPostflopAdvice(input: {
       let straighty = false
       for (let lo = 2; lo <= 10 && !straighty; lo++) { if (bvals.filter(v => v >= lo && v < lo + 5).length >= 3) straighty = true }
       const repValue = flushPossible || straighty
-      if (lateStreet && noSDV && villainGaveUp && repValue && inPosition) {
+      if (lateStreet && noSDV && villainGaveUp && repValue && inPosition && vLevel === 1) {
+        action = 'CHECK'; sizingText = tt('cadv.szCheck')
+        reasons.push(tt('cadv.noBluffAmateur'))
+        confidence = 'moyenne'
+      } else if (lateStreet && noSDV && villainGaveUp && repValue && inPosition) {
         action = 'BET'
         jam = spr <= 1.2; betFrac = 0.9
         sizingText = jam ? tt('cadv.szBluffAllin') : tt('cadv.szBluffPolarized', { amt: money(round(pot * 0.9)) })
@@ -868,7 +950,7 @@ export function getPostflopAdvice(input: {
   }
 
   // EXPLOIT note vs a loose / calling-station opponent: value bigger, don't bother bluffing.
-  if (input.villainLoose && (action === 'BET' || action === 'RAISE') && (isStrongValue || (isOnePair && eq >= 0.6))) reasons.push(tt('cadv.exploitStation'))
+  if (looseRead && (action === 'BET' || action === 'RAISE') && (isStrongValue || (isOnePair && eq >= 0.6))) reasons.push(tt('cadv.exploitStation'))
 
   // ── PRO PLAN: synthesise the announced "line" from facePlan + the made-hand read ──
   const proPlan = buildProPlan(action, facePlan, betFrac, jam, { isStrongValue, isOnePair, strongDraw, eq, inPosition })
@@ -885,7 +967,7 @@ export function getPostflopAdvice(input: {
     action, sizingText, eq, potOdds, toCall, madeHand, draws, strongDraw,
     isStrongValue, isOnePair, outsN,
     inPosition, opponents: Math.max(1, opponents), spr, aggression, capped: cappedActive, donkLead: !!input.donkLead, proPlan,
-    villainLoose: !!input.villainLoose,
+    villainLoose: looseRead,
   })
   return { action, sizingText, equity: eq, potOdds, madeHand, madeCat: cat, draws, strongDraw, reasons, confidence, facePlan, proPlan, story, outs: outsList, betFrac, jam }
 }

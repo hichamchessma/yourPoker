@@ -10,8 +10,9 @@
 // no i18n — the engine bench checks live ⇄ replay parity directly.
 // -----------------------------------------------------------------------------
 import type { Phase, HistoryAction, HandHistoryRecord } from './handTypes'
-import { type Scenario, type RangeAction, type JamContext, buildRangeMap, buildJamCallMap } from './preflopRanges'
-import { getPostflopAdvice, type Advice, type VillainTier, type Card } from './postflopAdvisor'
+import { type Scenario, type RangeAction, type JamContext, buildRangeMap, buildJamCallMap, rangeToCombos } from './preflopRanges'
+import { getPostflopAdvice, monteCarloEquity, equityVsCombos, type Advice, type VillainTier, type Card, type PreRanges } from './postflopAdvisor'
+import { applyAction, initRange, handCombos, POS_BONUS, type RangeWeights, type ActCat } from './rangeEstimator'
 
 /** Monte-Carlo iterations for EVERY coach equity (live, auto-play, verdict, report). The
  *  equity is seeded by the spot INCLUDING this count, so one shared value = one answer. */
@@ -57,7 +58,7 @@ export function isAggroAction(a: PfAction & { isHero?: boolean }, deadAllIn: Set
 
 // ── Snapshot: the raw table state at the hero's decision ────────────────────────
 export interface SpotSeat {
-  idx: number; position: string; isHero: boolean; level: number
+  idx: number; position: string; isHero: boolean; level: number; human: boolean
   dealt: boolean        // in THIS hand (had cards; not sitting out / eliminated)
   folded: boolean; allIn: boolean
   stack: number         // chips still behind
@@ -72,14 +73,14 @@ export interface SpotSnapshot {
 
 // Live table → snapshot. Takes the GamePage seat shape structurally (no import of the page).
 export function liveSnapshot(g: {
-  seats: Array<{ idx: number; position: string; isHero: boolean; level?: number; isSittingOut?: boolean; isEliminated?: boolean
+  seats: Array<{ idx: number; position: string; isHero: boolean; level?: number; seatType?: string; isSittingOut?: boolean; isEliminated?: boolean
     holeCards: (Card | null)[]; isFolded: boolean; isAllIn: boolean; stack: number; bet: number }>
   dealerIdx: number; phase: Phase; community: (Card | null)[]; pot: number; currentBet: number; bb: number
   actions: HistoryAction[]; icmTighten?: number
 }): SpotSnapshot {
   return {
     seats: g.seats.map(s => ({
-      idx: s.idx, position: s.position, isHero: s.isHero, level: s.level ?? 2,
+      idx: s.idx, position: s.position, isHero: s.isHero, level: s.level ?? 2, human: !s.isHero && s.seatType === 'human',
       dealt: !s.isSittingOut && !s.isEliminated && (s.holeCards[0] !== null || s.holeCards[1] !== null),
       folded: s.isFolded, allIn: s.isAllIn, stack: s.stack, bet: s.bet,
     })),
@@ -124,7 +125,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
     seats: record.players.map(p => {
       const stack = p.startStack - (committed[p.idx] ?? 0)
       return {
-        idx: p.idx, position: p.position, isHero: p.isHero, level: p.level ?? 2,
+        idx: p.idx, position: p.position, isHero: p.isHero, level: p.level ?? 2, human: !p.isHero && p.seatType === 'human',
         dealt: p.holeCards[0] !== null || p.holeCards[1] !== null,
         // a blind/bet that took the whole stack is all-in too (no ALL-IN label on it)
         folded: folded.has(p.idx), allIn: allIn.has(p.idx) || (stack <= 0 && (committed[p.idx] ?? 0) > 0),
@@ -154,6 +155,18 @@ export interface SpotContext {
   aggression: number; barrels: number; aggressors: number; villainTier?: VillainTier
   cappedRange: boolean; callPressure: number; donkLead: boolean; facingRaise: boolean
   villainLoose: boolean
+  /** The opponent who holds the INITIATIVE (last aggressor) acts AFTER the hero postflop. */
+  villainHasInitiative: boolean
+  /** Bot level (1 Amateur · 2 Pro · 3 Expert) of the opponent the decision is about. */
+  villainLevel?: number
+  /** Level / position of the last preflop raiser (vs-4bet: an Amateur's 4-bet is pure value). */
+  raiserLevel?: number
+  raiserPos?: string
+  /** Each live opponent's PREFLOP range, replayed through the bots' own policy
+   *  (rangeEstimator) — per-combo weight 0..1 by hand key. */
+  villainRanges: Record<number, Record<string, number>>
+  /** Live opponents, the ones driving the action first (aggressors → slots of the equity model). */
+  oppOrder: number[]
   iters: number
 }
 
@@ -251,6 +264,21 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const callPressure = Math.min(0.85, calledStreets * 0.25 + (multiway ? 0.15 : 0))
   // EXPLOIT: every live opponent is a tier-1 loose-passive "station".
   const villainLoose = villains.length > 0 && villains.every(x => x.level <= 1)
+  // INITIATIVE: who made the last aggressive move (a genuine preflop raise, or a postflop
+  // bet/raise — the hero's own included). If it's a live opponent who acts AFTER the
+  // hero, betting into him gives up the bluffs he'd have fired: check to the raiser.
+  let lastAgg = lastRaiserSeat
+  for (const a of actions) if (a.seatIdx >= 0 && isPost(a.phase) && (a.actionType === 'BET' || a.actionType === 'RAISE' || a.actionType === 'ALL-IN')) lastAgg = a.seatIdx
+  const aggSeat = lastAgg >= 0 && lastAgg !== hero.idx ? villains.find(x => x.idx === lastAgg) : undefined
+  const villainHasInitiative = phase !== 'preflop' && !!aggSeat && post(aggSeat.idx) > post(hero.idx)
+  // The opponent the decision is about: the one betting at us / holding the initiative,
+  // else a lone opponent. Multiway with no aggressor → no single read.
+  const focus = aggSeat ?? (lastPostAggressor >= 0 ? villains.find(x => x.idx === lastPostAggressor) : undefined) ?? (villains.length === 1 ? villains[0] : undefined)
+  const raiser = lastRaiserSeat >= 0 && lastRaiserSeat !== hero.idx ? s.seats.find(x => x.idx === lastRaiserSeat) : undefined
+  const villainRanges: Record<number, Record<string, number>> = {}
+  for (const v of villains) villainRanges[v.idx] = preflopRangeOf(v, actions, bb)
+  const aggOrder = [...new Set(postAggro.map(a => a.seatIdx).reverse())]
+  const oppOrder = [...aggOrder.filter(i => villains.some(x => x.idx === i)), ...villains.map(x => x.idx).filter(i => !aggOrder.includes(i))]
 
   return {
     heroIdx: hero.idx, position: hero.position, phase, board: s.board, bb,
@@ -261,8 +289,40 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     raiseToBB: bb > 0 ? currentBet / bb : 2.5, potOdds,
     numAllIn, raiserBehindJam, jam, icmTighten: s.icmTighten,
     aggression, barrels, aggressors, villainTier, cappedRange, callPressure, donkLead, facingRaise,
-    villainLoose, iters: COACH_ITERS,
+    villainLoose, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
+    villainRanges, oppOrder, iters: COACH_ITERS,
   }
+}
+
+// A player's PREFLOP range, replayed action by action through the bots' own policy (the
+// same applyAction as Range Vision), raises counted like the bots count them. Returned as
+// a per-combo weight 0..1 (max = 1) so the equity model can weight each sampled hand.
+function preflopRangeOf(v: SpotSeat, actions: HistoryAction[], bb: number): Record<string, number> {
+  let r: RangeWeights = initRange()
+  let maxTo = bb, raises = 0, pot = 0
+  const last: Record<number, number> = {}
+  for (const a of actions) {
+    if (a.phase !== 'preflop' || a.seatIdx < 0) continue
+    if (a.actionType === 'SB' || a.actionType === 'BB') { last[a.seatIdx] = a.amount; pot = a.potAfter; continue }
+    if (a.seatIdx === v.idx && a.actionType !== 'FOLD') {
+      const toCall = Math.max(0, maxTo - (last[a.seatIdx] ?? 0))
+      const cat: ActCat = a.actionType === 'CHECK' ? 'check' : a.amount > maxTo + 1e-6 ? 'aggr' : 'call'
+      r = applyAction(r, cat, {
+        preflop: true, board: [], toCall, potOdds: toCall > 0 ? toCall / (pot + toCall) : 0,
+        posBonus: POS_BONUS[v.position] ?? 0.75, tier: Math.max(1, Math.min(3, v.level)), human: v.human, mood: 0,
+        priorRaises: raises, priceBB: bb > 0 ? toCall / bb : 0,
+      })
+    }
+    if (a.amount > maxTo + 1e-6) { raises++; maxTo = a.amount }
+    if (a.actionType !== 'FOLD' && a.actionType !== 'CHECK') last[a.seatIdx] = a.amount
+    pot = a.potAfter
+  }
+  const per: Record<string, number> = {}
+  let max = 0
+  for (const k in r) { const w = (r[k] ?? 0) / handCombos(k); per[k] = w; if (w > max) max = w }
+  const out: Record<string, number> = {}
+  for (const k in per) if (per[k] > 0 && max > 0) out[k] = Math.round((per[k] / max) * 1000) / 1000
+  return out
 }
 
 // Who jammed, and in what spot — so the call-off is judged against the range THAT
@@ -290,7 +350,7 @@ export function coachPreflopMap(c: SpotContext): Map<string, RangeAction> {
   return buildRangeMap(c.scenario as Scenario, c.position, c.playersBehind, {
     effBB: c.effBB, raiseToBB: c.raiseToBB, multiway: c.multiway, numCallers: c.numCallers,
     vsOpenerPos: c.vsOpenerPos, reRaiseRatio: c.reRaiseRatio, threeBettorIP: c.threeBettorIP,
-    heroIP: c.heroIPvsRaiser, icmTighten: c.icmTighten, closingAction: c.closingAction, potOdds: c.potOdds,
+    heroIP: c.heroIPvsRaiser, raiserLevel: c.raiserLevel, icmTighten: c.icmTighten, closingAction: c.closingAction, potOdds: c.potOdds,
   })
 }
 
@@ -300,8 +360,26 @@ export function coachPostflopAdvice(c: SpotContext, hole: Card[]): Advice {
     opponents: c.opponents, inPosition: c.inPosition, aggression: c.aggression, barrels: c.barrels, bb: c.bb,
     villainTier: c.villainTier, villainLoose: c.villainLoose, aggressors: c.aggressors, cappedRange: c.cappedRange,
     callPressure: c.callPressure, donkLead: c.donkLead, facingRaise: c.facingRaise, notClosing: c.notClosing,
+    villainHasInitiative: c.villainHasInitiative, villainLevel: c.villainLevel, pre: preRangesOf(c),
     iters: c.iters,
   })
+}
+
+// Each equity-model opponent slot gets THAT opponent's own preflop range (aggressors first),
+// instead of one pot-type template applied to everybody.
+export function preRangesOf(c: SpotContext): PreRanges | undefined {
+  const w = c.oppOrder.slice(0, c.opponents).map(i => c.villainRanges[i] ?? null)
+  if (!w.length || w.every(x => !x)) return undefined
+  const sig = w.map(r => r ? Object.keys(r).length + ':' + Object.values(r).reduce((a, b) => a + b, 0).toFixed(2) : '-').join(',')
+  return { sig, w }
+}
+
+/** Preflop equity the coach SHOWS: vs the estimated range of the player who raised (or
+ *  jammed) into us — not vs random hands. Unopened pots stay vs random opponents. */
+export function coachPreflopEquity(c: SpotContext, hole: Card[]): { eq: number; vsSeat: number | null } {
+  const facing = c.toCall > 0 && c.lastRaiserSeat >= 0 && c.lastRaiserSeat !== c.heroIdx ? c.villainRanges[c.lastRaiserSeat] : undefined
+  if (!facing) return { eq: monteCarloEquity(hole, [], c.opponents, 1000), vsSeat: null }
+  return { eq: equityVsCombos(hole, rangeToCombos(facing), 900), vsSeat: c.lastRaiserSeat }
 }
 
 /** vs-4bet: the "4bet" cell is a 5-bet ALL-IN, not a raise to 2.3×. */

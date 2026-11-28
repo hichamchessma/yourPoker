@@ -7,13 +7,15 @@
 //
 // Assertions use clear-cut hands (not razor-edge equities) so Monte-Carlo noise can't
 // flake them. A failing line prints "❌ <reason>". Green = no behavioural regression.
-import { getPostflopAdvice, buildEquityReasoning } from '../src/renderer/src/lib/postflopAdvisor'
+import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity } from '../src/renderer/src/lib/postflopAdvisor'
 import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
-import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
+import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { applyAction, initRange, madeStrength, hasStrongDraw } from '../src/renderer/src/lib/rangeEstimator'
 
-const C = (r: string, s: string) => ({ rank: r, suit: s })
+// Suits as the engine writes them (♠♥♦♣) — letters would never block combos nor leave the deck.
+const SUIT: Record<string, string> = { s: '♠', h: '♥', d: '♦', c: '♣' }
+const C = (r: string, s: string) => ({ rank: r, suit: SUIT[s] ?? s })
 const H = (s: string) => { const x = s.replace(/\s/g, ''); return [C(x[0], x[1]), C(x[2], x[3])] as any }
 const BD = (s: string) => s.split(' ').map(x => C(x[0], x[1])) as any
 function A(hole: any, board: any, o: any = {}) {
@@ -268,6 +270,81 @@ console.log('K. vs 4-bet / 5-bet tapis + parité contexte:')
   t(ctxPostRec.inPosition === false, 'CO face au BTN = HORS de position (vrai ordre, plus un label)')
   t(ctxPostRec.notClosing === true && ctxPostRec.villainLoose === true && ctxPostRec.icmTighten === 0.8, 'sandwich + lecture loose + ICM de la main relus du record')
   t(ctxPostRec.iters === 1800 && ctxRec.iters === 1800, 'même budget Monte-Carlo partout (1800)')
+}
+
+// ════ L. P1 — INITIATIVE, BOARDS DANGEREUX, RANGES RÉELLES, NIVEAUX DE BOTS ════
+console.log('L. Initiative / boards dangereux / ranges réelles / niveaux:')
+{
+  const AX = (hole: any, board: any, o: any = {}) => getPostflopAdvice({ hole, board, pot: o.pot ?? 1000, toCall: o.toCall ?? 0,
+    heroStack: o.stack ?? 9000, effStack: o.stack ?? 9000, opponents: o.opp ?? 1, inPosition: o.ip ?? true,
+    aggression: o.aggr ?? (o.toCall ? 0.5 : 0), barrels: o.toCall ? 1 : 0, bb: 50, villainTier: o.tier,
+    villainHasInitiative: o.init, villainLevel: o.lvl } as any)
+
+  // ── initiative : QQ hors de position face au 4-betteur, flop 7-4-2 ──
+  const qq742 = (init: boolean) => AX(H('QsQd'), BD('7c 4d 2h'), { pot: 430, stack: 790, ip: false, aggr: 0.6, tier: '4bet', init })
+  t(qq742(true).action === 'CHECK', 'QQ OOP face au 4-betteur sur 7-4-2 → CHECK (initiative au relanceur)')
+  t(qq742(false).action === 'BET', '… sans initiative adverse (on est l agresseur) → on mise')
+  const qqVsBet = AX(H('QsQd'), BD('7c 4d 2h'), { pot: 430, stack: 790, ip: false, aggr: 0.6, tier: '4bet', init: true, toCall: 300 })
+  t((qqVsBet.action === 'FOLD') === (qqVsBet.equity < qqVsBet.potOdds), 'puis face à sa mise : décision par l équité vs QQ+ (pas de stack-off dominé)')
+  const plan = (adv: any) => adv.reasons.find((r: string) => r.includes('initiativeCheck')) ?? ''
+  t(plan(qq742(true)).includes(qq742(true).equity >= 0.3 ? 'CheckCall' : 'CheckFold'), 'le plan annoncé après le check suit l équité')
+
+  // … et sur une VRAIE main rejouée : BTN open, héros SB 3-bet, BTN 4-bet, héros paie ; flop 7-4-2.
+  const P = (idx: number, pos: string, isHero: boolean, hole: string, level = 2) =>
+    ({ idx, name: isHero ? 'Hero' : 'Bot' + idx, isHero, position: pos, startStack: 1000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop', heroIdx = 1) =>
+    ({ phase, seatIdx, name: seatIdx === heroIdx ? 'Hero' : 'Bot' + seatIdx, isHero: seatIdx === heroIdx, actionType, amount, potAfter })
+  const pot4 = {
+    id: 3, handNum: 3, date: new Date(), sb: 5, bb: 10, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: BD('7c 4d 2h Ks 9d'),
+    players: [P(0, 'BTN', false, 'KhKd'), P(1, 'SB', true, 'QsQd'), P(2, 'BB', false, '8c3d'), P(3, 'UTG', false, '9c3h'), P(4, 'HJ', false, 'Tc5d'), P(5, 'CO', false, 'Jc6d')],
+    actions: [ac(1, 'SB', 5, 5), ac(2, 'BB', 10, 15), ac(-1, 'PREFLOP', 0, 15), ac(3, 'FOLD', 0, 15), ac(4, 'FOLD', 0, 15), ac(5, 'FOLD', 0, 15),
+      ac(0, 'RAISE', 25, 40), ac(1, 'RAISE', 90, 125), ac(2, 'FOLD', 0, 125), ac(0, 'RAISE', 210, 310), ac(1, 'CALL', 210, 430),
+      ac(-1, 'FLOP', 0, 430, 'flop'), ac(1, 'BET', 300, 730, 'flop')],
+  } as any
+  const c4 = buildSpotContext(snapshotFromRecord(pot4, 12)!)!
+  t(c4.villainHasInitiative && c4.villainTier === '4bet' && !c4.inPosition, 'contexte : le 4-betteur (BTN) garde l initiative, héros hors de position')
+  const r4 = c4.villainRanges[0] ?? {}
+  t((r4['QQ'] ?? 0) > 0 && (r4['AA'] ?? 0) > 0 && !(r4['AKs'] > 0) && !(r4['AKo'] > 0), 'range estimée du 4-betteur bot = QQ+ (pas d AK)')
+  const adv4 = coachPostflopAdvice(c4, H('QsQd'))
+  console.log(`   QQ vs 4-betteur (range réelle QQ+) sur 7-4-2 : ${adv4.action}, équité ${(adv4.equity * 100).toFixed(0)}%`)
+  t(adv4.action === 'CHECK', 'coach (contexte rejoué) : QQ checke au 4-betteur')
+  t(adv4.equity < 0.3 && plan(adv4).includes('CheckFold'), 'vs la vraie range QQ+ : QQ dominé → check-fold annoncé (pas « check-shove »)')
+  t(critiqueHeroMove(pot4, 12)?.verdict !== 'good', 'Juge mon coup : donk-bet QQ dans le 4-betteur ≠ bon coup (même règle)')
+
+  // ── boards dangereux ──
+  t(AX(H('5h5c'), BD('5s 6d 7c 8h Ks'), { toCall: 1000 }).action !== 'RAISE', 'brelan sur 5-6-7-8 sans quinte → pas de relance en valeur')
+  t(AX(H('3hTc'), BD('Ah Kh 9h 6h Qc'), { toCall: 1000 }).action !== 'RAISE', '3♥ sur board à 4 cœurs → pas de relance')
+  t(AX(H('3hTc'), BD('Ah Kh 9h 6h Qc')).action === 'CHECK', '3♥ sur board à 4 cœurs, checké → contrôle du pot')
+  t(AX(H('QsQd'), BD('Jh 8h 3h'), { toCall: 1000 }).action !== 'RAISE', 'overpair sur flop monocolore face à une mise → pas de relance (raiseGetsOnlyValue)')
+  t(AX(H('4c5d'), BD('6h 7s 8d Kc 2h'), { toCall: 1000 }).action !== 'RAISE', 'quinte par le bas (4-8, 9-T possible) → pas de relance')
+  t(AX(H('AhJh'), BD('Kh 7h 2h 7c'), { toCall: 1000 }).action !== 'RAISE', 'couleur sur board pairé (full possible) → pas de relance')
+  t(AX(H('9s9d'), BD('9h 7d 5c'), { toCall: 1000 }).action === 'RAISE', 'brelan sur flop anodin 9-7-5 → relance toujours (pas bridé)')
+  t(AX(H('AhKh'), BD('Qh 7h 2h')).action === 'BET', 'non-régression : couleur max sur flop monocolore → value-bet')
+
+  // ── équité préflop face à un 4-bet : contre la range réelle, pas au hasard ──
+  const pf4 = {
+    id: 4, handNum: 4, date: new Date(), sb: 5, bb: 10, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: [null, null, null, null, null],
+    players: [P(0, 'BTN', true, 'QsQd'), P(1, 'SB', false, '8c3d'), P(2, 'BB', false, '9c3h'), P(3, 'UTG', false, 'KhKd'), P(4, 'HJ', false, 'Tc5d'), P(5, 'CO', false, 'Jc6d')],
+    actions: [ac(1, 'SB', 5, 5, 'preflop', 0), ac(2, 'BB', 10, 15, 'preflop', 0), ac(-1, 'PREFLOP', 0, 15, 'preflop', 0), ac(3, 'RAISE', 25, 40, 'preflop', 0),
+      ac(4, 'FOLD', 0, 40, 'preflop', 0), ac(5, 'FOLD', 0, 40, 'preflop', 0), ac(0, 'RAISE', 75, 115, 'preflop', 0), ac(1, 'FOLD', 0, 115, 'preflop', 0),
+      ac(2, 'FOLD', 0, 115, 'preflop', 0), ac(3, 'RAISE', 180, 270, 'preflop', 0), ac(0, 'CALL', 180, 375, 'preflop', 0)],
+  } as any
+  const cp = buildSpotContext(snapshotFromRecord(pf4, 10)!)!
+  const eqQQ = coachPreflopEquity(cp, H('QsQd')), eqAA = coachPreflopEquity(cp, H('AsAc'))
+  const rawQQ = monteCarloEquity(H('QsQd'), [], 1, 1500)
+  console.log(`   QQ vs 4-bet: ${(eqQQ.eq * 100).toFixed(0)}% (range réelle) vs ${(rawQQ * 100).toFixed(0)}% (au hasard) · AA ${(eqAA.eq * 100).toFixed(0)}%`)
+  t(eqQQ.vsSeat === 3 && eqQQ.eq < 0.35, 'équité préflop QQ face au 4-bet = vs QQ+ (< 35%), pas vs mains au hasard')
+  t(rawQQ > 0.75 && eqAA.eq > 0.75, 'cohérence : QQ ~80% au hasard, AA reste favori vs la range de 4-bet')
+
+  // ── niveaux de bots ──
+  const v4l = (lvl: number) => buildRangeMap('vs4bet', 'BTN', undefined, { effBB: 100, heroIP: true, raiserLevel: lvl })
+  t(v4l(1).get('AKs') === 'fold' && v4l(2).get('AKs') === '4bet', '4-bet d un Amateur = value pure → AKs fold (5-bet vs un Pro)')
+  t(v4l(1).get('KK') === '4bet', '… KK+ reste un 5-bet tapis vs Amateur')
+  const bluff = (lvl: number) => AX(H('3c2d'), BD('Ah Kh 9h 7s 4d'), { aggr: 0.5, ip: true, lvl }).action
+  t(bluff(3) === 'BET' && bluff(1) === 'CHECK', 'river air vs range cappée : bluff vs Expert, JAMAIS vs Amateur')
+  t(bf(AX(H('AsKd'), BD('Ad Kc 6h'), { lvl: 1 })) > bf(AX(H('AsKd'), BD('Ad Kc 6h'), { lvl: 2 })) + 0.08, 'value plus grosse vs Amateur')
 }
 
 console.log('\n' + '═'.repeat(52))

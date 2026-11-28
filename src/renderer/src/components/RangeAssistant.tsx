@@ -5,8 +5,8 @@ import {
   GRID_RANKS, handKeyFromCards, cellKey, FIVE_BET_LABEL,
   ACTION_LABEL, SCENARIO_LABEL, type Scenario, type RangeAction,
 } from '../lib/preflopRanges'
-import { monteCarloEquity, buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
-import { coachPreflopMap, coachPostflopAdvice, type SpotContext } from '../lib/spotContext'
+import { buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
+import { coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, type SpotContext } from '../lib/spotContext'
 import { useIsPro } from '../lib/entitlements'
 import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
@@ -98,7 +98,9 @@ export default function RangeAssistant({
     const pct = (x: number) => `${Math.round(x * 100)}%`
     if (isPreflop) {
       const chart = heroChartAction ?? 'fold'
-      const equity = monteCarloEquity([card1, card2], [], opponents, 1000)
+      // vs the estimated range of whoever raised into us (not random hands)
+      const pfEq = coachPreflopEquity(spot, [card1, card2])
+      const equity = pfEq.eq
       const potOdds = toCall > 0 ? toCall / (pot + toCall) : 0
       const shortStack = effBB <= 13
       const reshove = isReshove && chart === 'raise'
@@ -118,7 +120,9 @@ export default function RangeAssistant({
         t('padv.jamDepth', { bb, txt: effBB > 60 ? t('padv.depthDeep') : effBB < 20 ? t('padv.depthShort') : t('padv.depthMid') }),
       ] : [
         t('padv.rangePos', { position, situation: situationLabel, hero: heroKey, action: ACTION_LABEL[chart] }),
-        t('padv.rawEquity', { eq: pct(equity), count: opponents }),
+        pfEq.vsSeat !== null
+          ? t('padv.rangeEquity', { eq: pct(equity), pos: spot.raiserPos ?? '?' })
+          : t('padv.rawEquity', { eq: pct(equity), count: opponents }),
         inPosition ? t('padv.posIP') : t('padv.posOOP'),
       ]
       if (reshove) reasons.push(t('padv.reshove', { bb }))

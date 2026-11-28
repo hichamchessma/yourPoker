@@ -113,6 +113,7 @@ export interface RangeOpts {
   potOdds?: number      // toCall / (pot + toCall) — drives the closing-action defense width
   numCallers?: number   // squeeze: cold-callers already in — each extra one tightens the re-jam
   heroIP?: boolean      // vs-4bet: hero acts AFTER the 4-bettor postflop (flats only make sense IP)
+  raiserLevel?: number  // vs-4bet: bot level of the 4-bettor (1 Amateur → a 4-bet is pure value)
 }
 
 // Action map for every hand in the grid, for a given scenario + hero position.
@@ -240,6 +241,9 @@ export function buildRangeMap(scenario: Scenario, position: string, playersBehin
       call.add('QQ')                 // QQ continues either way (a tight call OOP)…
       if (ip) call.add('AKo')        // …AKo only with position
     }
+    // An AMATEUR's 4-bet is pure value (the fish never 4-bets light: QQ+) → AK is
+    // flipping at best against it — out of the jam and flat ranges.
+    if (opts.raiserLevel === 1) { jam.delete('AKs'); jam.delete('AKo'); call.delete('AKo') }
     // ICM (bubble / pay jumps): the marginal jams and every flat go first.
     if (icm < 0.9) { jam.delete('AKo'); call.delete('AKo') }
     if (icm < 0.8) { jam.delete('QQ'); call.clear() }
@@ -298,23 +302,32 @@ export interface JamContext {
   jammer?: { position: string; level: number; priorRaises: number; priceBB: number }
 }
 
+// A 169-key range (per-combo weight) → the exact weighted combos it contains.
+const SUIT4 = ['♠', '♥', '♦', '♣'] as const
+export function rangeToCombos(range: Record<string, number>): { cards: [Card, Card]; w: number }[] {
+  const out: { cards: [Card, Card]; w: number }[] = []
+  for (const key in range) {
+    const w = range[key]
+    if (!(w > 0)) continue
+    const r1 = key[0], r2 = key[1]
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+      if (key.length === 2 ? b <= a : key.endsWith('s') ? a !== b : a === b) continue
+      out.push({ cards: [{ rank: r1, suit: SUIT4[a] }, { rank: r2, suit: SUIT4[b] }], w })
+    }
+  }
+  return out
+}
 // The hands a bot jams in that spot, as exact weighted combos (the bots' own policy).
 function jammerCombos(j: NonNullable<JamContext['jammer']>): { cards: [Card, Card]; w: number }[] {
   const tier = Math.max(1, Math.min(3, j.level || 2))
   const posBonus = POS_BONUS[j.position] ?? 0.75
-  const out: { cards: [Card, Card]; w: number }[] = []
-  const S = ['♠', '♥', '♦', '♣'] as const
+  const range: Record<string, number> = {}
   for (const h of RANKED) {
-    const r1 = h.key[0], r2 = h.key[1]
-    const rep1: Card = { rank: r1, suit: '♠' }, rep2: Card = { rank: r2, suit: h.key.endsWith('s') ? '♠' : '♥' }
+    const rep1: Card = { rank: h.key[0], suit: '♠' }, rep2: Card = { rank: h.key[1], suit: h.key.endsWith('s') ? '♠' : '♥' }
     const w = preflopProbs(preflopStrength(rep1, rep2), posBonus, j.priorRaises, tier, 1, j.priceBB).aggr
-    if (w <= 0) continue
-    for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
-      if (h.key.length === 2 ? b <= a : h.key.endsWith('s') ? a !== b : a === b) continue
-      out.push({ cards: [{ rank: r1, suit: S[a] }, { rank: r2, suit: S[b] }], w })
-    }
+    if (w > 0) range[h.key] = w
   }
-  return out
+  return rangeToCombos(range)
 }
 const JAM_EQ_CACHE = new Map<string, Map<string, RangeAction>>()
 
