@@ -648,7 +648,8 @@
     "hudBubble": "Bulle ({{n}})",
     "hudPaid": "{{n}} payés",
     "idleStart": "Appuyez sur Démarrer pour commencer",
-    "startGame": "✦ Démarrer la partie ✦"
+    "startGame": "✦ Démarrer la partie ✦",
+    "startShort": "Démarrer"
   },
   "coach": {
     "title": "Assistant Coach",

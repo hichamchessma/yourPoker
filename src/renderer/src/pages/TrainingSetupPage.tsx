@@ -52,6 +52,14 @@ function seatXY(i: number, n: number) {
   const a = (i * 2 * Math.PI / n) + Math.PI / 2
   return { x: CX + RX * Math.cos(a), y: CY + RY * Math.sin(a) }
 }
+// Where a seat's position tag sits: beyond the seat disc, away from the table centre.
+function posLabelXY(i: number, n: number) {
+  const { x, y } = seatXY(i, n)
+  const dx = x - CX, dy = y - CY
+  const len = Math.hypot(dx, dy) || 1
+  const d = 27
+  return { x: x + (dx / len) * d, y: y + (dy / len) * d + 2.5 }
+}
 function seatPct(i: number, n: number) {
   const { x, y } = seatXY(i, n)
   return { xPct: (x / SVG_W) * 100, yPct: (y / SVG_H) * 100 }
@@ -445,7 +453,7 @@ export default function TrainingSetupPage(): JSX.Element {
                 : { width: '100%', aspectRatio: '300 / 226', maxHeight: '100%' }}>
 
                 {/* SVG Table */}
-                <svg viewBox="0 0 300 226" className="w-full h-full drop-shadow-2xl">
+                <svg viewBox="0 0 300 226" className="w-full h-full drop-shadow-2xl" style={{ overflow: 'visible' }}>
                   <defs>
                     <radialGradient id="felt2" cx="50%" cy="42%" r="58%">
                       <stop offset="0%" stopColor="#0e5530"/>
@@ -498,6 +506,8 @@ export default function TrainingSetupPage(): JSX.Element {
                     const fillColor   = isPlayer ? 'rgba(0,212,255,0.22)' : isEmpty ? 'rgba(255,255,255,0.04)' : 'rgba(10,20,35,0.82)'
                     const isActive    = activeSeat === i
                     const lbl         = labels[i] ?? `S${i+1}`
+                    const lblXY       = posLabelXY(i, numPlayers)
+                    const botName     = slot.type === 'bot' ? t(BOT_LEVELS[slot.level - 1]?.nameKey ?? 'train.botPro') : ''
 
                     return (
                       <g key={i} style={{ cursor: isPlayer ? 'default' : 'pointer' }}
@@ -517,9 +527,8 @@ export default function TrainingSetupPage(): JSX.Element {
                         )}
                         {!isPlayer && slot.type === 'bot' && (
                           <>
-                            <circle cx={x} cy={y} r={9} fill="rgba(0,0,0,0.35)"/>
-                            <text x={x} y={y-2} textAnchor="middle" fill={botColor} fontSize="7" fontWeight="bold">BOT</text>
-                            <text x={x} y={y+7} textAnchor="middle" fill={botColor} fontSize="8" fontWeight="bold">{slot.level}</text>
+                            <text x={x} y={y-3} textAnchor="middle" fill={botColor} fillOpacity={0.7} fontSize="5.5" fontWeight="bold" letterSpacing="0.8">BOT</text>
+                            <text x={x} y={y+6} textAnchor="middle" fill={botColor} fontSize={botName.length > 6 ? 6 : 7.5} fontWeight="bold">{botName}</text>
                           </>
                         )}
                         {!isPlayer && slot.type === 'human' && (
@@ -528,9 +537,14 @@ export default function TrainingSetupPage(): JSX.Element {
                         {isEmpty && (
                           <text x={x} y={y+4} textAnchor="middle" fill="rgba(255,255,255,0.20)" fontSize="14">+</text>
                         )}
-                        <text x={x} y={y+30} textAnchor="middle"
-                          fill={isPlayer ? '#00d4ff' : 'rgba(255,255,255,0.32)'}
-                          fontSize="7" fontFamily="monospace">{lbl}</text>
+                        {/* hero's position is spelled out in the hint under the table */}
+                        {!isPlayer && <g>
+                          <rect x={lblXY.x - 12} y={lblXY.y - 7} width={24} height={9.5} rx={3}
+                            fill="rgba(4,10,24,0.85)" stroke={isPlayer ? 'rgba(0,212,255,0.55)' : 'rgba(201,162,39,0.35)'} strokeWidth={0.6}/>
+                          <text x={lblXY.x} y={lblXY.y} textAnchor="middle"
+                            fill={isPlayer ? '#00d4ff' : 'rgba(255,255,255,0.75)'}
+                            fontSize="6.5" fontWeight="bold" fontFamily="monospace">{lbl}</text>
+                        </g>}
                       </g>
                     )
                   })}

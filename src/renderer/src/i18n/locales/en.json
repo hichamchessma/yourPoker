@@ -648,7 +648,8 @@
     "hudBubble": "Bubble ({{n}})",
     "hudPaid": "{{n}} paid",
     "idleStart": "Press Start to begin",
-    "startGame": "✦ Start the game ✦"
+    "startGame": "✦ Start the game ✦",
+    "startShort": "Start"
   },
   "coach": {
     "title": "Coach Assistant",

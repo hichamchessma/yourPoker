@@ -134,7 +134,7 @@ git checkout feat/poker-game-engine
 si non trivial. Terminer par :
 
 ```
-Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ```
 
 Ne commit/push **que** si demandé. Ne jamais `--no-verify`.

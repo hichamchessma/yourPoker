@@ -278,7 +278,7 @@ export default function RangeAssistant({
 
         <div className="p-5 flex gap-4 items-start">
           {/* ══ LEFT: the analysis (scrolls on its own) ══ */}
-          <div className="flex-1 min-w-0 overflow-y-auto pr-1.5 -mr-1.5" style={{ maxHeight: '74vh' }}>
+          <div className="flex-1 min-w-0 overflow-y-auto pr-1.5 -mr-1.5" style={{ maxHeight: '74dvh' }}>
           {/* Postflop before the flop is dealt */}
           {!advice && !isPreflop && <p className="text-white/50 text-sm text-center py-8">{t('coach.waitFlop')}</p>}
 

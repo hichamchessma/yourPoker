@@ -26,3 +26,11 @@ export function money(n: number): string {
   const body = SUFFIX ? `${v} ${SYMBOL}` : `${SYMBOL}${v}`
   return neg ? `-${body}` : body
 }
+
+// An amount expressed in big blinds: "49 BB", "2.5 BB" (one decimal under 10 BB).
+export function bbLabel(n: number, bb: number): string {
+  if (!(bb > 0)) return ''
+  const b = n / bb
+  const v = b >= 10 ? Math.round(b) : Math.round(b * 10) / 10
+  return `${v.toLocaleString(LOCALE)} BB`
+}

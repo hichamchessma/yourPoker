@@ -18,7 +18,7 @@ export default function AppLayout(): JSX.Element {
 
   if (immersiveSurface) {
     return (
-      <div className="flex h-screen w-screen overflow-hidden bg-poker-darker">
+      <div className="flex h-dvh w-screen overflow-hidden bg-poker-darker">
         <Sidebar autoHide />
         <main className="flex-1 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-hidden"><Outlet /></div>
@@ -29,7 +29,7 @@ export default function AppLayout(): JSX.Element {
 
   if (isPhone) {
     return (
-      <div className="flex flex-col h-screen w-screen overflow-hidden bg-poker-darker">
+      <div className="flex flex-col h-dvh w-screen overflow-hidden bg-poker-darker">
         <TopBar onMenu={() => setDrawerOpen(true)} />
         <div className="flex-1 overflow-hidden"><Outlet /></div>
         <Sidebar drawer drawerOpen={drawerOpen} onCloseDrawer={() => setDrawerOpen(false)} />
@@ -39,7 +39,7 @@ export default function AppLayout(): JSX.Element {
 
   // Desktop menu pages (lobby, setups, leaderboard, profile, history): docked menu.
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-poker-darker">
+    <div className="flex h-dvh w-screen overflow-hidden bg-poker-darker">
       <Sidebar />
       <main className="flex-1 flex flex-col overflow-hidden">
         <TopBar />

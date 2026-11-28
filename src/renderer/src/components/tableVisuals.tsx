@@ -91,13 +91,32 @@ export function PlayingCard({ rank, suit, w = 58, h = 82 }: { rank: string; suit
       }} />
   )
 }
+// House card back — night-blue with a gold frame, a fine gold lattice and a ♠ seal.
+// Drawn in CSS so it stays crisp at every size and costs no image request.
+const BACK_LATTICE = 'rgba(201,162,39,0.13)'
 export function FaceDown({ w = 40, h = 56 }: { w?: number; h?: number }) {
+  const radius = Math.round(w * 0.10)
+  const inset = Math.max(2, Math.round(w * 0.08))
+  const cell = Math.max(4, Math.round(w * 0.14))
   return (
-    <img src="/assets/cards/card_back.png" alt="face down" width={w} height={h} draggable={false}
+    <div role="img" aria-label="face down"
       style={{
-        display: 'block', borderRadius: Math.round(w * 0.10),
-        boxShadow: '0 4px 12px rgba(0,0,0,0.75)', objectFit: 'cover', userSelect: 'none',
+        position: 'relative', width: w, height: h, flexShrink: 0, borderRadius: radius, overflow: 'hidden',
+        background: 'linear-gradient(160deg, #16294a 0%, #0b1730 55%, #060e1e 100%)',
+        border: '1px solid rgba(232,197,71,0.75)',
+        boxShadow: '0 4px 12px rgba(0,0,0,0.75), inset 0 1px 0 rgba(255,255,255,0.08)', userSelect: 'none',
+      }}>
+      <div style={{
+        position: 'absolute', inset, borderRadius: Math.max(1, radius - inset / 2),
+        border: '1px solid rgba(201,162,39,0.5)',
+        backgroundImage: `repeating-linear-gradient(45deg, ${BACK_LATTICE} 0 1px, transparent 1px ${cell}px), repeating-linear-gradient(-45deg, ${BACK_LATTICE} 0 1px, transparent 1px ${cell}px)`,
       }} />
+      <div style={{
+        position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        color: '#e8c547', fontSize: Math.round(w * 0.42), lineHeight: 1, fontFamily: 'Georgia, serif',
+        textShadow: '0 0 6px rgba(232,197,71,0.55), 0 1px 0 rgba(0,0,0,0.6)',
+      }}>♠</div>
+    </div>
   )
 }
 export function EmptySlot({ w = 50, h = 70 }: { w?: number; h?: number }) {
