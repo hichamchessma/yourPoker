@@ -337,7 +337,7 @@ export default function TrainingSetupPage(): JSX.Element {
       <div className="relative z-10 flex flex-col h-full p-2 md:p-3 gap-1.5 md:gap-2 overflow-hidden">
 
         {/* Title */}
-        <div className="flex-shrink-0 text-center">
+        <div className="flex-shrink-0 text-center [@media(max-height:500px)]:hidden">
           <h1 className="font-display font-bold text-base md:text-xl tracking-[0.22em] uppercase" style={{ color: '#c9a227', textShadow: '0 0 32px rgba(201,162,39,0.45)' }}>
             {t('train.title')}
           </h1>
@@ -444,7 +444,7 @@ export default function TrainingSetupPage(): JSX.Element {
           </div>
 
           {/* ── CENTER: TABLE + CONFIRM ── */}
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 md:gap-3 min-h-0">
+          <div className="flex-1 flex flex-col items-center justify-center gap-2 md:gap-3 [@media(max-height:500px)]:gap-1.5 min-h-0">
 
             {/* Table wrapper */}
             <div ref={tableRef} className="relative w-full max-w-2xl flex-1 min-h-0 flex items-center justify-center">
@@ -594,12 +594,13 @@ export default function TrainingSetupPage(): JSX.Element {
                   })()}
                 </AnimatePresence>
 
-                {/* Hint */}
-                <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex items-center gap-3 pb-1">
-                  <span className="text-[9px] text-white/22 uppercase tracking-wide">{t('train.clickSeat')}</span>
-                  <span className="text-[9px] font-bold text-poker-teal">{myPosition}</span>
-                </div>
               </div>
+            </div>
+
+            {/* Hint — under the felt, never over the hero's "YOU" seat */}
+            <div className="flex-shrink-0 flex items-center gap-2 -mt-1 md:-mt-2 whitespace-nowrap">
+              <span className="text-[10px] text-white/35 uppercase tracking-wide">{t('train.clickSeat')}</span>
+              <span className="text-[10px] font-bold text-poker-teal">{myPosition}</span>
             </div>
 
             {/* ── CONFIRM & START ── */}
@@ -607,7 +608,7 @@ export default function TrainingSetupPage(): JSX.Element {
               whileHover={{ scale: 1.025, boxShadow: '0 0 55px rgba(201,162,39,0.65)' }}
               whileTap={{ scale: 0.975 }}
               onClick={handleConfirm}
-              className="flex-shrink-0 w-full max-w-2xl py-2.5 md:py-4 rounded-2xl font-display font-bold text-base md:text-lg tracking-[0.35em] uppercase text-poker-darker transition-all"
+              className="flex-shrink-0 w-full max-w-2xl py-2.5 md:py-4 [@media(max-height:500px)]:py-2 rounded-2xl font-display font-bold text-base md:text-lg [@media(max-height:500px)]:text-sm tracking-[0.35em] uppercase text-poker-darker transition-all"
               style={{
                 background: 'linear-gradient(135deg, #f5e070 0%, #c9a227 50%, #8B6810 100%)',
                 boxShadow: '0 0 30px rgba(201,162,39,0.45), 0 4px 24px rgba(0,0,0,0.5)',

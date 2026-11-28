@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target } from 'lucide-react'
+import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight } from 'lucide-react'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
@@ -413,6 +413,8 @@ export default function GamePage(): JSX.Element {
   // A phone in LANDSCAPE is wide (~850px) so width-based isPhone is false there — the
   // table must compact based on the short viewport HEIGHT instead.
   const compactTable = isTouch && viewportH < 540
+  // Header buttons on the phone table: a taller tap target (they were ~25px).
+  const hdrTap = compactTable ? 'min-h-[36px]' : ''
   const tourLevels = useMemo(() => (tournament ? blindStructure(tournament.speed, tournament.antes) : []), [tournament])
   const [tourLevelIdx, setTourLevelIdx] = useState(0)
   const tourRef = useRef({ levelIdx: 0, secondsLeft: (tournament?.levelMinutes ?? 5) * 60, playersLeft: tournament?.field ?? 0, finalTable: false, busted: false, place: 0 })
@@ -498,6 +500,9 @@ export default function GamePage(): JSX.Element {
   const [hoverSeat, setHoverSeat] = useState<number | null>(null)
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null)
   const [heroPanelHover, setHeroPanelHover] = useState(false)
+  // The hero coach cards can be folded into a pill (remembered across hands/sessions).
+  const [coachMin, setCoachMin] = useState(() => { try { return localStorage.getItem('yp_coach_min') === '1' } catch { return false } })
+  const setCoachMinimized = (v: boolean) => { setCoachMin(v); try { localStorage.setItem('yp_coach_min', v ? '1' : '0') } catch { /* ignore */ } }
   const heroPanelHoverRef = useRef(false)
 
   // ─── Angry Coach mode ──────────────────────────────────────────────────────
@@ -3030,13 +3035,13 @@ export default function GamePage(): JSX.Element {
         </button>
         <div className="h-4 w-px bg-white/10"/>
         {simMode && (
-          <span className="app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-[0.18em] whitespace-nowrap"
+          <span className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border text-[10px] font-black uppercase tracking-[0.18em] whitespace-nowrap`}
             style={{ borderColor: 'rgba(167,139,255,0.5)', background: 'rgba(120,90,230,0.18)', color: '#c8b6ff' }}>
             ⚡ Simulation · partie réelle en pause
           </span>
         )}
         {!simMode && isScenario && (
-          <span className="app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-[0.18em] whitespace-nowrap"
+          <span className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border text-[10px] font-black uppercase tracking-[0.18em] whitespace-nowrap`}
             style={{ borderColor: 'rgba(240,192,96,0.5)', background: 'rgba(200,120,50,0.16)', color: '#f0c878' }}>
             ✦ Setup Position{manualMode ? ' · mode manuel' : ''}
           </span>
@@ -3044,7 +3049,7 @@ export default function GamePage(): JSX.Element {
         {manualMode && (
           <button onClick={undoManual} disabled={manualUndoDepth === 0}
             title={t('sess.undoTip')}
-            className="app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-all disabled:opacity-30 enabled:hover:bg-white/10"
+            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-all disabled:opacity-30 enabled:hover:bg-white/10`}
             style={{ borderColor: 'rgba(240,192,96,0.4)', background: 'rgba(255,255,255,0.05)', color: '#f0c878' }}>
             <ArrowLeft size={11}/> {t('sess.undoBtn')}{manualUndoDepth > 0 ? ` (${manualUndoDepth})` : ''} <span className="opacity-50">⌫</span>
           </button>
@@ -3081,7 +3086,7 @@ export default function GamePage(): JSX.Element {
               if (nf && !cur.paused && !manualModeRef.current && cur.actQueue.length > 0 && cur.phase !== 'idle' && cur.phase !== 'showdown') scheduleAutoNext(cur, 20)
             }}
             title={turbo ? t('sess.turboTip') : fastFwd ? t('sess.fastTip') : t('sess.accelTip')}
-            className="app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap"
+            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap`}
             style={turbo
               ? { borderColor: 'rgba(168,139,255,0.75)', background: 'rgba(124,78,214,0.28)', color: '#c9b8ff' }
               : fastFwd
@@ -3093,7 +3098,7 @@ export default function GamePage(): JSX.Element {
 
         {simMode ? (
           <button onClick={restartSim}
-            className="app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap"
+            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap`}
             style={{ borderColor: 'rgba(167,139,255,0.5)', background: 'rgba(120,90,230,0.18)', color: '#c8b6ff' }}>
             <RefreshCw size={11}/> Restart
           </button>
@@ -3109,7 +3114,7 @@ export default function GamePage(): JSX.Element {
         {gs.phase !== 'idle' && (
           <button onClick={toggleSitOut}
             title={sitOut ? t('xtra.sitInTip') : t('xtra.sitOutTip')}
-            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap
+            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap
               ${sitOut ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300' : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'}`}>
             {sitOut ? 'Sit In' : 'Sit Out'}
           </button>
@@ -3119,7 +3124,7 @@ export default function GamePage(): JSX.Element {
         {sessionFormat && gs.phase !== 'idle' && !noHelp && (
           <button onClick={toggleAngryMode}
             title={t('game.angryCoachTip')}
-            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap
+            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap
               ${angryMode ? 'bg-red-600/25 border-red-500/60 text-red-300' : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'}`}>
             🚨 {t('game.angryCoach')}
             {angryMode && (
@@ -3143,19 +3148,19 @@ export default function GamePage(): JSX.Element {
         {/* Game controls — flow is automatic; Pause halts it (incl. at showdown) */}
         {gs.phase === 'idle' ? (
           <button onClick={() => startHand(gs.seats.length > 0 ? gs.seats : createSeats(), gs.seats.length > 0 ? gs.dealerIdx : randomDealer(), gs.handNum)}
-            className="app-drag-none flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-all"
+            className={`app-drag-none flex items-center gap-1.5 px-3 py-1.5 ${hdrTap} rounded-lg text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-all`}
             style={{background:'linear-gradient(135deg,#c9a227,#8B6810)',color:'#0a0a0a'}}>
             <Play size={12}/> {t('game.startShort')}
           </button>
         ) : (
           <div className="app-drag-none flex items-center gap-2">
             <button onClick={togglePause}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/50 hover:bg-white/10 transition-all text-[10px] font-bold">
+              className={`flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg bg-white/5 border border-white/10 text-white/50 hover:bg-white/10 transition-all text-[10px] font-bold`}>
               {gs.paused ? <Play size={11}/> : <Pause size={11}/>}
               {gs.paused ? t('game.resume') : t('game.pause')}
             </button>
             <button onClick={stopGame}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-900/20 border border-red-700/30 text-red-400/70 hover:text-red-400 hover:bg-red-900/30 transition-all text-[10px] font-bold">
+              className={`flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg bg-red-900/20 border border-red-700/30 text-red-400/70 hover:text-red-400 hover:bg-red-900/30 transition-all text-[10px] font-bold`}>
               <Square size={11}/> Stop
             </button>
           </div>
@@ -3594,9 +3599,9 @@ export default function GamePage(): JSX.Element {
               </div>
             ) : isHeroTurn ? (
               <>
-                {/* ── Raise presets — compact vertical stack floating above the bar (right).
-                    Each pill shows its size in BB + the $ amount; a tap raises that size.
-                    Keeps the bar itself tiny (just Fold / Check-Call / Raise-To). ── */}
+                {/* ── Raise presets — chips in the action row, right of Raise-To (order-last),
+                    so they never cover the hero's cards or the buttons. Each shows its pot
+                    fraction, its size in BB and the $ amount; a tap raises that size. ── */}
                 {canRaise && (() => {
                   const sizeTo = (frac: number) => clampRaise(gs.currentBet + Math.round((gs.pot + callAmt) * frac / bbAmt) * bbAmt)
                   const fmtBB = (amt: number) => { const b = amt / bbAmt; return b >= 10 ? `${Math.round(b)}` : `${Math.round(b * 10) / 10}` }
@@ -3608,38 +3613,18 @@ export default function GamePage(): JSX.Element {
                     { label: 'Pot', amt: sizeTo(1) },
                   ].filter(p => { if (p.amt >= heroMaxTo || seen.has(p.amt)) return false; seen.add(p.amt); return true })
                   return (
-                    <div className={compactTable ? 'order-last flex flex-row gap-1.5' : 'absolute left-1/2 ml-24 bottom-full mb-1 z-30 flex flex-col-reverse gap-1 w-[150px]'}>
+                    <div className="order-last flex flex-row gap-1.5">
                       {/* All-in sits on top */}
                       <motion.button whileTap={{ scale: 0.96 }} onClick={() => heroAction('ALL-IN', heroMaxTo)}
-                        className={`min-h-[44px] flex items-center rounded-lg border border-purple-500/55 bg-[#1a1030] whitespace-nowrap hover:bg-purple-900/60 transition-all shadow-lg shadow-black/50 ${compactTable ? 'order-last flex-col justify-center gap-0.5 px-2 py-1' : 'gap-1.5 px-2 py-1.5'}`}>
-                        {compactTable ? (
-                          <>
-                            <span className="text-[10px] font-black text-purple-100 uppercase leading-none">Max</span>
-                            <span className="text-[11px] font-black font-mono text-purple-100 leading-none">{money(heroMaxTo)}</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="text-[10px] font-black px-1 py-0.5 rounded bg-purple-500/30 text-purple-100 border border-purple-400/40 leading-none">MAX</span>
-                            <span className="text-[10px] text-white/60 uppercase tracking-wide">All-in</span>
-                            <span className="ml-auto text-[11px] font-black font-mono text-purple-100">{money(heroMaxTo)}</span>
-                          </>
-                        )}
+                        className={`order-last min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-purple-500/55 bg-[#1a1030] whitespace-nowrap hover:bg-purple-900/60 transition-all shadow-lg shadow-black/50 ${compactTable ? 'px-2 py-1' : 'px-3 py-1.5'}`}>
+                        <span className="text-[10px] font-black text-purple-100 uppercase leading-none">{compactTable ? 'Max' : 'Max all-in'}</span>
+                        <span className="text-[11px] font-black font-mono text-purple-100 leading-none">{money(heroMaxTo)}</span>
                       </motion.button>
                       {presets.map(p => (
                         <motion.button key={p.label} whileTap={{ scale: 0.96 }} onClick={() => heroAction(isOpenBet ? 'BET' : 'RAISE', p.amt)}
-                          className={`min-h-[44px] flex items-center rounded-lg border border-[#c9a227]/50 bg-[#1a1408] whitespace-nowrap hover:bg-[#c9a227]/25 transition-all shadow-lg shadow-black/50 ${compactTable ? 'flex-col justify-center gap-0.5 px-2 py-1 min-w-[48px]' : 'gap-1.5 px-2 py-1.5'}`}>
-                          {compactTable ? (
-                            <>
-                              <span className="text-[10px] font-black text-[#f6dd85] leading-none">{p.label} · {fmtBB(p.amt)}BB</span>
-                              <span className="text-[11px] font-black font-mono text-[#f6dd85] leading-none">{money(p.amt)}</span>
-                            </>
-                          ) : (
-                            <>
-                              <span className="text-[10px] font-black px-1 py-0.5 rounded bg-[#c9a227]/25 text-[#f6dd85] border border-[#c9a227]/40 leading-none">{fmtBB(p.amt)}BB</span>
-                              <span className="text-[10px] text-white/60 uppercase tracking-wide">{p.label}</span>
-                              <span className="ml-auto text-[11px] font-black font-mono text-[#f6dd85]">{money(p.amt)}</span>
-                            </>
-                          )}
+                          className={`min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-[#c9a227]/50 bg-[#1a1408] whitespace-nowrap hover:bg-[#c9a227]/25 transition-all shadow-lg shadow-black/50 ${compactTable ? 'px-2 py-1' : 'px-3 py-1.5'}`}>
+                          <span className="text-[10px] font-black text-[#f6dd85] leading-none">{p.label} · {fmtBB(p.amt)}BB</span>
+                          <span className="text-[11px] font-black font-mono text-[#f6dd85] leading-none">{money(p.amt)}</span>
                         </motion.button>
                       ))}
                     </div>
@@ -3974,14 +3959,23 @@ export default function GamePage(): JSX.Element {
 
       {/* ── HERO coach hover-card: range représentée + conseil complet (no click) ── */}
       <AnimatePresence>
-        {coachOpen && hero && (
-          <div className={`fixed inset-x-0 z-[70] flex justify-center pointer-events-none ${compactTable ? 'top-0' : 'top-[3dvh]'}`}>
-            <div className="pointer-events-auto"
-              style={compactTable ? { transform: 'scale(0.48)', transformOrigin: 'top center' } : undefined}
-              onMouseEnter={() => { if (coachTimerRef.current) clearTimeout(coachTimerRef.current); heroPanelHoverRef.current = true; setHeroPanelHover(true) }}
-              onMouseLeave={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false) }}>
+        {coachOpen && hero && coachMin && (
+          <motion.button key="coach-pill" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
+            onClick={() => setCoachMinimized(false)}
+            className={`fixed left-3 z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a] ${compactTable ? 'top-[46px]' : 'top-[60px]'}`}>
+            🧠 {t('coach.expand')} <ChevronRight size={13}/>
+          </motion.button>
+        )}
+        {coachOpen && hero && !coachMin && (
+          // Click-through row under the top bar: the coach sits on the left edge and the
+          // range card on the right edge, clear of the board, the pot and the header.
+          <div key="coach-cards" className={`fixed inset-x-0 z-[70] px-3 pointer-events-none ${compactTable ? 'top-[44px]' : 'top-[60px]'}`}
+            onMouseEnter={() => { if (coachTimerRef.current) clearTimeout(coachTimerRef.current); heroPanelHoverRef.current = true; setHeroPanelHover(true) }}
+            onMouseLeave={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false) }}>
               <RangeAssistant
                 embedded
+                fitScale={compactTable ? 0.5 : 1}
+                onCollapse={() => setCoachMinimized(true)}
                 representedView={heroRepView}
                 representedMeta={heroRepMeta}
                 card1={hero.holeCards[0]}
@@ -4021,7 +4015,6 @@ export default function GamePage(): JSX.Element {
                 actionRecap={gs.log.slice(-10)}
                 onClose={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false); setHoverSeat(null) }}
               />
-            </div>
           </div>
         )}
       </AnimatePresence>

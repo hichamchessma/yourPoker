@@ -669,6 +669,8 @@
     "confBasse": "low",
     "representedRange": "Your represented range (perceived)",
     "detailsBtn": "Details",
+    "collapse": "Collapse",
+    "expand": "Coach",
     "backToCoach": "The coach",
     "youRepresented": "You — represented range",
     "yourEquity": "Your equity",

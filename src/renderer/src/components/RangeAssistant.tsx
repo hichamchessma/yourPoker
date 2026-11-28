@@ -7,7 +7,7 @@ import {
 } from '../lib/preflopRanges'
 import { getPostflopAdvice, monteCarloEquity, buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning, type VillainTier } from '../lib/postflopAdvisor'
 import { useIsPro } from '../lib/entitlements'
-import { Lock, Zap, ChevronDown, ChevronUp } from 'lucide-react'
+import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
 import EquityReasoningBlock, { MiniCard, groupOuts } from './EquityReasoning'
 import { money } from '../lib/money'
@@ -49,7 +49,7 @@ export default function RangeAssistant({
   raiseToBB, multiway, numCallers = 0, vsOpenerPos, reRaiseRatio, threeBettorIP, numAllIn = 0,
   raiserBehindJam = false, aggressors, cappedRange, callPressure, donkLead, facingRaise, notClosing,
   icmTighten = 1, icmPressure = 0, actionRecap, onClose, villainTier, villainLoose = false, heroOpened = false,
-  embedded = false, representedView = null, representedMeta = null,
+  embedded = false, representedView = null, representedMeta = null, onCollapse, fitScale = 1,
 }: {
   card1: Card | null
   card2: Card | null
@@ -88,6 +88,10 @@ export default function RangeAssistant({
   actionRecap: string[]
   onClose: () => void
   embedded?: boolean
+  /** In-game: fold the coach cards away (the table keeps a pill to bring them back). */
+  onCollapse?: () => void
+  /** In-game: shrink the floating cards (phone table) — each scales from its own corner. */
+  fitScale?: number
   representedView?: RangeView | null
   representedMeta?: { move: string; effect: string } | null
 }) {
@@ -440,23 +444,36 @@ export default function RangeAssistant({
       </motion.div>
   )
 
-  // ── INTRO (in-game): the coach "steps out" on the left, the range card on the right ──
+  // ── INTRO (in-game): the coach "steps out" on the LEFT edge, the range card on the
+  // RIGHT edge — both outside the felt, so the board, the pot and the top bar stay
+  // visible and clickable. The parent row is click-through; only the cards catch input.
   const introView = (
     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-      className="flex gap-3 items-start w-[720px] max-w-[96vw]">
+      className="flex justify-between gap-3 items-start w-full">
       {/* LEFT — the coach, floating outside any panel */}
-      <motion.div className="flex-1 min-w-0"
+      <motion.div className="w-[360px] max-w-[30vw] min-w-[280px]"
         initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.35 }}>
+        {/* framer owns the outer transform (x), so the phone shrink sits on this inner box */}
+        <div className="pointer-events-auto flex flex-col items-start gap-2"
+          style={fitScale !== 1 ? { transform: `scale(${fitScale})`, transformOrigin: 'top left' } : undefined}>
+        {onCollapse && (
+          <button onClick={onCollapse} title={t('coach.collapse')}
+            className="flex items-center gap-1 px-2.5 h-7 rounded-full bg-[#070d1a]/90 border border-white/15 text-white/60 hover:text-[#c9a227] hover:border-[#c9a227]/40 text-[10px] font-bold uppercase tracking-widest transition-colors">
+            <ChevronsLeft size={13} /> {t('coach.collapse')}
+          </button>
+        )}
         {advice?.story?.length
           ? <StoryHero action={advice.actionText} color={advice.color} hand={heroKey} sizing={advice.sizingText}
               story={advice.story} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} />
           : <p className="text-white/50 text-sm py-10 text-center rounded-2xl border border-white/10" style={{ background: '#070d1a' }}>{t('coach.waitFlop')}</p>}
+        </div>
       </motion.div>
       {/* RIGHT — the range card, smaller, appears just after */}
       {advice && (isPreflop ? !!rangeMap : !!representedView) && (
-        <motion.div className="w-[270px] shrink-0 rounded-2xl border border-[#c9a227]/30 p-3 shadow-2xl"
-          style={{ background: '#070d1a' }}
+        <motion.div className="w-[270px] shrink-0"
           initial={{ opacity: 0, x: 14, scale: 0.96 }} animate={{ opacity: 1, x: 0, scale: 1 }} transition={{ duration: 0.35, delay: 0.3 }}>
+          <div className="pointer-events-auto rounded-2xl border border-[#c9a227]/30 p-3 shadow-2xl"
+            style={{ background: '#070d1a', ...(fitScale !== 1 ? { transform: `scale(${fitScale})`, transformOrigin: 'top right' } : {}) }}>
           <p className="text-[9px] text-white/40 uppercase tracking-widest mb-2 text-center">
             {isPreflop
               ? <>{position} — {vsJam ? t('coach.vsJam', { n: numAllIn }) : t(SCENARIO_LABEL[scenario as Scenario])}</>
@@ -472,6 +489,7 @@ export default function RangeAssistant({
             className="w-full mt-3 py-2 rounded-xl border border-[#c9a227]/40 bg-[#c9a227]/10 text-[#f0c060] text-[10px] font-black uppercase tracking-[0.18em] hover:bg-[#c9a227]/20 transition-all flex items-center justify-center gap-1.5">
             {t('coach.detailsBtn')} <ChevronDown size={13} />
           </button>
+          </div>
         </motion.div>
       )}
     </motion.div>
@@ -481,9 +499,10 @@ export default function RangeAssistant({
     return detailsOpen ? (
       <>
         {/* dim the whole table so the focus is the analysis */}
-        <motion.div className="fixed inset-0 z-0 bg-black/80 backdrop-blur-sm" onClick={() => setDetailsOpen(false)}
+        <motion.div className="fixed inset-0 z-0 bg-black/80 backdrop-blur-sm pointer-events-auto" onClick={() => setDetailsOpen(false)}
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} />
-        <div className="relative z-10">{panel}</div>
+        <div className="relative z-10 pointer-events-auto flex justify-center w-full"
+          style={fitScale !== 1 ? { transform: `scale(${fitScale})`, transformOrigin: 'top center' } : undefined}>{panel}</div>
       </>
     ) : introView
   }
