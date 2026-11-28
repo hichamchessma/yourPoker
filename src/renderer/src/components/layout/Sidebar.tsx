@@ -25,6 +25,13 @@ import ProBadge from '../ProBadge'
 import LanguageSwitcher from '../LanguageSwitcher'
 import { Sparkles, Crown } from 'lucide-react'
 
+// Injected at build time (vite `define`): package version + short commit id.
+const BUILD_LABEL = `v${__APP_VERSION__} · ${__BUILD_ID__}`
+
+// The runner parks in a lane on the right of the menu; rows reserve that lane
+// (pr-11) so a long label wraps instead of sliding under him.
+const MASCOT_H = 42
+
 interface NavItem {
   id: string
   label: string
@@ -124,13 +131,27 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
   )
 
   const content = (
-    <div ref={contentRef} className="relative w-[220px] flex-shrink-0 h-full bg-poker-darker border-r border-poker-border flex flex-col">
-      {/* Logo (much smaller on touch so all menu items fit a short landscape height) */}
-      <div className={isTouch ? 'px-3 pt-2 pb-1.5 flex items-center gap-2' : 'p-6 pb-4'}>
-        <img src="/assets/yourpoker-logo.webp" alt="YourPoker — Elite Coaching" draggable={false}
-          className={`rounded-xl border border-poker-gold/20 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.8)] ${isTouch ? '' : 'w-full'}`}
-          style={{ maxWidth: isTouch ? 96 : 184 }} />
-        <div className={isTouch ? '' : 'flex flex-col items-center mt-3 w-full'}>
+    <div ref={contentRef} className="relative w-[240px] flex-shrink-0 h-full bg-poker-darker border-r border-poker-border flex flex-col">
+      {/* Logo — the artwork is cropped to its emblem and the wordmark is real text,
+          so "YOURPOKER" stays crisp at any size instead of shrinking inside the image
+          (much smaller on touch so all menu items fit a short landscape height). */}
+      <div className={isTouch ? 'px-3 pt-2 pb-2 flex items-center gap-2.5' : 'px-5 pt-5 pb-4'}>
+        <div className={isTouch ? 'flex items-center gap-2 min-w-0 flex-1' : 'flex flex-col items-center'}>
+          <div className={`rounded-xl overflow-hidden border border-poker-gold/20 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.8)] flex-shrink-0 ${isTouch ? 'w-10 h-10' : 'w-[132px] aspect-[890/540]'}`}>
+            <img src="/assets/yourpoker-logo.webp" alt="" draggable={false}
+              className="w-full h-full object-cover" style={{ objectPosition: isTouch ? '50% 30%' : '50% 0%' }} />
+          </div>
+          <div className={isTouch ? 'min-w-0 leading-none' : 'mt-2.5 text-center leading-none'}>
+            <p className={`font-display font-bold uppercase bg-clip-text text-transparent ${isTouch ? 'text-[15px] tracking-[0.12em]' : 'text-[21px] tracking-[0.16em]'}`}
+              style={{ backgroundImage: 'linear-gradient(180deg,#f5e08a,#c9a227 70%,#a07d10)' }}>
+              YourPoker
+            </p>
+            <p className={`font-display font-semibold uppercase text-poker-gold/60 ${isTouch ? 'text-[8px] tracking-[0.2em] mt-0.5' : 'text-[9.5px] tracking-[0.32em] mt-1'}`}>
+              Elite Coaching
+            </p>
+          </div>
+        </div>
+        <div className={isTouch ? 'flex-shrink-0' : 'flex flex-col items-center mt-3 w-full'}>
           <div className={isTouch ? '' : 'flex justify-center'}><LanguageSwitcher /></div>
           {!isTouch && <div className="mt-3 h-px w-full bg-gradient-to-r from-transparent via-poker-gold/30 to-transparent" />}
         </div>
@@ -150,7 +171,7 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
               onMouseEnter={() => setHoverId(item.id)}
               whileHover={{ x: 4 }}
               whileTap={{ scale: 0.97 }}
-              className={`w-full flex items-center gap-3 px-4 ${isTouch ? 'py-1.5' : 'py-3'} rounded-lg text-left transition-all duration-200 group relative ${
+              className={`w-full flex items-center gap-3 pl-4 pr-11 ${isTouch ? 'min-h-[44px] py-1.5' : 'min-h-[46px] py-2.5'} rounded-lg text-left transition-all duration-200 group relative ${
                 isActive
                   ? 'bg-poker-teal/15 text-poker-teal'
                   : 'text-white/50 hover:text-white/80 hover:bg-white/5'
@@ -163,13 +184,13 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
                   className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-poker-teal rounded-r-full"
                 />
               )}
-              <span className={`transition-colors ${isActive ? 'text-poker-teal' : 'text-white/40 group-hover:text-white/70'}`}>
+              <span className={`flex-shrink-0 transition-colors ${isActive ? 'text-poker-teal' : 'text-white/40 group-hover:text-white/70'}`}>
                 {item.icon}
               </span>
-              <span className="font-display font-semibold text-sm tracking-wide uppercase">
+              <span className="min-w-0 flex-1 font-display font-semibold text-[13px] leading-tight tracking-[0.03em] uppercase">
                 {t(item.label)}
               </span>
-              {item.pro && !isPro && <ProBadge className="ml-auto flex-shrink-0" />}
+              {item.pro && !isPro && <ProBadge className="flex-shrink-0" />}
             </motion.button>
           )
         })}
@@ -190,7 +211,7 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
         >
           {/* soft glow puck under the runner */}
           <div
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full"
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full"
             style={{ background: 'radial-gradient(circle, rgba(0,212,255,0.22), transparent 70%)' }}
           />
           <motion.img
@@ -200,7 +221,7 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
             animate={reduceFx ? { y: 0 } : { y: [0, -2.5, 0] }}
             transition={reduceFx ? { duration: 0 } : { duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
             style={{
-              height: 54,
+              height: MASCOT_H,
               width: 'auto',
               scaleX: -1,
               mixBlendMode: 'screen',
@@ -214,14 +235,14 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
       )}
 
       {/* Bottom — upgrade CTA + logout + version */}
-      <div className={isTouch ? 'p-2 space-y-1' : 'p-3 space-y-2'}>
+      <div className={isTouch ? 'px-3 pt-2 pb-2 space-y-1.5 safe-pb' : 'px-3 pt-3 pb-3 space-y-2'}>
         {isPro ? (
           <div className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#c9a227]/10 border border-[#c9a227]/30 text-[#c9a227]">
             <Crown size={13} /> <span className="text-[10px] font-black uppercase tracking-widest">{t('nav.proMember')}</span>
           </div>
         ) : (
           <button onClick={() => navigate('/pricing')}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all hover:brightness-110"
+            className="w-full min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all hover:brightness-110"
             style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)', color: '#0a0a0a' }}>
             <Sparkles size={13} /> {t('nav.goPro')}
           </button>
@@ -244,13 +265,13 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
               <div className="flex gap-2">
                 <button
                   onClick={() => setConfirmLogout(false)}
-                  className="flex-1 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider text-white/50 hover:text-white/80 hover:bg-white/5 transition-colors"
+                  className="flex-1 min-h-[44px] py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider text-white/50 hover:text-white/80 hover:bg-white/5 transition-colors"
                 >
                   {t('nav.cancel')}
                 </button>
                 <button
                   onClick={handleLogout}
-                  className="flex-1 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
+                  className="flex-1 min-h-[44px] py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
                 >
                   {t('nav.yes')}
                 </button>
@@ -262,7 +283,7 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
               onClick={() => setConfirmLogout(true)}
               whileHover={{ x: 4 }}
               whileTap={{ scale: 0.97 }}
-              className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-all duration-200 group"
+              className="w-full min-h-[44px] flex items-center gap-3 px-4 py-2 rounded-lg text-white/40 hover:text-red-400 hover:bg-red-500/10 transition-all duration-200 group"
             >
               <LogOut size={18} />
               <span className="font-display font-semibold text-xs tracking-wide uppercase">
@@ -272,7 +293,9 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
           )}
         </AnimatePresence>
 
-        <p className="text-white/20 text-[10px] uppercase tracking-widest text-center">v1.0.0</p>
+        <p className="pt-0.5 text-white/25 text-[9.5px] font-mono tracking-wider text-center select-text" title={BUILD_LABEL}>
+          {BUILD_LABEL}
+        </p>
       </div>
     </div>
   )

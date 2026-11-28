@@ -2,10 +2,13 @@ import { resolve } from 'path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const buildStamp = require('./scripts/buildStamp.cjs')
 
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
   envDir: resolve(__dirname, '.'),
+  define: buildStamp,
   plugins: [
     react(),
     // PWA — makes the web build installable ("Add to Home Screen") with offline

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +9,8 @@ import {
 import { computePlayerStats } from '../lib/playerStats'
 import { getRoster } from '../lib/leaderboard'
 import { useDevice } from '../lib/useDevice'
+import { useIsPro } from '../lib/entitlements'
+import ProBadge from '../components/ProBadge'
 
 
 function KingCard({ rotation, glow }: { rotation: number; glow: string }) {
@@ -167,23 +169,54 @@ function ChipStack() {
   )
 }
 
+// The hero composition (2 cards + chips) is drawn at a fixed 400×300. Scale it down to
+// whatever box the hero gets so a narrow phone or a short window never crops it.
+const HERO_W = 400, HERO_H = 300
+function useFitScale(): [React.RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(1)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => {
+      const { width, height } = e.contentRect
+      setScale(Math.min(1, (width - 16) / HERO_W, (height - 8) / HERO_H))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, scale]
+}
+
 // ── Feature shortcut card (navigates to a trainer) ──────────────────────
-function ShortcutCard({ icon, title, desc, accent, onClick }: { icon: React.ReactNode; title: string; desc: string; accent: string; onClick: () => void }) {
+// Resting: a faint accent-tinted gradient + a lit top edge give it depth. Hover/focus:
+// lifts, the border lights up in the accent and a soft accent shadow pools underneath.
+function ShortcutCard({ icon, title, desc, accent, pro = false, onClick }: { icon: React.ReactNode; title: string; desc: string; accent: string; pro?: boolean; onClick: () => void }) {
   return (
     <motion.button onClick={onClick}
       whileHover={{ y: -4 }} whileTap={{ scale: 0.98 }}
       transition={{ type: 'spring', stiffness: 400, damping: 22 }}
-      className="group relative text-left rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 overflow-hidden transition-colors"
-      style={{ ['--accent' as string]: accent }}>
+      className="group relative min-h-[44px] text-left rounded-2xl border border-white/10 p-3.5 overflow-hidden outline-none transition-[border-color,box-shadow] duration-300 shadow-[0_6px_18px_-12px_rgba(0,0,0,0.9)] hover:border-[color:var(--accent-line)] hover:shadow-[0_14px_30px_-14px_var(--accent-glow),0_0_0_1px_var(--accent-line)] focus-visible:border-[color:var(--accent-line)] focus-visible:shadow-[0_0_0_2px_var(--accent-line)]"
+      style={{
+        ['--accent' as string]: accent,
+        ['--accent-line' as string]: accent + '80',
+        ['--accent-glow' as string]: accent + '66',
+        background: `linear-gradient(160deg, ${accent}0f 0%, rgba(255,255,255,0.02) 45%, rgba(255,255,255,0.01) 100%)`
+      }}>
+      {/* lit top edge */}
+      <span className="pointer-events-none absolute inset-x-4 top-0 h-px opacity-60 group-hover:opacity-100 transition-opacity"
+        style={{ background: `linear-gradient(90deg, transparent, ${accent}99, transparent)` }} />
       {/* accent glow on hover */}
       <span className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-        style={{ background: `radial-gradient(120% 80% at 0% 0%, ${accent}22, transparent 60%)`, boxShadow: `inset 0 0 0 1px ${accent}55` }} />
+        style={{ background: `radial-gradient(120% 80% at 0% 0%, ${accent}26, transparent 60%)` }} />
       <div className="relative flex items-center gap-2.5 mb-1.5">
-        <span className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-transform" style={{ background: accent + '1f', color: accent }}>{icon}</span>
-        <span className="text-[12px] font-bold text-white/85 group-hover:text-white transition-colors">{title}</span>
-        <ArrowRight size={13} className="ml-auto text-white/20 group-hover:text-[color:var(--accent)] group-hover:translate-x-0.5 transition-all" />
+        <span className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-transform"
+          style={{ background: accent + '2e', color: accent, boxShadow: `inset 0 0 0 1px ${accent}59, 0 0 14px -6px ${accent}` }}>{icon}</span>
+        <span className="min-w-0 text-[12.5px] font-bold text-white/90 group-hover:text-white transition-colors leading-tight">{title}</span>
+        {pro && <ProBadge className="flex-shrink-0" />}
+        <ArrowRight size={14} className="ml-auto flex-shrink-0 text-white/30 group-hover:text-[color:var(--accent)] group-hover:translate-x-0.5 transition-all" />
       </div>
-      <p className="relative text-[10.5px] text-white/40 leading-snug">{desc}</p>
+      <p className="relative text-[11px] text-white/50 leading-snug">{desc}</p>
     </motion.button>
   )
 }
@@ -192,8 +225,8 @@ function ShortcutCard({ icon, title, desc, accent, onClick }: { icon: React.Reac
 function StatTile({ icon, label, value, accent = '#ffffff' }: { icon: React.ReactNode; label: string; value: string; accent?: string }) {
   return (
     <div className="bg-white/[0.03] rounded-lg p-2.5 flex flex-col gap-1">
-      <span className="text-white/30">{icon}</span>
-      <span className="text-[9px] text-white/35 uppercase tracking-wide">{label}</span>
+      <span className="text-white/45">{icon}</span>
+      <span className="text-[10.5px] font-semibold text-white/60 uppercase tracking-wide leading-tight">{label}</span>
       <span className="text-sm font-black font-mono" style={{ color: accent }}>{value}</span>
     </div>
   )
@@ -203,6 +236,8 @@ export default function LobbyPage(): JSX.Element {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
+  const isPro = useIsPro()
+  const [heroRef, heroScale] = useFitScale()
   const stats = useMemo(() => computePlayerStats(4), [])
 
   // Play-money balance (persisted locally).
@@ -220,13 +255,13 @@ export default function LobbyPage(): JSX.Element {
     <div className="flex flex-col h-full bg-poker-darker overflow-hidden">
 
       {/* ── CONTENT ── (stacks vertically + scrolls on phone, side-by-side on md+) */}
-      <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row overflow-y-auto overflow-x-hidden md:overflow-hidden">
 
         {/* ── CENTER ── */}
         <div className="flex-none md:flex-1 flex flex-col p-4 gap-4 min-w-0 md:overflow-hidden">
 
           {/* Hero */}
-          <div className="flex-1 relative rounded-2xl overflow-hidden min-h-[240px] md:min-h-0" style={{ background: 'radial-gradient(ellipse at 50% 35%, #0d2a4a 0%, #071020 50%, #04080e 100%)' }}>
+          <div ref={heroRef} className="flex-1 relative rounded-2xl overflow-hidden min-h-[260px] md:min-h-0" style={{ background: 'radial-gradient(ellipse at 50% 35%, #0d2a4a 0%, #071020 50%, #04080e 100%)' }}>
             {/* ── ENHANCED BACKGROUND ── */}
             <svg className="absolute inset-0 w-full h-full" viewBox="0 0 600 350" preserveAspectRatio="xMidYMid slice">
               <defs>
@@ -316,7 +351,7 @@ export default function LobbyPage(): JSX.Element {
 
             {/* Cards + chips composition */}
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="relative" style={{ width: 400, height: 300 }}>
+              <div className="relative flex-shrink-0" style={{ width: HERO_W, height: HERO_H, transform: `scale(${heroScale})` }}>
                 {/* A card — behind, tilted left */}
                 <motion.div className="absolute" style={{ left: 55, top: 15, zIndex: 1 }}
                   animate={reduceFx ? { y: 0 } : { y: [-8, 8, -8] }}
@@ -329,8 +364,8 @@ export default function LobbyPage(): JSX.Element {
                   transition={reduceFx ? { duration: 0 } : { duration: 7, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}>
                   <KingCard rotation={13} glow="rgba(201,162,39,0.6)" />
                 </motion.div>
-                {/* 3 chip piles — spread across cards */}
-                <motion.div className="absolute" style={{ bottom: 4, left: '50%', transform: 'translateX(-50%)', zIndex: 3 }}
+                {/* 3 chip piles — spread across cards (centred with framer's `x`: a CSS transform would be overwritten by the `y` animation) */}
+                <motion.div className="absolute" style={{ bottom: 4, left: '50%', x: '-50%', zIndex: 3 }}
                   animate={reduceFx ? { y: 0 } : { y: [-5, 5, -5] }}
                   transition={reduceFx ? { duration: 0 } : { duration: 5, repeat: Infinity, ease: 'easeInOut', delay: 0.3 }}>
                   <ChipStack />
@@ -341,19 +376,19 @@ export default function LobbyPage(): JSX.Element {
 
           {/* Quick-launch shortcuts to the trainers */}
           <div className="flex-shrink-0">
-            <p className="text-[10px] text-white/40 uppercase tracking-[0.2em] font-bold mb-2 px-1">{t('lobby.launchTraining')}</p>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              <ShortcutCard icon={<Target size={16} />} title={t('lobby.scHandTrainer')} accent="#00d4ff"
+            <p className="text-[11px] text-white/55 uppercase tracking-[0.2em] font-bold mb-2 px-1">{t('lobby.launchTraining')}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <ShortcutCard icon={<Target size={17} />} title={t('lobby.scHandTrainer')} accent="#00d4ff"
                 desc={t('lobby.scHandTrainerD')} onClick={() => navigate('/handtrainer')} />
-              <ShortcutCard icon={<GraduationCap size={16} />} title={t('lobby.scCash')} accent="#22c55e"
+              <ShortcutCard icon={<GraduationCap size={17} />} title={t('lobby.scCash')} accent="#22c55e"
                 desc={t('lobby.scCashD')} onClick={() => navigate('/training')} />
-              <ShortcutCard icon={<Medal size={16} />} title={t('lobby.scTournament')} accent="#c9a227"
+              <ShortcutCard icon={<Medal size={17} />} title={t('lobby.scTournament')} accent="#c9a227"
                 desc={t('lobby.scTournamentD')} onClick={() => navigate('/tournament')} />
-              <ShortcutCard icon={<FlaskConical size={16} />} title={t('lobby.scSim')} accent="#a855f7"
+              <ShortcutCard icon={<FlaskConical size={17} />} title={t('lobby.scSim')} accent="#a855f7" pro={!isPro}
                 desc={t('lobby.scSimD')} onClick={() => navigate('/simulation')} />
-              <ShortcutCard icon={<SlidersHorizontal size={16} />} title={t('lobby.scScenario')} accent="#e0457b"
+              <ShortcutCard icon={<SlidersHorizontal size={17} />} title={t('lobby.scScenario')} accent="#e0457b" pro={!isPro}
                 desc={t('lobby.scScenarioD')} onClick={() => navigate('/setup')} />
-              <ShortcutCard icon={<History size={16} />} title={t('lobby.scHistory')} accent="#9aa4b2"
+              <ShortcutCard icon={<History size={17} />} title={t('lobby.scHistory')} accent="#9aa4b2"
                 desc={t('lobby.scHistoryD')} onClick={() => navigate('/history')} />
             </div>
           </div>
@@ -369,30 +404,30 @@ export default function LobbyPage(): JSX.Element {
                 <Wallet size={11} className="text-poker-gold" />
               </div>
               <p className="text-[11px] font-bold text-white/80 uppercase tracking-wider">{t('lobby.balance')}</p>
-              <span className="ml-auto text-[8px] px-1.5 py-0.5 rounded bg-poker-teal/15 text-poker-teal font-bold uppercase tracking-wide">{t('lobby.fictive')}</span>
+              <span className="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-poker-teal/15 text-poker-teal font-bold uppercase tracking-wide">{t('lobby.fictive')}</span>
             </div>
 
             <div className="mb-3">
               <p className="text-2xl font-bold text-poker-gold font-mono leading-none">{balance.toLocaleString()}</p>
-              <p className="text-[9px] text-white/30 uppercase tracking-wide mt-1">{t('lobby.balanceUnit')}</p>
+              <p className="text-[10.5px] font-semibold text-white/55 uppercase tracking-wide mt-1.5">{t('lobby.balanceUnit')}</p>
             </div>
 
             {/* Recharge */}
             <div className="flex items-center gap-1 mb-2">
               <div className="flex items-center flex-1 rounded-lg border border-white/10 bg-black/30 overflow-hidden">
-                <span className="pl-2 text-[11px] text-white/30 font-mono">+</span>
+                <span className="pl-2 text-[11px] text-white/45 font-mono">+</span>
                 <input
                   type="number"
                   value={rechargeAmt}
                   min={0}
                   step={1000}
                   onChange={e => setRechargeAmt(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="w-full bg-transparent text-[12px] font-bold text-white/80 font-mono px-1 py-1.5 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="w-full min-h-[44px] md:min-h-0 bg-transparent text-[12px] font-bold text-white/85 font-mono px-1 py-1.5 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
               </div>
               <button
                 onClick={() => rechargeAmt > 0 && setBalance(b => b + rechargeAmt)}
-                className="px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-all hover:brightness-110"
+                className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-all hover:brightness-110"
                 style={{ background: 'linear-gradient(135deg,#c9a227,#8B6810)', color: '#0a0a0a' }}>
                 {t('lobby.recharge')}
               </button>
@@ -400,7 +435,7 @@ export default function LobbyPage(): JSX.Element {
             <div className="flex gap-1 mb-3">
               {[5000, 25000, 100000].map(a => (
                 <button key={a} onClick={() => setBalance(b => b + a)}
-                  className="flex-1 px-2 py-1 rounded text-[9px] font-bold bg-white/5 border border-white/10 text-white/45 hover:text-poker-gold hover:border-poker-gold/30 transition-all">
+                  className="flex-1 min-h-[44px] md:min-h-0 px-2 py-1 rounded text-[10px] font-bold bg-white/5 border border-white/10 text-white/60 hover:text-poker-gold hover:border-poker-gold/30 transition-all">
                   +{a / 1000}k
                 </button>
               ))}
@@ -420,7 +455,7 @@ export default function LobbyPage(): JSX.Element {
                 <div key={p.id} className="flex items-center gap-2">
                   <span className="font-mono font-black text-[11px] w-4" style={{ color: i === 0 ? '#f0d060' : i === 1 ? '#c0c8d4' : '#cd8a54' }}>{i + 1}</span>
                   <span className="text-[11px] text-white/75 truncate flex-1">{p.flag} {p.name}</span>
-                  <span className="text-[10px] font-mono font-bold" style={{ color: p.tierColor }}>{p.rating}</span>
+                  <span className="text-[10.5px] font-mono font-bold" style={{ color: p.tierColor }}>{p.rating}</span>
                 </div>
               ))}
             </div>
@@ -430,7 +465,7 @@ export default function LobbyPage(): JSX.Element {
           <div className="glass-card p-4">
             <div className="flex items-center gap-2 mb-3">
               <p className="text-[11px] font-bold text-white/80 uppercase tracking-wider">{t('lobby.yourStats')}</p>
-              <button onClick={() => navigate('/profile')} className="ml-auto text-[9px] text-poker-teal hover:text-poker-gold transition-colors uppercase tracking-wide font-bold">{t('lobby.profileLink')} →</button>
+              <button onClick={() => navigate('/profile')} className="ml-auto -my-2 md:my-0 min-h-[44px] md:min-h-0 text-[10px] text-poker-teal hover:text-poker-gold transition-colors uppercase tracking-wide font-bold">{t('lobby.profileLink')} →</button>
             </div>
             {stats.hasData ? (
               <div className="grid grid-cols-2 gap-2">
@@ -440,7 +475,7 @@ export default function LobbyPage(): JSX.Element {
                 <StatTile icon={<Trophy size={13} />} label={t('lobby.statNetCash')} value={`${stats.cashNetBB > 0 ? '+' : ''}${stats.cashNetBB} BB`} accent={stats.cashNetBB >= 0 ? '#4ade80' : '#f87171'} />
               </div>
             ) : (
-              <p className="text-[10.5px] text-white/35 leading-relaxed text-center py-2">
+              <p className="text-[11px] text-white/50 leading-relaxed text-center py-2">
                 {t('lobby.noStats')}
               </p>
             )}
@@ -451,21 +486,21 @@ export default function LobbyPage(): JSX.Element {
             <div className="flex items-center gap-2 mb-3">
               <p className="text-[11px] font-bold text-white/80 uppercase tracking-wider">{t('lobby.recentSessions')}</p>
               {stats.recent.length > 0 && (
-                <button onClick={() => navigate('/history')} className="ml-auto text-[9px] text-poker-teal hover:text-poker-gold transition-colors uppercase tracking-wide font-bold">{t('lobby.seeAll')} →</button>
+                <button onClick={() => navigate('/history')} className="ml-auto -my-2 md:my-0 min-h-[44px] md:min-h-0 text-[10px] text-poker-teal hover:text-poker-gold transition-colors uppercase tracking-wide font-bold">{t('lobby.seeAll')} →</button>
               )}
             </div>
             {stats.recent.length > 0 ? (
               <div className="space-y-1.5">
                 {stats.recent.map(s => (
                   <button key={s.id} onClick={() => navigate('/history')}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 transition-colors text-left group">
+                    className="w-full min-h-[44px] flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 transition-colors text-left group">
                     <span className="w-6 h-6 rounded-md flex items-center justify-center flex-shrink-0"
                       style={{ background: s.kind === 'tournament' ? '#c9a2271f' : '#00d4ff1f', color: s.kind === 'tournament' ? '#c9a227' : '#00d4ff' }}>
                       {s.kind === 'tournament' ? <Medal size={12} /> : <GraduationCap size={12} />}
                     </span>
                     <span className="flex-1 min-w-0">
                       <span className="block text-[11px] font-semibold text-white/80 truncate group-hover:text-white transition-colors">{s.title}</span>
-                      <span className="block text-[9px] text-white/35 truncate">{s.subtitle}</span>
+                      <span className="block text-[10.5px] text-white/55 truncate mt-0.5">{s.subtitle}</span>
                     </span>
                     <span className={`text-[11px] font-black font-mono flex-shrink-0 ${s.resultBB > 0 ? 'text-emerald-400' : s.resultBB < 0 ? 'text-red-400' : 'text-white/40'}`}>
                       {s.resultBB > 0 ? '+' : ''}{s.kind === 'tournament' ? `$${Math.abs(s.resultBB).toLocaleString()}` : `${s.resultBB}BB`}
@@ -474,7 +509,7 @@ export default function LobbyPage(): JSX.Element {
                 ))}
               </div>
             ) : (
-              <p className="text-[10.5px] text-white/35 leading-relaxed text-center py-2">
+              <p className="text-[11px] text-white/50 leading-relaxed text-center py-2">
                 {t('lobby.noSessions')}
               </p>
             )}
