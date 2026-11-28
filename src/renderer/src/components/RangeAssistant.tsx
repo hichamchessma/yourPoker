@@ -6,12 +6,12 @@ import {
   ACTION_LABEL, SCENARIO_LABEL, type Scenario, type RangeAction,
 } from '../lib/preflopRanges'
 import { buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
-import { coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, type SpotContext } from '../lib/spotContext'
+import { coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, type SpotContext, type CoachSize } from '../lib/spotContext'
 import { useIsPro } from '../lib/entitlements'
 import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
 import EquityReasoningBlock, { MiniCard, groupOuts } from './EquityReasoning'
-import { money } from '../lib/money'
+import { money, bbLabel } from '../lib/money'
 import type { RangeView } from '../lib/rangeEstimator'
 
 interface Card { rank: string; suit: string }
@@ -42,6 +42,8 @@ interface UnifiedAdvice {
   proPlan?: ProPlan
   story?: string[]
   outs?: OutCard[]
+  /** Exact recommended amount, in the table currency + BB ("à 750 DH (15 BB)"). */
+  amountText?: string
 }
 
 export default function RangeAssistant({
@@ -88,6 +90,13 @@ export default function RangeAssistant({
   const formatLabel = activePlayers <= 2 ? t('coach.headsUp') : t('coach.activePlayers', { n: activePlayers })
 
   const boardSig = board.map(c => c.rank + c.suit).join('')
+  // The exact amount of the recommended move, in the table currency and in BB.
+  const amountOf = (sz: CoachSize): string => {
+    const both = (n: number) => `${money(n)} (${bbLabel(n, spot.bb)})`
+    return sz.move === 'call' ? both(spot.toCall)
+      : sz.move === 'allin' ? both(sz.to)
+      : sz.move === 'bet' || sz.move === 'raise' ? t('coach.atAmount', { amt: both(sz.to) }) : ''
+  }
   // Every input of the advice lives in `spot` → its content is the memo key.
   const spotSig = JSON.stringify(spot)
   const opponents = Math.max(1, activePlayers - 1)
@@ -98,6 +107,7 @@ export default function RangeAssistant({
     const pct = (x: number) => `${Math.round(x * 100)}%`
     if (isPreflop) {
       const chart = heroChartAction ?? 'fold'
+      const pfSize = coachPreflopSize(spot, chart)
       // vs the estimated range of whoever raised into us (not random hands)
       const pfEq = coachPreflopEquity(spot, [card1, card2])
       const equity = pfEq.eq
@@ -106,7 +116,7 @@ export default function RangeAssistant({
       const reshove = isReshove && chart === 'raise'
       const sizingText = chart === 'fold' ? t('padv.szFold')
         : chart === 'call' ? (vsJam ? t('padv.szCallJam') : t('padv.szCall'))
-        : chart === '3bet' ? (shortStack ? t('padv.szAllin') : t('padv.sz3bet'))
+        : chart === '3bet' ? (shortStack ? t('padv.szAllin') : scenario === 'squeeze' ? t('padv.szSqueeze', { n: spot.callersAfterRaise }) : t('padv.sz3bet'))
         : chart === '4bet' ? (fiveBet ? t('padv.szAllin') : t('padv.sz4bet'))
         : reshove ? t('padv.szReshove')
         : shortStack ? t('padv.szAllin') : t('padv.szOpen')
@@ -152,14 +162,18 @@ export default function RangeAssistant({
         raiseToBB, vsJam, effBB, inPosition, reshove, heroRaised: heroOpened,
       }) : undefined
       return {
-        actionText: reshove ? t('padv.reshoveAction') : fiveBet && chart === '4bet' ? FIVE_BET_LABEL : ACTION_LABEL[chart], color: ACTION_COLOR[chart].bg, sizingText,
+        actionText: pfSize.move === 'allin' && chart !== 'call' && chart !== 'fold' ? 'ALL-IN'
+          : reshove ? t('padv.reshoveAction') : fiveBet && chart === '4bet' ? FIVE_BET_LABEL
+          : chart === '3bet' && scenario === 'squeeze' ? '3-BET / SQUEEZE' : ACTION_LABEL[chart],
+        amountText: amountOf(pfSize), color: ACTION_COLOR[chart].bg, sizingText,
         equity, potOdds, madeHand: heroKey ?? '—', draws: [], strongDraw: false, reasons, story,
         confidence: chart === 'fold' && equity < 0.35 ? 'haute' : (chart === 'raise' || chart === '3bet') && equity > 0.55 ? 'haute' : 'moyenne',
       }
     }
     if (board.length < 3) return null
     const a = coachPostflopAdvice(spot, [card1, card2])
-    return { actionText: a.action, color: ADVICE_COLOR[a.action], sizingText: a.sizingText, equity: a.equity, potOdds: a.potOdds, madeHand: a.madeHand, draws: a.draws, strongDraw: a.strongDraw, reasons: a.reasons, confidence: a.confidence, facePlan: a.facePlan, proPlan: a.proPlan, story: a.story, outs: a.outs }
+    const pSize = coachPostflopSize(spot, a)
+    return { amountText: amountOf(pSize), actionText: pSize.move === 'allin' ? 'ALL-IN' : a.action, color: ADVICE_COLOR[a.action], sizingText: a.sizingText, equity: a.equity, potOdds: a.potOdds, madeHand: a.madeHand, draws: a.draws, strongDraw: a.strongDraw, reasons: a.reasons, confidence: a.confidence, facePlan: a.facePlan, proPlan: a.proPlan, story: a.story, outs: a.outs }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // i18n.language: the reasons/sizing/madeHand are built with t() INSIDE this memo,
     // so they must rebuild when the language changes (otherwise the coach panel stays
@@ -442,7 +456,7 @@ export default function RangeAssistant({
         )}
         {advice?.story?.length
           ? <StoryHero action={advice.actionText} color={advice.color} hand={heroKey} sizing={advice.sizingText}
-              story={advice.story} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} />
+              amount={advice.amountText} story={advice.story} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} />
           : <p className="text-white/50 text-sm py-10 text-center rounded-2xl border border-white/10" style={{ background: '#070d1a' }}>{t('coach.waitFlop')}</p>}
         </div>
       </motion.div>
@@ -539,8 +553,8 @@ function RangeGrid({ rangeMap, heroKey, legend, isReshove, fiveBet, compact }: {
 // "In a pro's head" — a comic-style bubble: the coach avatar reasoning out loud into a
 // thought cloud that LEADS with the recommended action (highlighted) and then explains it,
 // beats revealing with a stagger. This floats on its own, outside the analysis panel.
-function StoryHero({ action, color, hand, sizing, story, sig }: {
-  action: string; color: string; hand?: string | null; sizing?: string; story: string[]; sig: string
+function StoryHero({ action, color, hand, sizing, amount, story, sig }: {
+  action: string; color: string; hand?: string | null; sizing?: string; amount?: string; story: string[]; sig: string
 }) {
   const { t } = useTranslation()
   // Opaque cloud so the bubble READS clearly against any (dark/blurred) table background.
@@ -572,10 +586,13 @@ function StoryHero({ action, color, hand, sizing, story, sig }: {
           <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: '#c4b5fd' }}>{t('story.title')}</p>
           {/* LEAD with the action, highlighted — dark neutral pill so the action colour pops */}
           <motion.div variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
-            className="inline-flex items-baseline gap-2 px-3 py-1.5 rounded-lg"
+            className="inline-flex flex-col gap-0.5 px-3 py-1.5 rounded-lg max-w-full"
             style={{ background: 'rgba(0,0,0,0.34)', border: `1.5px solid ${ink}`, boxShadow: `0 0 12px ${ink}44` }}>
-            <span className="text-[11px] text-white/65">{t('story.hereI')}</span>
-            <span className="text-[16px] font-black tracking-wide" style={{ color: ink, textShadow: `0 0 10px ${ink}66` }}>{action} !</span>
+            <span className="flex items-baseline flex-wrap gap-x-2">
+              <span className="text-[11px] text-white/65 whitespace-nowrap">{t('story.hereI')}</span>
+              <span className="text-[16px] font-black tracking-wide whitespace-nowrap" style={{ color: ink, textShadow: `0 0 10px ${ink}66` }}>{action} !</span>
+              {amount && <span className="text-[13px] font-black font-mono whitespace-nowrap text-white">{amount}</span>}
+            </span>
             {(hand || sizing) && <span className="text-[11px] text-white/65 font-mono">{[hand, sizing].filter(Boolean).join(' · ')}</span>}
           </motion.div>
           {/* …then the explanation */}

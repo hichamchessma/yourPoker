@@ -34,7 +34,7 @@ import { saveSession, deleteSession, type SessionKind } from '../lib/historyStor
 // components/HandHistoryModal). GamePage orchestrates the LIVE table, nothing else.
 import type { Suit, Phase, Card, HistoryAction, HandHistoryRecord, SessionEval } from '../lib/handTypes'
 import { computeStepState, reconstructRanges, evaluateSessionAsync } from '../lib/handCritique'
-import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, isFiveBetJam } from '../lib/spotContext'
+import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, coachPreflopSize, coachPostflopSize } from '../lib/spotContext'
 import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
 import { loadPerfs, savePerf } from '../lib/perfStore'
@@ -127,6 +127,15 @@ const BNAMES: Record<number, string[]> = {
   3:['Semi-Pro Kim','GTO Greg','Smart Sara','Exploit Ed','Optimal Opus','Solver Sven','PIO Master','Balanced Bo'],
 }
 const HUMAN_NAMES = ['Alex','Marco','Nadia','Leo','Sofia','Yanis','Karim','Lina','Diego','Emma','Hugo','Inès']
+// Hidden-profile tables: the hero's own read of a player, set by tapping his avatar.
+// It feeds the coach and Range Vision as that player's level (they know nothing else).
+type PlayerTag = 'fish' | 'tight' | 'aggro'
+const TAG_ORDER: (PlayerTag | undefined)[] = [undefined, 'fish', 'tight', 'aggro']
+const TAG_LEVEL: Record<PlayerTag, number> = { fish: 1, tight: 2, aggro: 3 }
+const TAG_COLOR: Record<PlayerTag, string> = { fish: '#22c55e', tight: '#eab308', aggro: '#ef4444' }
+const TAG_LABEL_KEY: Record<PlayerTag | 'none', string> = { none: 'game.tag_none', fish: 'game.tag_fish', tight: 'game.tag_tight', aggro: 'game.tag_aggro' }
+const tagLevels = (tags: Record<number, PlayerTag>): Record<number, number> =>
+  Object.fromEntries(Object.entries(tags).map(([k, v]) => [Number(k), TAG_LEVEL[v]]))
 // Hidden-profile tables: names that say nothing about how the player plays.
 const NEUTRAL_NAMES = ['Youssef','Karim','Salma','Mehdi','Nadia','Omar','Rachid','Amine','Hamza','Leila','Anas','Zineb','Ayoub','Ilyas','Soukaina','Driss']
 const LGRAD: Record<number,[string,string]> = {
@@ -238,12 +247,14 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
   /** Hidden-profile table: no level-coded colours / avatars. */
   hideLevel?:boolean
+  /** The hero's note on this player (ring colour) + tapping the avatar cycles it. */
+  tagColor?:string; tagTitle?:string; onTag?:()=>void
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -332,8 +343,12 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
           </div>
         )}
         <div className={`flex items-center ${compact?'gap-1.5 px-1.5 pt-1 pb-1':'gap-2 px-2.5 pt-1.5 pb-1'}`}>
-          <div className="relative shrink-0 rounded-full"
-            style={{boxShadow:seat.isActive?'0 0 0 2px rgba(0,212,255,0.6)':'0 0 0 1px rgba(255,255,255,0.12)'}}>
+          <div className={`relative shrink-0 rounded-full ${onTag ? 'cursor-pointer' : ''}`}
+            title={onTag ? tagTitle : undefined}
+            onClick={onTag ? (e) => { e.stopPropagation(); onTag() } : undefined}
+            style={{boxShadow: tagColor
+              ? `${seat.isActive ? '0 0 0 2px rgba(0,212,255,0.7), ' : ''}0 0 0 ${seat.isActive ? 4.5 : 2.5}px ${tagColor}`
+              : seat.isActive?'0 0 0 2px rgba(0,212,255,0.6)':'0 0 0 1px rgba(255,255,255,0.12)'}}>
             <PlayerAvatar spec={avatarForSeat(shownLevel, seat.idx, seat.isHero, seat.seatType === 'human')} size={avatarSize} photo={seat.isHero ? '/assets/player-avatar.webp' : undefined}/>
             {seat.isActive&&(
               <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#00d4ff] border-2 border-[#040a18]">
@@ -370,7 +385,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
           </div>
         )}
         {seat.lastAction&&!seat.isSittingOut&&(
-          <div className={`mx-2 mb-1.5 px-2 py-0.5 rounded text-center text-[10px] font-bold uppercase tracking-widest border
+          <div className={`mx-2 mt-1 mb-1.5 px-2 py-0.5 rounded text-center text-[10px] font-bold uppercase tracking-widest border
             ${seat.lastAction==='FOLD'?'text-red-400/60 bg-red-900/15 border-red-700/20'
             :seat.lastAction.startsWith('RAISE')||seat.lastAction.startsWith('BET')?'text-yellow-300 bg-yellow-900/30 border-yellow-700/40'
             :seat.lastAction==='ALL-IN'?'text-purple-300 bg-purple-900/30 border-purple-700/40'
@@ -549,6 +564,15 @@ export default function GamePage(): JSX.Element {
   // screen edges, so the docks fold into the free top corners (menu + "tools") and only
   // unfold on demand.
   const [dockOpen, setDockOpen] = useState(false)
+  const [playerTags, setPlayerTags] = useState<Record<number, PlayerTag>>({})
+  const playerTagsRef = useRef(playerTags)
+  const cycleTag = (idx: number): void => setPlayerTags(prev => {
+    const next = TAG_ORDER[(TAG_ORDER.indexOf(prev[idx]) + 1) % TAG_ORDER.length]
+    const n = { ...prev }
+    if (next) n[idx] = next; else delete n[idx]
+    playerTagsRef.current = n
+    return n
+  })
   const crowdedDock = compactTable && gs.seats.length >= 7
   // Side docks — the "how does this work" tip on the look-at-a-player tool (tap to show).
   const [lookTip, setLookTip] = useState(false)
@@ -851,6 +875,7 @@ export default function GamePage(): JSX.Element {
       winnerNames,
       icmTighten: handIcmRef.current.icm,
       hiddenProfiles: cfg.hideProfiles || undefined,
+      readLevels: cfg.hideProfiles ? tagLevels(playerTagsRef.current) : undefined,
       tableStyle: cfg.tableStyle,
     }
     handHistoryRef.current = [...handHistoryRef.current, record]
@@ -1170,7 +1195,7 @@ export default function GamePage(): JSX.Element {
     const ctx = {
       preflop, board, toCall, potOdds,
       posBonus: POS_BONUS[seat.position] ?? 0.75,
-      tier: cfg.hideProfiles ? 2 : Math.max(1, Math.min(3, seat.level)),
+      tier: cfg.hideProfiles ? (tagLevels(playerTagsRef.current)[seatIdx] ?? 2) : Math.max(1, Math.min(3, seat.level)),
       human: seat.seatType === 'human',
       mood: moodRef.current[seatIdx] ?? 0,
       priorRaises: raisesSoFar,
@@ -2654,7 +2679,7 @@ export default function GamePage(): JSX.Element {
   const spotFor = (st: GState) => buildSpotContext(liveSnapshot({
     seats: st.seats, dealerIdx: st.dealerIdx, phase: st.phase, community: st.community,
     pot: st.pot, currentBet: st.currentBet, bb: bbAmt, actions: currentHandActionsRef.current, icmTighten,
-    hiddenProfiles: !!cfg.hideProfiles, live: cfg.tableStyle === 'live',
+    hiddenProfiles: !!cfg.hideProfiles, live: cfg.tableStyle === 'live', readLevels: tagLevels(playerTags),
   }))
   const spot = hero ? spotFor(gs) : null
   const canCheck = isHeroTurn && gs.currentBet === (hero?.bet ?? 0)
@@ -2683,7 +2708,13 @@ export default function GamePage(): JSX.Element {
       const def = isOpenBet
         ? Math.max(bbAmt, Math.round(gs.pot * 0.5 / bbAmt) * bbAmt)
         : gs.currentBet + Math.round((gs.pot) * 0.5 / bbAmt) * bbAmt
-      setHeroBetAmt(Math.max(Math.min(minRaiseTo, heroMaxTo), Math.min(def, heroMaxTo)))
+      let amt = Math.max(Math.min(minRaiseTo, heroMaxTo), Math.min(def, heroMaxTo))
+      // Assists on: prefill the coach's exact recommended size — ready to send, never sent.
+      if (!noHelp) {
+        const mv = computeCoachMove()
+        if (mv && (mv.action === 'RAISE' || mv.action === 'BET' || mv.action === 'ALL-IN')) amt = Math.min(heroMaxTo, mv.amount)
+      }
+      setHeroBetAmt(amt)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHeroTurn, gs.handNum, gs.currentBet])
@@ -2703,36 +2734,16 @@ export default function GamePage(): JSX.Element {
     if (!sp) return null
     const toCall = Math.max(0, cur.currentBet - h.bet)
     const allInTo = h.bet + h.stack
-    const minTo = Math.min(allInTo, cur.currentBet + cur.minRaise)
-    const canCheck = toCall === 0
-    const rb = (x: number) => Math.max(bbAmt, Math.round(x / bbAmt) * bbAmt)
-
-    if (cur.phase === 'preflop') {
-      const chart = coachPreflopMap(sp).get(handKeyFromCards(c1, c2)) ?? 'fold'
-      if (chart === 'fold') return { action: canCheck ? 'CHECK' : 'FOLD', amount: 0 }
-      if (chart === 'call') return { action: canCheck ? 'CHECK' : 'CALL', amount: toCall }
-      if (sp.effBB <= 13 || sp.numAllIn >= 1) return { action: 'ALL-IN', amount: allInTo } // short stack → jam
-      if (isFiveBetJam(sp, chart)) return { action: 'ALL-IN', amount: allInTo }            // 5-bet = all-in, never a 2.3× raise
-      if (chart === 'raise' && (sp.scenario === 'vsopen' || sp.scenario === 'squeeze')) return { action: 'ALL-IN', amount: allInTo } // re-shove zone
-      let to: number
-      if (chart === '3bet') to = Math.round(cur.currentBet * 3)
-      else if (chart === '4bet') to = Math.round(cur.currentBet * 2.3)
-      else { // open / iso-raise
-        const limpers = cur.seats.filter(s => !s.isFolded && !s.isHero && s.bet >= bbAmt && s.bet < cur.currentBet).length
-        to = Math.round((sp.scenario === 'iso' ? 3.5 : 2.5) * bbAmt) + limpers * bbAmt
-      }
-      return { action: 'RAISE', amount: Math.min(allInTo, Math.max(minTo, rb(to))) }
-    }
-
-    // ── Postflop: same advice entry point as the panel and the verdict ──
-    const adv = coachPostflopAdvice(sp, [c1, c2])
-    if (adv.action === 'FOLD') return { action: canCheck ? 'CHECK' : 'FOLD', amount: 0 }
-    if (adv.action === 'CHECK') return { action: 'CHECK', amount: 0 }
-    if (adv.action === 'CALL') return { action: 'CALL', amount: toCall }
-    if (adv.jam) return { action: 'ALL-IN', amount: allInTo }
-    if (adv.action === 'BET') return { action: 'BET', amount: Math.min(allInTo, Math.max(bbAmt, rb(cur.pot * (adv.betFrac || 0.6)))) }
-    if (adv.action === 'RAISE') return { action: 'RAISE', amount: Math.min(allInTo, Math.max(minTo, cur.currentBet + rb((cur.pot + toCall) * (adv.betFrac || 0.66)))) }
-    return null
+    // Same exact size the coach panel shows (squeeze = 3× + 1× per caller, all-in past
+    // half the effective stack…) — lib/spotContext.
+    const size = cur.phase === 'preflop'
+      ? coachPreflopSize(sp, coachPreflopMap(sp).get(handKeyFromCards(c1, c2)) ?? 'fold')
+      : coachPostflopSize(sp, coachPostflopAdvice(sp, [c1, c2]))
+    return size.move === 'fold' ? { action: toCall === 0 ? 'CHECK' : 'FOLD', amount: 0 }
+      : size.move === 'check' ? { action: 'CHECK', amount: 0 }
+      : size.move === 'call' ? { action: 'CALL', amount: toCall }
+      : size.move === 'allin' ? { action: 'ALL-IN', amount: allInTo }
+      : { action: size.move === 'bet' ? 'BET' : 'RAISE', amount: size.to }
   }
   function executeCoachMove() { const mv = computeCoachMove(); if (mv) heroAction(mv.action, mv.amount, true) }
   coachMoveRef.current = executeCoachMove
@@ -3341,6 +3352,9 @@ export default function GamePage(): JSX.Element {
                   compact={compactTable}
                   bbUnit={showBB ? bbAmt : 0}
                   hideLevel={!!cfg.hideProfiles}
+                  tagColor={playerTags[seat.idx] ? TAG_COLOR[playerTags[seat.idx]] : undefined}
+                  tagTitle={`${t('game.tagHint')} · ${t(TAG_LABEL_KEY[playerTags[seat.idx] ?? 'none'])}`}
+                  onTag={cfg.hideProfiles && !seat.isHero ? () => cycleTag(seat.idx) : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)` : pos.transform }}
                   isWinner={isWinner}
@@ -3592,7 +3606,7 @@ export default function GamePage(): JSX.Element {
                     </button>
                     {showBetInput && (
                       <div className="flex items-center rounded-lg border border-[#c9a227]/30 bg-black/45 overflow-hidden shrink-0">
-                        <span className="pl-1.5 text-[11px] text-white/35 font-mono">{curSymbol()}</span>
+                        <span className="pl-2.5 pr-0.5 text-[11px] text-white/35 font-mono">{curSymbol()}</span>
                         <input
                           type="number"
                           value={heroBetAmt}
@@ -3602,7 +3616,7 @@ export default function GamePage(): JSX.Element {
                           onChange={e => { const n = parseInt(e.target.value, 10); setHeroBetAmt(Number.isNaN(n) ? 0 : Math.min(Math.max(0, n), heroMaxTo)) }}
                           onBlur={() => setHeroBetAmt(v => clampRaise(v))}
                           onKeyDown={e => { if (e.key === 'Enter') heroAction(isOpenBet ? 'BET' : 'RAISE', clampRaise(heroBetAmt)) }}
-                          className="w-[64px] min-h-[44px] bg-transparent text-[13px] font-bold text-[#c9a227] font-mono px-1 py-2 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="w-[78px] min-h-[44px] bg-transparent text-[13px] font-bold text-[#c9a227] font-mono pl-1.5 pr-2.5 py-2 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                       </div>
                     )}

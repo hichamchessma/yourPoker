@@ -31,6 +31,9 @@ export interface HandHistoryRecord {
   icmTighten?: number
   /** Hidden-profile table: the coach / Range Vision read every bot as a standard reg. */
   hiddenProfiles?: boolean
+  /** On a hidden-profile table: the hero's notes on each player at the end of the hand
+   *  (seat idx → read level 1 recreational / 2 tight reg / 3 aggro reg). */
+  readLevels?: Record<number, number>
   /** Table dynamic the bots played with ("live" = Marrakech-style low-stakes live game). */
   tableStyle?: 'live'
 }

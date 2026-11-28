@@ -15,6 +15,6 @@ export function betOffset(leftPct: number, topPct: number): { x: number; y: numb
   const len = Math.hypot(dx, dy) || 1
   // Push the chips PAST the cards toward the pot. Bottom seats only clear their cards;
   // top/side seats must clear the whole panel that sits between their cards and the pot.
-  const d = isHero ? 8 : topPct > 60 ? 8 : 16
+  const d = isHero ? 8 : topPct > 60 ? 8 : topPct < 30 ? 20 : 16   // top seats: clear their action badge too
   return { x: (dx / len) * d, y: -co + (dy / len) * d }
 }

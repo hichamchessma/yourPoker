@@ -4,7 +4,7 @@
 // measures the actual coach, not an approximation.
 import { preflopProbs, policyFor, madeStrength, preflopStrength, hasStrongDraw, POS_BONUS } from './rangeEstimator'
 import { handKeyFromCards } from './preflopRanges'
-import { buildSpotContext, coachPreflopMap, coachPostflopAdvice, isFiveBetJam, type SpotSnapshot } from './spotContext'
+import { buildSpotContext, coachPreflopMap, coachPostflopAdvice, coachPreflopSize, coachPostflopSize, type SpotSnapshot } from './spotContext'
 import type { HistoryAction } from './handTypes'
 import type { SimSeat, HandState, SimDecision, Decider } from './simEngine'
 
@@ -91,38 +91,19 @@ function simSnapshot(seat: SimSeat, hs: HandState): SpotSnapshot {
 function coachDecision(seat: SimSeat, hs: HandState): SimDecision {
   const c1 = seat.hole![0], c2 = seat.hole![1]
   const toCall = hs.currentBet - seat.bet
-  const allInTo = seat.bet + seat.stack
-  const minTo = hs.currentBet + hs.minRaise
-  const bb = hs.bb
-  const pot = totalPot(hs)
-  const rb = (x: number) => Math.max(bb, Math.round(x / bb) * bb)
   const ctx0 = buildSpotContext(simSnapshot(seat, hs))
   if (!ctx0) return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
   // Lighter Monte-Carlo: thousands of simulated tournaments; the stats stay stable.
   const ctx = { ...ctx0, iters: 400 }
-
-  if (hs.board.length < 3) {
-    const chart = coachPreflopMap(ctx).get(handKeyFromCards(c1, c2)) ?? 'fold'
-    if (chart === 'fold') return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
-    if (chart === 'call') return toCall <= 0 ? { action: 'check' } : { action: 'call' }
-    if (ctx.effBB <= 13 || ctx.numAllIn >= 1) return { action: 'allin' }
-    if (chart === 'raise' && (ctx.scenario === 'vsopen' || ctx.scenario === 'squeeze')) return { action: 'allin' } // re-shove zone
-    if (isFiveBetJam(ctx, chart)) return { action: 'allin' } // a 5-bet is all-in, never a 2.3× raise
-    let to: number
-    if (chart === '3bet') to = Math.round(hs.currentBet * 3)
-    else if (chart === '4bet') to = Math.round(hs.currentBet * 2.3)
-    else { const limpers = hs.seats.filter(s => s.inHand && !s.folded && s.id !== seat.id && s.bet >= bb && s.bet < hs.currentBet).length; to = Math.round((ctx.scenario === 'iso' ? 3.5 : 2.5) * bb) + limpers * bb }
-    return { action: toCall <= 0 ? 'bet' : 'raise', to: Math.min(allInTo, Math.max(minTo, rb(to))) }
-  }
-
-  const adv = coachPostflopAdvice(ctx, [c1, c2])
-  if (adv.action === 'FOLD') return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
-  if (adv.action === 'CHECK') return { action: 'check' }
-  if (adv.action === 'CALL') return { action: 'call' }
-  if (adv.jam) return { action: 'allin' }
-  if (adv.action === 'BET') return { action: 'bet', to: Math.min(allInTo, Math.max(bb, rb(pot * (adv.betFrac || 0.6)))) }
-  if (adv.action === 'RAISE') return { action: 'raise', to: Math.min(allInTo, Math.max(minTo, rb(hs.currentBet + (pot + toCall) * (adv.betFrac || 0.66)))) }
-  return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
+  // Same decision AND same exact size as the live coach (lib/spotContext).
+  const size = hs.board.length < 3
+    ? coachPreflopSize(ctx, coachPreflopMap(ctx).get(handKeyFromCards(c1, c2)) ?? 'fold')
+    : coachPostflopSize(ctx, coachPostflopAdvice(ctx, [c1, c2]))
+  if (size.move === 'fold') return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
+  if (size.move === 'check') return { action: 'check' }
+  if (size.move === 'call') return { action: 'call' }
+  if (size.move === 'allin') return { action: 'allin' }
+  return { action: toCall <= 0 ? 'bet' : 'raise', to: size.to }
 }
 
 export function makeSimDecider(seats: SimSeat[]): Decider {

@@ -9,7 +9,7 @@
 // flake them. A failing line prints "❌ <reason>". Green = no behavioural regression.
 import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity } from '../src/renderer/src/lib/postflopAdvisor'
 import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
-import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
+import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
@@ -412,6 +412,54 @@ console.log('M. 4-bet par niveau / live Marrakech / profils masqués / simulatio
   console.log(`   simulation : ${simHands} mains jouées par le coach unifié`)
   t(simOk && simHands > 0, 'simulation : le coach (spotContext) joue un tournoi complet sans erreur')
 }
+
+// ════ N. SIZING EXACT DU COACH + PASTILLES DE PROFILAGE ════
+console.log('N. Sizing exact (squeeze, all-in, iso, postflop) + pastilles:')
+{
+  // Le spot de la capture : 9-max 25/50, UTG open 150, UTG+1 et MP+1 paient, héros HJ QQ, 40 BB.
+  const P = (idx: number, pos: string, isHero: boolean, hole: string, level = 2) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 2000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number) =>
+    ({ phase: 'preflop', seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 7, actionType, amount, potAfter })
+  const sq = (o: any = {}) => ({
+    id: 20, handNum: 20, date: new Date(), sb: 25, bb: 50, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    hiddenProfiles: o.hidden || undefined, readLevels: o.read, board: [null, null, null, null, null],
+    players: [P(0, 'BTN', false, '7c2d', 1), P(1, 'SB', false, '8c3d', 1), P(2, 'BB', false, '9c4h', 1), P(3, 'UTG', false, 'KhJd', 2), P(4, 'UTG+1', false, 'Tc9c', 1),
+      P(5, 'MP', false, '6c5d', 1), P(6, 'MP+1', false, 'Ad4d', 1), P(7, 'HJ', true, 'QsQd'), P(8, 'CO', false, 'Jc6d', 1)],
+    actions: [ac(1, 'SB', 25, 25), ac(2, 'BB', 50, 75), ac(-1, 'PREFLOP', 0, 75), ac(3, 'RAISE', 150, 225), ac(4, 'CALL', 150, 375),
+      ac(5, 'FOLD', 0, 375), ac(6, 'CALL', 150, 525), ac(7, 'RAISE', 750, 1275)],
+  }) as any
+  const c = buildSpotContext(snapshotFromRecord(sq(), 7)!)!
+  const chart = coachPreflopMap(c).get('QQ')!
+  const sz = coachPreflopSize(c, chart)
+  console.log(`   squeeze : ${c.scenario}, ${c.callersAfterRaise} callers → ${sz.move} ${sz.to} (${sz.to / 50} BB)`)
+  t(c.scenario === 'squeeze' && c.callersAfterRaise === 2, 'squeeze reconnu : open + 2 callers')
+  t(chart === '3bet' && sz.move === 'raise' && sz.to === 750, 'QQ squeeze = 3× + 1× par caller = 750 DH (15 BB), pas 450')
+  t(coachPreflopSize({ ...c, effStack: 1400, heroStack: 1400 }, chart).move === 'allin', 'sizing > 50% du stack effectif → ALL-IN')
+  // iso derrière des limpers, et sizing postflop depuis la fraction de pot
+  const iso = coachPreflopSize({ ...c, scenario: 'iso', currentBet: 50, toCall: 50, heroBet: 0, limpers: 2, callersAfterRaise: 0 } as any, 'raise')
+  t(iso.move === 'raise' && iso.to === 300, 'iso-raise = 3,5 BB + 1 BB par limper (2 limpers → 5,5 BB, arrondi à 6 BB = 300)')
+  const post = coachPostflopSize({ ...c, phase: 'flop', pot: 1000, toCall: 0, currentBet: 0, heroBet: 0, heroStack: 1850 } as any, { action: 'BET', betFrac: 0.66 } as any)
+  t(post.move === 'bet' && post.to === 650, 'postflop : ⅔ pot de 1000 = 650 (arrondi à la BB)')
+  t(coachPostflopSize({ ...c, phase: 'flop', pot: 4000, toCall: 0, currentBet: 0, heroBet: 0, heroStack: 1850 } as any, { action: 'BET', betFrac: 0.66 } as any).move === 'allin',
+    'postflop : une mise ≥ tapis restant devient ALL-IN')
+
+  // ── pastilles : sur une table masquée, la note du héros devient le niveau lu par le coach ──
+  const masked = buildSpotContext(snapshotFromRecord(sq({ hidden: true }), 7)!)!
+  const tagged = buildSpotContext(snapshotFromRecord(sq({ hidden: true, read: { 3: 3, 4: 1, 6: 1 } }), 7)!)!
+  t(masked.raiserLevel === 2 && tagged.raiserLevel === 3, 'pastille rouge sur l ouvreur → le coach le lit en Reg agressif (niveau 3)')
+  const seat = (idx: number, pos: string, isHero: boolean, hole: string, stack: number, bet: number, o: any = {}) =>
+    ({ idx, position: pos, isHero, level: 1, seatType: isHero ? 'human' : 'bot', isSittingOut: false, isEliminated: false, holeCards: H(hole), isFolded: !!o.folded, isAllIn: false, stack, bet })
+  const liveTagged = buildSpotContext(liveSnapshot({
+    seats: [seat(0, 'BTN', false, '7c2d', 2000, 0), seat(1, 'SB', false, '8c3d', 1975, 25), seat(2, 'BB', false, '9c4h', 1950, 50), seat(3, 'UTG', false, 'KhJd', 1850, 150),
+      seat(4, 'UTG+1', false, 'Tc9c', 1850, 150), seat(5, 'MP', false, '6c5d', 2000, 0, { folded: true }), seat(6, 'MP+1', false, 'Ad4d', 1850, 150), seat(7, 'HJ', true, 'QsQd', 2000, 0), seat(8, 'CO', false, 'Jc6d', 2000, 0)],
+    dealerIdx: 0, phase: 'preflop', community: [null, null, null, null, null], pot: 525, currentBet: 150, bb: 50,
+    actions: sq().actions.slice(0, 7), icmTighten: 1, hiddenProfiles: true, readLevels: { 3: 3, 4: 1, 6: 1 },
+  }))!
+  t(JSON.stringify(liveTagged) === JSON.stringify(tagged), 'PARITÉ pastilles : contexte live = contexte rejoué')
+  t(nKeys2(tagged.villainRanges[4]) !== nKeys2(masked.villainRanges[4]), 'la pastille verte change la range estimée du caller (lu en récréatif)')
+}
+function nKeys2(r: any): number { return Object.keys(r ?? {}).length }
 
 console.log('\n' + '═'.repeat(52))
 console.log(fail.length === 0 ? `✅ ${n} INVARIANTS — TOUS PASSENT` : `⚠️  ${fail.length}/${n} ÉCHEC(S):\n  - ` + fail.join('\n  - '))

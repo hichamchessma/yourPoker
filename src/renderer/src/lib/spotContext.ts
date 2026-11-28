@@ -78,12 +78,14 @@ export function liveSnapshot(g: {
     holeCards: (Card | null)[]; isFolded: boolean; isAllIn: boolean; stack: number; bet: number }>
   dealerIdx: number; phase: Phase; community: (Card | null)[]; pot: number; currentBet: number; bb: number
   actions: HistoryAction[]; icmTighten?: number
-  /** Hidden-profile table: every bot is read as a standard reg (level 2). */
+  /** Hidden-profile table: every bot is read as a standard reg (level 2)… */
   hiddenProfiles?: boolean; live?: boolean
+  /** …unless the hero tagged him (manual note → level 1 recreational / 2 tight reg / 3 aggro reg). */
+  readLevels?: Record<number, number>
 }): SpotSnapshot {
   return {
     seats: g.seats.map(s => ({
-      idx: s.idx, position: s.position, isHero: s.isHero, level: g.hiddenProfiles ? 2 : s.level ?? 2, human: !s.isHero && s.seatType === 'human',
+      idx: s.idx, position: s.position, isHero: s.isHero, level: g.hiddenProfiles ? (g.readLevels?.[s.idx] ?? 2) : s.level ?? 2, human: !s.isHero && s.seatType === 'human',
       dealt: !s.isSittingOut && !s.isEliminated && (s.holeCards[0] !== null || s.holeCards[1] !== null),
       folded: s.isFolded, allIn: s.isAllIn, stack: s.stack, bet: s.bet,
     })),
@@ -128,7 +130,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
     seats: record.players.map(p => {
       const stack = p.startStack - (committed[p.idx] ?? 0)
       return {
-        idx: p.idx, position: p.position, isHero: p.isHero, level: record.hiddenProfiles ? 2 : p.level ?? 2, human: !p.isHero && p.seatType === 'human',
+        idx: p.idx, position: p.position, isHero: p.isHero, level: record.hiddenProfiles ? (record.readLevels?.[p.idx] ?? 2) : p.level ?? 2, human: !p.isHero && p.seatType === 'human',
         dealt: p.holeCards[0] !== null || p.holeCards[1] !== null,
         // a blind/bet that took the whole stack is all-in too (no ALL-IN label on it)
         folded: folded.has(p.idx), allIn: allIn.has(p.idx) || (stack <= 0 && (committed[p.idx] ?? 0) > 0),
@@ -154,6 +156,9 @@ export interface SpotContext {
   /** vs-4bet: the hero acts AFTER the 4-bettor postflop. */
   heroIPvsRaiser?: boolean
   raiseToBB: number; potOdds: number
+  /** Sizing inputs: the hero's chips already in this street, the bet to match, the minimum
+   *  raise increment, players who CALLED the last raise (squeeze), limpers (iso). */
+  heroBet: number; currentBet: number; minRaise: number; callersAfterRaise: number; limpers: number
   numAllIn: number; raiserBehindJam: boolean; jam: JamContext
   icmTighten: number
   aggression: number; barrels: number; aggressors: number; villainTier?: VillainTier
@@ -216,6 +221,19 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const heroIPvsRaiser = scenario === 'vs4bet' && lastRaiserSeat >= 0 ? post(hero.idx) > post(lastRaiserSeat) : undefined
   const vsOpenerPos = scenario === 'vsopen' ? seat(lastRaiserSeat)?.position : undefined
   const reRaiseRatio = pf.amts.length >= 2 && pf.amts[0] > 0 ? pf.amts[1] / pf.amts[0] : undefined
+  // Minimum raise increment on this street (a raise must at least match the last one).
+  let minRaise = bb, top = 0
+  for (const a of actions) {
+    if (a.seatIdx < 0 || a.phase !== phase) continue
+    if (a.amount > top) { const inc = a.amount - top; if (inc >= minRaise && a.actionType !== 'SB' && a.actionType !== 'BB') minRaise = inc; top = a.amount }
+  }
+  // Preflop: limpers before any raise, and callers of the LAST raise (squeeze sizing).
+  let limpers = 0, callersAfterRaise = 0, pTop = bb, raisedYet = false
+  for (const a of actions) {
+    if (a.seatIdx < 0 || a.phase !== 'preflop' || a.actionType === 'SB' || a.actionType === 'BB') continue
+    if (a.amount > pTop + 1e-6 && a.actionType !== 'CALL') { pTop = a.amount; raisedYet = true; callersAfterRaise = 0; continue }
+    if (a.actionType === 'CALL' && a.seatIdx !== hero.idx) { if (raisedYet) callersAfterRaise++; else limpers++ }
+  }
 
   // Effective stack = what can actually be played for: min(hero, biggest live villain),
   // counted from the start of this street (chips behind + this street's bet).
@@ -291,6 +309,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     activePlayers, opponents, multiway, playersBehind, closingAction: playersBehind === 0,
     inPosition, notClosing, vsOpenerPos, reRaiseRatio, threeBettorIP, heroIPvsRaiser,
     raiseToBB: bb > 0 ? currentBet / bb : 2.5, potOdds,
+    heroBet: hero.bet, currentBet, minRaise, callersAfterRaise, limpers,
     numAllIn, raiserBehindJam, jam, icmTighten: s.icmTighten,
     aggression, barrels, aggressors, villainTier, cappedRange, callPressure, donkLead, facingRaise,
     villainLoose, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
@@ -385,6 +404,40 @@ export function coachPreflopEquity(c: SpotContext, hole: Card[]): { eq: number; 
   const facing = c.toCall > 0 && c.lastRaiserSeat >= 0 && c.lastRaiserSeat !== c.heroIdx ? c.villainRanges[c.lastRaiserSeat] : undefined
   if (!facing) return { eq: monteCarloEquity(hole, [], c.opponents, 1000), vsSeat: null }
   return { eq: equityVsCombos(hole, rangeToCombos(facing), 900), vsSeat: c.lastRaiserSeat }
+}
+
+// ── Exact recommended size ──────────────────────────────────────────────────────
+export type CoachMove = 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'allin'
+export interface CoachSize { move: CoachMove; to: number }   // `to` = total bet-to (call: the bet to match)
+const roundTo = (x: number, bb: number) => Math.max(bb, Math.round(x / bb) * bb)
+function sized(c: SpotContext, move: 'bet' | 'raise', to: number): CoachSize {
+  const allInTo = c.heroBet + c.heroStack
+  const t = Math.min(allInTo, Math.max(move === 'raise' ? c.currentBet + c.minRaise : c.bb, roundTo(to, c.bb)))
+  return t >= allInTo ? { move: 'allin', to: allInTo } : { move, to: t }
+}
+/** Preflop: open 2.5 BB (+1 per limper; iso 3.5 BB), 3-bet 3× (+1× per caller = SQUEEZE),
+ *  4-bet 2.3×; ALL-IN when short, vs a jam, for a 5-bet / re-shove, or when the raise
+ *  would put in more than half the effective stack (no point keeping a sliver behind). */
+export function coachPreflopSize(c: SpotContext, chart: RangeAction): CoachSize {
+  const allInTo = c.heroBet + c.heroStack
+  if (chart === 'fold') return c.toCall > 0 ? { move: 'fold', to: 0 } : { move: 'check', to: 0 }
+  if (chart === 'call') return c.toCall > 0 ? { move: 'call', to: c.currentBet } : { move: 'check', to: 0 }
+  const reshove = chart === 'raise' && (c.scenario === 'vsopen' || c.scenario === 'squeeze')
+  if (c.effBB <= 13 || c.numAllIn >= 1 || isFiveBetJam(c, chart) || reshove) return { move: 'allin', to: allInTo }
+  const to = chart === '3bet' ? c.currentBet * (3 + c.callersAfterRaise)
+    : chart === '4bet' ? c.currentBet * 2.3
+    : (c.scenario === 'iso' ? 3.5 : 2.5) * c.bb + c.limpers * c.bb
+  if (to > c.effStack * 0.5) return { move: 'allin', to: allInTo }
+  return sized(c, c.currentBet > c.bb || c.toCall > 0 ? 'raise' : 'bet', to)
+}
+/** Postflop: the advice's pot fraction turned into a real amount. */
+export function coachPostflopSize(c: SpotContext, adv: Advice): CoachSize {
+  if (adv.action === 'FOLD') return c.toCall > 0 ? { move: 'fold', to: 0 } : { move: 'check', to: 0 }
+  if (adv.action === 'CHECK') return { move: 'check', to: 0 }
+  if (adv.action === 'CALL') return { move: 'call', to: c.currentBet }
+  if (adv.jam) return { move: 'allin', to: c.heroBet + c.heroStack }
+  if (adv.action === 'BET') return sized(c, 'bet', c.pot * (adv.betFrac || 0.6))
+  return sized(c, 'raise', c.currentBet + (c.pot + c.toCall) * (adv.betFrac || 0.66))
 }
 
 /** vs-4bet: the "4bet" cell is a 5-bet ALL-IN, not a raise to 2.3×. */
