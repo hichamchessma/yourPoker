@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useLayoutEffect } from 'react'
+import { useState, useRef, useMemo, useLayoutEffect, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate, useLocation } from 'react-router-dom'
 import {
@@ -113,6 +113,14 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
     recalcMarker()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownId, isPro, i18n.language, currentPath, revealed, drawerOpen])
+
+  // The touch game table has no edge tab any more: its left tool dock asks for the menu.
+  useEffect(() => {
+    if (!autoHide || !isTouch) return
+    const open = (): void => setRevealed(true)
+    window.addEventListener('yp:open-menu', open)
+    return () => window.removeEventListener('yp:open-menu', open)
+  }, [autoHide, isTouch])
 
   const handleLogout = async () => {
     await supabase.auth.signOut()
@@ -333,17 +341,13 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
   // Normal pages: the menu is always docked.
   if (!autoHide) return <>{leaveModal}{content}</>
 
-  // Immersive surfaces on TOUCH: replace the hover-to-reveal edge strip (unusable with
-  // a finger) with a clearly-visible edge tab that opens the menu as a proper drawer.
+  // Immersive surfaces on TOUCH: the hover-to-reveal edge strip is unusable with a
+  // finger, so the table's left tool dock opens the menu (event 'yp:open-menu') as a
+  // proper drawer.
   if (isTouch) {
     return (
       <>
         {leaveModal}
-        <button onClick={() => setRevealed(true)} aria-label="Menu"
-          className="fixed top-1/2 -translate-y-1/2 z-40 flex items-center justify-center w-7 h-14 rounded-r-xl bg-poker-teal/20 border border-l-0 border-poker-teal/45 text-poker-teal active:bg-poker-teal/35"
-          style={{ boxShadow: '0 0 14px -4px rgba(0,212,255,0.6)', left: 'env(safe-area-inset-left)' }}>
-          <ChevronRight size={16} />
-        </button>
         <AnimatePresence>
           {revealed && (
             <>

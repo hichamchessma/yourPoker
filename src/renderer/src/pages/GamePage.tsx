@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight } from 'lucide-react'
+import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu } from 'lucide-react'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
@@ -196,6 +196,31 @@ function bestHand(cards: Card[]): { score: number; name: string } {
   return { score, name: score === 0 ? '—' : handCatLabel(cat) }
 }
 // ─── Seat Panel ───────────────────────────────────────────────────────────────
+// One tool in the table's side docks: a 44px tap target with an icon, and a label that
+// slides out toward the felt on hover (desktop) or while `tipOpen` (tap-to-explain).
+function DockButton({ icon, label, onClick, side, tone, active = false, badge, tipOpen = false, disabled = false }: {
+  icon: React.ReactNode; label: string; onClick?: () => void; side: 'left' | 'right'
+  /** Colours when active (border / background / text). */
+  tone?: { border: string; bg: string; fg: string }
+  active?: boolean; badge?: React.ReactNode; tipOpen?: boolean; disabled?: boolean
+}) {
+  const on = active && tone
+  return (
+    <button onClick={onClick} disabled={disabled} aria-label={label} title={label}
+      className="app-drag-none group relative w-11 h-11 rounded-xl border flex items-center justify-center transition-all disabled:opacity-30 enabled:hover:scale-[1.06]"
+      style={on
+        ? { borderColor: on.border, background: on.bg, color: on.fg, boxShadow: `0 0 14px -4px ${on.border}` }
+        : { borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(7,13,26,0.82)', color: 'rgba(255,255,255,0.62)' }}>
+      {icon}
+      {badge}
+      <span className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${side === 'left' ? 'left-full ml-2' : 'right-full mr-2'} z-10 whitespace-nowrap px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-widest bg-[#070d1a] border border-white/15 text-white/85 shadow-lg shadow-black/50 transition-opacity
+        ${tipOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 [@media(pointer:coarse)]:hidden'}`}>
+        {label}
+      </span>
+    </button>
+  )
+}
+
 function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0 }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
@@ -500,6 +525,9 @@ export default function GamePage(): JSX.Element {
   const [hoverSeat, setHoverSeat] = useState<number | null>(null)
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null)
   const [heroPanelHover, setHeroPanelHover] = useState(false)
+  // Side docks — the "how does this work" tip on the look-at-a-player tool (tap to show).
+  const [lookTip, setLookTip] = useState(false)
+  useEffect(() => { if (!lookTip) return; const tm = setTimeout(() => setLookTip(false), 2600); return () => clearTimeout(tm) }, [lookTip])
   // The hero coach cards can be folded into a pill (remembered across hands/sessions).
   const [coachMin, setCoachMin] = useState(() => { try { return localStorage.getItem('yp_coach_min') === '1' } catch { return false } })
   const setCoachMinimized = (v: boolean) => { setCoachMin(v); try { localStorage.setItem('yp_coach_min', v ? '1' : '0') } catch { /* ignore */ } }
@@ -2315,6 +2343,18 @@ export default function GamePage(): JSX.Element {
     }
   }
   function togglePause() { setPaused(!gsRef.current.paused) }
+  function cycleSpeed() {
+    // Cycle: Normal → Accéléré → Turbo → Normal.
+    let nf: boolean, nt: boolean
+    if (!fastFwdRef.current) { nf = true; nt = false }
+    else if (!turboRef.current && !noHelp) { nf = true; nt = true }  // no coach-peek turbo in a serious session
+    else { nf = false; nt = false }
+    fastFwdRef.current = nf; setFastFwd(nf); turboRef.current = nt; setTurbo(nt)
+    const cur = gsRef.current
+    // Only kick the loop when an action is actually queued. Firing mid-transition
+    // (empty queue, board dealing) would re-enter endStreet → skip a betting round.
+    if (nf && !cur.paused && !manualModeRef.current && cur.actQueue.length > 0 && cur.phase !== 'idle' && cur.phase !== 'showdown') scheduleAutoNext(cur, 20)
+  }
 
   // Tournament: opening the hand history pauses the game (and the blind clock, which
   // freezes while gs.paused); closing it resumes — but only if WE auto-paused, so a
@@ -3070,100 +3110,13 @@ export default function GamePage(): JSX.Element {
         </div>
         <div className="flex-1"/>
 
-        {/* History button — replaced by Restart inside a Revive sandbox. */}
-        {/* Accélérer — cash & tournament: bots act near-instantly, flow stops only at the hero's decision. */}
-        {sessionFormat && !simMode && gs.phase !== 'idle' && (
-          <button onClick={() => {
-              // Cycle: Normal → Accéléré → Turbo → Normal.
-              let nf: boolean, nt: boolean
-              if (!fastFwdRef.current) { nf = true; nt = false }
-              else if (!turboRef.current && !noHelp) { nf = true; nt = true }  // no coach-peek turbo in a serious session
-              else { nf = false; nt = false }
-              fastFwdRef.current = nf; setFastFwd(nf); turboRef.current = nt; setTurbo(nt)
-              const cur = gsRef.current
-              // Only kick the loop when an action is actually queued. Firing mid-transition
-              // (empty queue, board dealing) would re-enter endStreet → skip a betting round.
-              if (nf && !cur.paused && !manualModeRef.current && cur.actQueue.length > 0 && cur.phase !== 'idle' && cur.phase !== 'showdown') scheduleAutoNext(cur, 20)
-            }}
-            title={turbo ? t('sess.turboTip') : fastFwd ? t('sess.fastTip') : t('sess.accelTip')}
-            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap`}
-            style={turbo
-              ? { borderColor: 'rgba(168,139,255,0.75)', background: 'rgba(124,78,214,0.28)', color: '#c9b8ff' }
-              : fastFwd
-              ? { borderColor: 'rgba(201,162,39,0.7)', background: 'rgba(201,162,39,0.22)', color: '#f2d375' }
-              : { borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.5)' }}>
-            <FastForward size={11}/> {turbo ? t('xtra.turbo') : fastFwd ? t('xtra.fast') : t('xtra.accel')}
-          </button>
-        )}
-
-        {simMode ? (
-          <button onClick={restartSim}
-            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap`}
-            style={{ borderColor: 'rgba(167,139,255,0.5)', background: 'rgba(120,90,230,0.18)', color: '#c8b6ff' }}>
-            <RefreshCw size={11}/> Restart
-          </button>
-        ) : handHistory.length > 0 && (
-          <button onClick={openHistory} title="Historique des mains (H)"
-            className="app-drag-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/50 hover:text-white/80 hover:bg-white/10 transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap">
-            Historique ({handHistory.length})
-            <kbd className="px-1 rounded bg-black/35 text-[10px] font-mono opacity-70">H</kbd>
-          </button>
-        )}
-
-        {/* Sit out / sit in — always applies on the next hand */}
-        {gs.phase !== 'idle' && (
-          <button onClick={toggleSitOut}
-            title={sitOut ? t('xtra.sitInTip') : t('xtra.sitOutTip')}
-            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap
-              ${sitOut ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300' : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'}`}>
-            {sitOut ? 'Sit In' : 'Sit Out'}
-          </button>
-        )}
-
-        {/* Angry Coach — scolds you (escalating 1→3) on decisions against the coach */}
-        {sessionFormat && gs.phase !== 'idle' && !noHelp && (
-          <button onClick={toggleAngryMode}
-            title={t('game.angryCoachTip')}
-            className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border transition-all text-[10px] font-bold uppercase tracking-widest whitespace-nowrap
-              ${angryMode ? 'bg-red-600/25 border-red-500/60 text-red-300' : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'}`}>
-            🚨 {t('game.angryCoach')}
-            {angryMode && (
-              <span className="flex gap-0.5 ml-0.5">
-                {[1, 2, 3].map(n => (
-                  <span key={n} className="w-1.5 h-1.5 rounded-full" style={{ background: n <= angerLevel ? '#ef4444' : 'rgba(255,255,255,0.22)' }} />
-                ))}
-              </span>
-            )}
-          </button>
-        )}
-
-        {/* Range Vision is always on now — hover any in-hand player for their range,
-            hover your own profile for range + full coach advice (no button). */}
-        {gs.phase !== 'idle' && !compactTable && (
-          <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#c9a227]/30 bg-[#c9a227]/10 text-[#c9a227]/80 text-[10px] font-bold uppercase tracking-widest whitespace-nowrap">
-            <Eye size={11}/> {isTouch ? t('game.tapPlayer') : t('game.hoverPlayer')}
-          </span>
-        )}
-
-        {/* Game controls — flow is automatic; Pause halts it (incl. at showdown) */}
-        {gs.phase === 'idle' ? (
+        {/* Tools live in the side docks; the bar keeps only the table's state. */}
+        {gs.phase === 'idle' && (
           <button onClick={() => startHand(gs.seats.length > 0 ? gs.seats : createSeats(), gs.seats.length > 0 ? gs.dealerIdx : randomDealer(), gs.handNum)}
             className={`app-drag-none flex items-center gap-1.5 px-3 py-1.5 ${hdrTap} rounded-lg text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-all`}
             style={{background:'linear-gradient(135deg,#c9a227,#8B6810)',color:'#0a0a0a'}}>
             <Play size={12}/> {t('game.startShort')}
           </button>
-        ) : (
-          <div className="app-drag-none flex items-center gap-2">
-            <button onClick={togglePause}
-              className={`flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg bg-white/5 border border-white/10 text-white/50 hover:bg-white/10 transition-all text-[10px] font-bold`}>
-              {gs.paused ? <Play size={11}/> : <Pause size={11}/>}
-              {gs.paused ? t('game.resume') : t('game.pause')}
-            </button>
-            <button onClick={stopGame}
-              className={`flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg bg-red-900/20 border border-red-700/30 text-red-400/70 hover:text-red-400 hover:bg-red-900/30 transition-all text-[10px] font-bold`}>
-              <Square size={11}/> Stop
-            </button>
-          </div>
         )}
 
         {/* Language + sound */}
@@ -3187,6 +3140,84 @@ export default function GamePage(): JSX.Element {
       <div className="flex-1 relative overflow-hidden min-h-0"
         onClick={isTouch ? () => { setHoverSeat(null); cancelOppGrace() } : undefined}>
         <Room variant={roomVariant}/>
+
+        {/* ── SIDE DOCKS ── the table's tools, on the outer edges (clear of the seats and
+            of the coach cards): coach & reading tools on the left, flow controls on the
+            right. Desktop: the left dock leaves the menu's hover strip free; touch: the
+            dock's first button opens the menu (it replaces the old edge tab). */}
+        <div className={`absolute top-1/2 -translate-y-1/2 z-40 flex flex-col ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+          style={{ left: isTouch ? 'max(4px, env(safe-area-inset-left))' : 24 }}
+          onClick={e => e.stopPropagation()}>
+          {isTouch && (
+            <DockButton side="left" icon={<Menu size={18}/>} label={t('game.dockMenu')}
+              onClick={() => window.dispatchEvent(new Event('yp:open-menu'))}/>
+          )}
+          {hero && !noHelp && gs.phase !== 'idle' && (
+            <DockButton side="left" icon={<Brain size={18}/>}
+              label={coachOpen && !coachMin ? t('coach.collapse') : t('game.dockCoach')}
+              active={coachOpen && !coachMin} tone={{ border: 'rgba(167,139,255,0.7)', bg: 'rgba(110,80,220,0.3)', fg: '#d8ccff' }}
+              disabled={!heroInHand}
+              onClick={() => {
+                if (coachOpen && !coachMin) { setCoachMinimized(true); return }
+                setCoachMinimized(false); cancelOppGrace(); setFilmPinned(false); setHoverSeat(hero.idx)
+              }}/>
+          )}
+          {!simMode && handHistory.length > 0 && (
+            <DockButton side="left" icon={<History size={18}/>} label={`${t('game.dockHistory')} (H)`} onClick={openHistory}
+              badge={<span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#c9a227] text-[#0a0a0a] text-[10px] font-black leading-4 text-center">{handHistory.length}</span>}/>
+          )}
+          {gs.phase !== 'idle' && !noHelp && (
+            <DockButton side="left" icon={<Eye size={18}/>} label={isTouch ? t('game.tapPlayer') : t('game.hoverPlayer')}
+              active tipOpen={lookTip} tone={{ border: 'rgba(201,162,39,0.45)', bg: 'rgba(201,162,39,0.12)', fg: '#e8c547' }}
+              onClick={() => setLookTip(v => !v)}/>
+          )}
+          {sessionFormat && gs.phase !== 'idle' && !noHelp && (
+            <DockButton side="left" icon={<Siren size={18}/>} label={t('game.angryCoach')} onClick={toggleAngryMode}
+              active={angryMode} tone={{ border: 'rgba(239,68,68,0.65)', bg: 'rgba(220,38,38,0.25)', fg: '#fca5a5' }}
+              badge={angryMode ? (
+                <span className="absolute bottom-1 left-1/2 -translate-x-1/2 flex gap-0.5">
+                  {[1, 2, 3].map(n => <span key={n} className="w-1 h-1 rounded-full" style={{ background: n <= angerLevel ? '#ef4444' : 'rgba(255,255,255,0.25)' }}/>)}
+                </span>
+              ) : undefined}/>
+          )}
+          {/* "Follow the coach" — tournament auto-pilot: one click plays EXACTLY the
+              coach's recommended move (precise size). Shortcut: S. Lives in the dock so
+              it never sits on the Fold button. */}
+          {tournament && isHeroTurn && !manualMode && !heroBusted && !noHelp && (
+            <motion.div initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }}>
+              <DockButton side="left" icon={<Sparkles size={18}/>} label={`${t('game.followCoach')} (S)`}
+                active tone={{ border: 'rgba(167,139,255,0.8)', bg: 'linear-gradient(135deg, rgba(124,92,240,0.55), rgba(78,56,168,0.55))', fg: '#efe8ff' }}
+                onClick={() => coachMoveRef.current()}/>
+            </motion.div>
+          )}
+        </div>
+
+        {gs.phase !== 'idle' && (
+          <div className={`absolute top-1/2 -translate-y-1/2 z-40 flex flex-col ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+            style={{ right: isTouch ? 'max(4px, env(safe-area-inset-right))' : 16 }}
+            onClick={e => e.stopPropagation()}>
+            {sessionFormat && !simMode && (
+              <DockButton side="right" icon={<FastForward size={18}/>}
+                label={turbo ? t('xtra.turbo') : fastFwd ? t('xtra.fast') : t('xtra.accel')}
+                active={fastFwd}
+                tone={turbo
+                  ? { border: 'rgba(168,139,255,0.75)', bg: 'rgba(124,78,214,0.28)', fg: '#c9b8ff' }
+                  : { border: 'rgba(201,162,39,0.7)', bg: 'rgba(201,162,39,0.22)', fg: '#f2d375' }}
+                onClick={cycleSpeed}/>
+            )}
+            {simMode && (
+              <DockButton side="right" icon={<RefreshCw size={18}/>} label="Restart" onClick={restartSim}
+                active tone={{ border: 'rgba(167,139,255,0.5)', bg: 'rgba(120,90,230,0.18)', fg: '#c8b6ff' }}/>
+            )}
+            <DockButton side="right" icon={<Coffee size={18}/>} label={sitOut ? 'Sit In' : 'Sit Out'} onClick={toggleSitOut}
+              active={sitOut} tone={{ border: 'rgba(16,185,129,0.55)', bg: 'rgba(16,185,129,0.2)', fg: '#6ee7b7' }}/>
+            <DockButton side="right" icon={gs.paused ? <Play size={18}/> : <Pause size={18}/>}
+              label={gs.paused ? t('game.resume') : t('game.pause')} onClick={togglePause}
+              active={gs.paused} tone={{ border: 'rgba(0,212,255,0.55)', bg: 'rgba(0,212,255,0.16)', fg: '#67e8f9' }}/>
+            <DockButton side="right" icon={<Square size={16}/>} label="Stop" onClick={stopGame}
+              active tone={{ border: 'rgba(185,28,28,0.45)', bg: 'rgba(127,29,29,0.25)', fg: 'rgba(248,113,113,0.85)' }}/>
+          </div>
+        )}
 
         {/* ── Soft animated tournament-hall backdrop (tournament only) ──
             Layered just above the Room base but BELOW the felt/seats/cards
@@ -3434,21 +3465,6 @@ export default function GamePage(): JSX.Element {
                 />
               )
             })}
-
-            {/* "Follow the coach" — tournament auto-pilot: one click plays EXACTLY
-                the coach's recommended move (precise size). Shortcut: S. */}
-            {tournament && isHeroTurn && !manualMode && !heroBusted && !noHelp && (
-              <motion.button
-                initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => coachMoveRef.current()}
-                title="Joue exactement le conseil du coach (touche S)"
-                className="app-drag-none absolute z-30 flex items-center gap-2 px-3.5 py-2 rounded-xl border font-black text-[10px] uppercase tracking-widest"
-                style={{ left: '2.5%', bottom: '3%', borderColor: 'rgba(167,139,255,0.6)', background: 'linear-gradient(135deg, rgba(124,92,240,0.42), rgba(78,56,168,0.42))', color: '#dcd0ff', boxShadow: '0 0 24px rgba(124,92,240,0.4)', backdropFilter: 'blur(4px)' }}>
-                ✨ Suivre le coach
-                <kbd className="px-1 rounded bg-black/35 text-[8px] font-mono opacity-80">S</kbd>
-              </motion.button>
-            )}
 
             {/* Manual authoring: a stylish arrow marks whose turn it is. Hovering the
                 seat (like for the range) reveals the action panel — no click needed. */}
@@ -3962,14 +3978,14 @@ export default function GamePage(): JSX.Element {
         {coachOpen && hero && coachMin && (
           <motion.button key="coach-pill" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
             onClick={() => setCoachMinimized(false)}
-            className={`fixed left-3 z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a] ${compactTable ? 'top-[46px]' : 'top-[60px]'}`}>
+            className={`fixed z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full ${compactTable ? 'left-[54px]' : 'left-[80px]'} border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a] ${compactTable ? 'top-[46px]' : 'top-[60px]'}`}>
             🧠 {t('coach.expand')} <ChevronRight size={13}/>
           </motion.button>
         )}
         {coachOpen && hero && !coachMin && (
           // Click-through row under the top bar: the coach sits on the left edge and the
           // range card on the right edge, clear of the board, the pot and the header.
-          <div key="coach-cards" className={`fixed inset-x-0 z-[70] px-3 pointer-events-none ${compactTable ? 'top-[44px]' : 'top-[60px]'}`}
+          <div key="coach-cards" className={`fixed inset-x-0 z-[70] pointer-events-none ${compactTable ? 'top-[44px] px-[54px]' : 'top-[60px] px-[80px]'}`}
             onMouseEnter={() => { if (coachTimerRef.current) clearTimeout(coachTimerRef.current); heroPanelHoverRef.current = true; setHeroPanelHover(true) }}
             onMouseLeave={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false) }}>
               <RangeAssistant

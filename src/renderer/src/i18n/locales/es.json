@@ -649,7 +649,11 @@
     "hudPaid": "{{n}} pagados",
     "idleStart": "Pulsa Empezar para comenzar",
     "startGame": "✦ Empezar la partida ✦",
-    "startShort": "Empezar"
+    "startShort": "Empezar",
+    "dockMenu": "Menú",
+    "dockCoach": "Coach",
+    "dockHistory": "Historial",
+    "followCoach": "Seguir al coach"
   },
   "coach": {
     "title": "Asistente Coach",

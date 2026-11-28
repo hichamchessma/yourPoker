@@ -103,7 +103,8 @@ export default function TournamentSetupPage() {
         <div className="app-drag-none"><WindowControls /></div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 grid grid-cols-1 xl:grid-cols-[1fr_400px] gap-5 relative z-10">
+      {/* pb: the last card ("Format & adversaires") scrolls fully clear of the launch bar */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 pt-4 pb-24 grid grid-cols-1 xl:grid-cols-[1fr_400px] gap-5 content-start relative z-10">
         {/* ── LEFT: parameters ── */}
         <div className="flex flex-col gap-4">
           {/* Field & tables */}

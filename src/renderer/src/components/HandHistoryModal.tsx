@@ -51,6 +51,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
   const { isPhone } = useDevice()
   const [selectedId, setSelectedId] = useState<number|null>(initialId ?? (records.length > 0 ? records[records.length-1].id : null))
   const [stepIdx, setStepIdx] = useState<number>(initialStep ?? 0)
+  const headerRef = useRef<HTMLDivElement>(null)
   const [critique, setCritique] = useState<MoveCritique | null>(null)
   // Pin a specific opening step (a flagged spot to review): honoured once, then normal.
   const initStepRef = useRef<number | undefined>(initialStep)
@@ -180,7 +181,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
         style={{background:'#070d1a'}}>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/8 flex-shrink-0">
+        <div ref={headerRef} className="flex items-center justify-between px-6 py-4 border-b border-white/8 flex-shrink-0">
           <div className="flex items-center gap-3">
             <span className="text-sm font-bold text-white/70 uppercase tracking-widest">{t(titleKey ?? 'sess.handHistory')}</span>
             <span className="text-sm text-[#c9a227] font-bold">{records.length} main{records.length>1?'s':''}</span>
@@ -346,9 +347,11 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                   </div>
                 </div>
 
-                {/* Pot — hidden once the hand ends (the chips sweep to the winner instead) */}
+                {/* Pot — hidden once the hand ends (the chips sweep to the winner instead).
+                    Tucked right under the board so the hero's bet stack (on the hero→pot
+                    line, ~59%) never lands on the amount. */}
                 {!isEnd && (
-                  <div className="absolute left-1/2 top-[59%] -translate-x-1/2 -translate-y-1/2">
+                  <div className="absolute left-1/2 top-[52.5%] -translate-x-1/2 -translate-y-1/2 z-[13]">
                     <div className="flex items-center gap-2 bg-black/65 border border-[#c9a227]/30 rounded-lg px-4 py-1.5">
                       <span className="text-[11px] text-white/45 uppercase tracking-wide">Pot</span>
                       <span className="text-base font-bold text-[#c9a227] font-mono">{money(stepState.pot)}</span>
@@ -505,8 +508,8 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                     <div key={i} onClick={() => setStepIdx(i)}
                       className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-all text-[12px] flex items-center gap-2
                         ${isCurrentStep?'bg-[#c9a227]/15 border border-[#c9a227]/30':'hover:bg-white/5 border border-transparent'}`}>
-                      <span className={`font-bold truncate max-w-[90px] ${isHero?'text-[#00d4ff]':'text-white/70'}`}>
-                        {pl?.name ?? `Seat${a.seatIdx}`}
+                      <span className={`font-bold truncate max-w-[120px] shrink-0 ${isHero?'text-[#00d4ff]':'text-white/70'}`} title={pl?.name}>
+                        {isHero ? t('sess.youShort') : (pl?.name ?? `Seat${a.seatIdx}`)}
                       </span>
                       <span className={`font-bold uppercase
                         ${a.actionType==='FOLD'?'text-red-400/70'
@@ -535,11 +538,13 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
         const meta = playerLastMeta(record, hoverIdx, stepIdx)
         const heroKey = pl.isHero && pl.holeCards[0] && pl.holeCards[1] ? handKeyFromCards(pl.holeCards[0], pl.holeCards[1]) : null
         const W = 312, H = 372
+        // never over the modal's "HISTORIQUE DES MAINS" bar
+        const minY = (headerRef.current?.getBoundingClientRect().bottom ?? 0) + 8
         let x = hoverXY.x + 18, y = hoverXY.y - H / 2
         if (x + W > window.innerWidth - 8) x = hoverXY.x - W - 18
         if (x < 8) x = 8
         if (y + H > window.innerHeight - 8) y = window.innerHeight - H - 8
-        if (y < 8) y = 8
+        if (y < minY) y = minY
         return (
           <div className="fixed z-[60] pointer-events-none"
             style={isPhone ? { left: '50%', top: '50%', transform: 'translate(-50%,-50%) scale(0.72)', transformOrigin: 'center' } : { left: x, top: y }}>
