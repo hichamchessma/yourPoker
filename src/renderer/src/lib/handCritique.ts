@@ -11,7 +11,7 @@ import i18n from '../i18n'
 // Module-level helper: this file is not a component, so there is no useTranslation.
 const tc = (k: string, o?: Record<string, unknown>) => i18n.t(k, o) as string
 import { handKeyFromCards, handOpenRank, openPctFor } from './preflopRanges'
-import { buildEquityReasoning, type EquityReasoning } from './postflopAdvisor'
+import { buildEquityReasoning, pctVs, type EquityReasoning } from './postflopAdvisor'
 import { snapshotFromRecord, buildSpotContext, coachPreflopMap, coachPostflopAdvice, COACH_ITERS, realPreflopRaises, isAggroAction } from './spotContext'
 import { initRange, applyAction, actionSummary, POS_BONUS, type RangeWeights, type ActCat } from './rangeEstimator'
 import type { Card, Phase, HandHistoryRecord, HistoryAction, LeakKind, MoveCritique, Street, StreetStat, SessionMistake, SessionEval } from './handTypes'
@@ -216,7 +216,7 @@ export function critiqueHeroMove(record: HandHistoryRecord, actionIdx: number, i
         }
       }
     }
-    else if (recCat === 'fold' && heroCat !== 'fold') { verdict = 'mistake'; headline = tc('crit.hContinueTooMuch'); if (toCall <= 0) lines.push(tc('crit.lContinueTooMuch', { eq: pct(adv.equity), odds: pct(adv.potOdds) })) }
+    else if (recCat === 'fold' && heroCat !== 'fold') { verdict = 'mistake'; headline = tc('crit.hContinueTooMuch'); if (toCall <= 0) lines.push(tc('crit.lContinueTooMuch', { eq: pctVs(adv.equity, adv.potOdds)[0], odds: pctVs(adv.equity, adv.potOdds)[1] })) }
     else if (recCat === 'aggr' && heroCat === 'passive') {
       // CHECKING a LOCKED monster (full house+) multiway is a valid slow-play/trap, not
       // a leak: the hand needs no protection (board paired) and betting folds out the
@@ -231,7 +231,7 @@ export function critiqueHeroMove(record: HandHistoryRecord, actionIdx: number, i
     }
     else if (recCat === 'aggr' && heroCat === 'fold') { verdict = 'mistake'; headline = tc('crit.hFoldTooMany'); lines.push(tc('crit.lFoldTooMany')) }
     else if (recCat === 'passive' && heroCat === 'aggr') { verdict = 'ok'; headline = tc('crit.hOverAggro'); lines.push(tc('crit.lOverAggroPost')) }
-    else if (recCat === 'passive' && heroCat === 'fold') { verdict = 'mistake'; headline = tc('crit.hMissedFold'); lines.push(tc('crit.lMissedFold', { eq: pct(adv.equity), odds: pct(adv.potOdds) })) }
+    else if (recCat === 'passive' && heroCat === 'fold') { verdict = 'mistake'; headline = tc('crit.hMissedFold'); lines.push(tc('crit.lMissedFold', { eq: pctVs(adv.equity, adv.potOdds)[0], odds: pctVs(adv.equity, adv.potOdds)[1] })) }
   }
   // Map the verdict to a stable leak bucket for the session perf report. A 'good' move
   // (incl. the slow-play exception) leaks nothing; otherwise the recommended-vs-actual

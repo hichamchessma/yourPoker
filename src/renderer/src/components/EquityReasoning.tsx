@@ -1,5 +1,5 @@
 import { Trans, useTranslation } from 'react-i18next'
-import type { EquityReasoning, OutCard } from '../lib/postflopAdvisor'
+import { pctVs, CLOSE_CALL, type EquityReasoning, type OutCard } from '../lib/postflopAdvisor'
 import { money } from '../lib/money'
 
 // Shared <Trans> tag → styled element map (white / gold / green / dim-white bolds).
@@ -40,8 +40,9 @@ const pct = (x: number) => `${Math.round(x * 100)}%`
 // Shared by the live coach panel and the hand-history critique so they read the same.
 export default function EquityReasoningBlock({ r }: { r: EquityReasoning }) {
   const { t } = useTranslation()
-  const reqTxt = pct(r.potOdds)
-  const eqTxt = pct(r.equity)
+  // One decimal when equity and price are within 2 points (never "26% vs 26% → fold").
+  const [eqTxt, reqTxt] = pctVs(r.equity, r.potOdds)
+  const close = r.toCall > 0 && Math.abs(r.equity - r.potOdds) <= CLOSE_CALL
   const hasOuts = r.outs.length > 0
   const weakOnly = hasOuts && r.outs.every(o => o.weak)
   const verdictColor =
@@ -52,8 +53,8 @@ export default function EquityReasoningBlock({ r }: { r: EquityReasoning }) {
   const verdictKey =
     // Folding even though the raw price IS met (eq ≥ pot odds) is a REALIZATION fold
     // (range domination / position) — never claim "I don't have the price" then.
-    r.verdict === 'fold' ? (r.hasOdds ? 'equity.vFoldRealize' : 'equity.vFold')
-    : r.verdict === 'call' ? 'equity.vCall'
+    r.verdict === 'fold' ? (r.hasOdds ? 'equity.vFoldRealize' : close ? 'equity.vFoldClose' : 'equity.vFold')
+    : r.verdict === 'call' ? (close ? 'equity.vCallClose' : 'equity.vCall')
     : r.verdict === 'implied' ? 'equity.vImplied'
     : r.verdict === 'raise-value' ? 'equity.vRaiseValue'
     : 'equity.vRaiseBluff'

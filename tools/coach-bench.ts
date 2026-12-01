@@ -7,7 +7,7 @@
 //
 // Assertions use clear-cut hands (not razor-edge equities) so Monte-Carlo noise can't
 // flake them. A failing line prints "❌ <reason>". Green = no behavioural regression.
-import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity } from '../src/renderer/src/lib/postflopAdvisor'
+import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity, pctVs } from '../src/renderer/src/lib/postflopAdvisor'
 import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
 import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
@@ -504,6 +504,46 @@ console.log('O. Protection multiway / récréatifs probables:')
     actions: rec().actions.slice(0, 19), icmTighten: 1, hiddenProfiles: true, live: true,
   }))!
   t(JSON.stringify(liveCx) === JSON.stringify(cx), 'PARITÉ lecture des récréatifs : contexte live = contexte rejoué')
+}
+
+// ════ P. ARRONDI DES COTES + MISE RIVER RETARDÉE (check/check flop & turn) ════
+console.log('P. Arrondi équité/cote + mise river retardée:')
+{
+  // « Il me faut 26 % et je n'ai que 26 % → je me couche » : à moins de 2 pts, une décimale.
+  const [e1, r1] = pctVs(0.2600, 0.2632)
+  console.log(`   26,00 % vs 26,32 % → « ${e1} » vs « ${r1} »`)
+  t(e1 !== r1 && /\d[.,]\d%/.test(e1) && /\d[.,]\d%/.test(r1), 'équité et cote à < 2 pts → affichées avec 1 décimale (jamais « 26 % vs 26 % »)')
+  const [e2, r2] = pctVs(0.41, 0.26)
+  t(e2 === '41%' && r2 === '26%', 'écart net → pourcentages entiers')
+
+  // Main #20 : UTG relance, CO et héros (BTN, A♣J♦) paient, BB paie ; flop et turn checkés
+  // partout ; river 5♣K♣K♠4♥A♥ : BB et UTG checkent, le CO mise 1 000 dans 1 850.
+  const P = (idx: number, pos: string, isHero: boolean, hole: string) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 10000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop') =>
+    ({ phase, seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  const pot = 1850, order = [2, 4, 3, 0]
+  const street = (ph: string, betTurn = false) => [ac(-1, ph.toUpperCase(), 0, pot, ph),
+    ...(betTurn && ph === 'turn' ? [ac(2, 'CHECK', 0, pot, ph), ac(4, 'CHECK', 0, pot, ph), ac(3, 'BET', 600, pot + 600, ph), ac(0, 'CALL', 600, pot + 1200, ph), ac(2, 'FOLD', 0, pot + 1200, ph), ac(4, 'FOLD', 0, pot + 1200, ph)]
+      : order.map(i => ac(i, 'CHECK', 0, pot, ph)))]
+  const rec = (betTurn = false) => ({
+    id: 40, handNum: 20, date: new Date(), sb: 50, bb: 100, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: BD('5c Kc Ks 4h Ah'),
+    players: [P(0, 'BTN', true, 'AcJd'), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, '9h8h'), P(3, 'CO', false, 'QhTd'), P(4, 'UTG', false, 'QsQd')],
+    actions: [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(4, 'RAISE', 450, 600), ac(3, 'CALL', 450, 1050), ac(0, 'CALL', 450, 1500), ac(1, 'FOLD', 0, 1500), ac(2, 'CALL', 350, 1850),
+      ...street('flop'), ...street('turn', betTurn), ac(-1, 'RIVER', 0, pot, 'river'),
+      ...(betTurn ? [ac(3, 'BET', 1000, pot + 2200, 'river')] : [ac(2, 'CHECK', 0, pot, 'river'), ac(4, 'CHECK', 0, pot, 'river'), ac(3, 'BET', 1000, pot + 1000, 'river')]),
+      ac(0, 'CALL', 1000, pot + 2000, 'river')],
+  }) as any
+  const r = rec(), step = r.actions.length - 1
+  const cx = buildSpotContext(snapshotFromRecord(r, step)!)!
+  const adv = coachPostflopAdvice(cx, H('AcJd'))
+  console.log(`   AJ sur K-K-5-4-A, mise river retardée : ${adv.action} (équité ${(adv.equity * 100).toFixed(1)} % vs cote ${(cx.potOdds * 100).toFixed(1)} %)`)
+  t(cx.delayedBet && !cx.donkLead, 'flop + turn checkés puis 1re mise à la river = mise RETARDÉE, pas un « lead » value-lourd')
+  t(adv.action === 'CALL' && adv.equity >= cx.potOdds + 0.05, 'top paire bon kicker face à la mise retardée → CALL (bluff-catch), pas fold')
+  t(critiqueHeroMove(r, step)?.verdict !== 'mistake', '« Juge mon coup » : payer cette mise n’est pas une erreur')
+  const cxB = buildSpotContext(snapshotFromRecord(rec(true), rec(true).actions.length - 1)!)!
+  t(!cxB.delayedBet, 'mise turn + river (deux barils) → PAS une mise retardée')
 }
 
 console.log('\n' + '═'.repeat(52))

@@ -19,6 +19,17 @@ export type AdviceAction = 'BET' | 'CHECK' | 'CALL' | 'RAISE' | 'FOLD'
 
 // ── Shared, localized hand vocabulary (used by the live coach AND the trainers) ──
 type DrawCode = 'flush' | 'oesd' | 'gutshot'
+// Equity vs price, as two percentages: whole numbers normally, ONE decimal when they're
+// within 2 points — so "I need 26% and only have 26% → fold" reads "26.3% vs 26.0%".
+export function pctVs(a: number, b: number): [string, string] {
+  const close = Math.abs(a - b) < 0.02
+  const dec = (i18n.language || 'fr').startsWith('en') ? '.' : ','
+  const f = (x: number) => close ? `${(x * 100).toFixed(1).replace('.', dec)}%` : `${Math.round(x * 100)}%`
+  return [f(a), f(b)]
+}
+/** |equity − price| ≤ 1.5 pt: a marginal spot, said as such (never "I don't have the price"). */
+export const CLOSE_CALL = 0.015
+
 export function handCatLabel(cat: number): string { return tt(`hand.cat${Math.max(0, Math.min(8, cat))}`) }
 function drawLabel(c: DrawCode): string { return tt(c === 'flush' ? 'hand.drawFlush' : c === 'oesd' ? 'hand.drawOesd' : 'hand.drawGut') }
 function drawDisplay(cs: DrawCode[]): string[] { return cs.map(drawLabel) }
@@ -232,7 +243,21 @@ function hasStrongDraw(hole: Card[], board: Card[]): boolean {
 // draws), almost never "just" a top pair — so we strip even the top-pair tail and
 // concentrate hard on the nutted value. This is what stops the coach from stacking
 // off a single top pair into a turn/river raise.
-function betFrequency(oppHole: Card[], board: Card[], a: number, donkLead = false, facingRaise = false): number {
+// `delayed`: the FIRST postflop bet comes on the river after the flop AND turn checked
+// through. Hands that were already strong on the turn (trips, two pair+) would have bet
+// earlier — they're rare here — while the range gains the river-improved hands (a weak
+// ace hitting an A river) and the missed draws stabbing at a pot nobody wanted.
+function betFrequency(oppHole: Card[], board: Card[], a: number, donkLead = false, facingRaise = false, delayed = false): number {
+  const w = betFrequencyRaw(oppHole, board, a, donkLead, facingRaise)
+  if (!delayed || board.length !== 5) return w
+  const turn = board.slice(0, 4)
+  const turnCat = categoryOf(best7([...oppHole, ...turn]))
+  const turnOwn = oppHole.filter(c => turn.some(b => b.rank === c.rank)).length + (oppHole[0].rank === oppHole[1].rank ? 2 : 0)
+  if (turnCat >= 3 || (turnCat === 2 && turnOwn >= 2)) return w * 0.4    // slow-played value: would have bet the flop / turn
+  if (hasStrongDraw(oppHole, turn) && categoryOf(best7([...oppHole, ...board])) <= 1) return Math.max(w, 0.5)  // missed draw → stab
+  return w
+}
+function betFrequencyRaw(oppHole: Card[], board: Card[], a: number, donkLead = false, facingRaise = false): number {
   const cat = categoryOf(best7([...oppHole, ...board]))
   if (cat >= 3) return 0.95                              // set / straight / flush / boat+ → value
   const bRanks = board.map(c => RV[c.rank]).sort((x, y) => y - x)
@@ -331,23 +356,24 @@ function comboKey(a: Card, b: Card): string {
   const [h, l] = RANK_ORDER.indexOf(a.rank) < RANK_ORDER.indexOf(b.rank) ? [a, b] : [b, a]
   return h.rank + l.rank + (a.suit === b.suit ? 's' : 'o')
 }
-export function rangeEquity(hole: Card[], board: Card[], opponents: number, aggression: number, iters = 1800, tier?: VillainTier, aggressors?: number, donkLead = false, facingRaise = false, pre?: PreRanges): number {
+export function rangeEquity(hole: Card[], board: Card[], opponents: number, aggression: number, iters = 1800, tier?: VillainTier, aggressors?: number, donkLead = false, facingRaise = false, pre?: PreRanges, delayed = false): number {
   if (opponents < 1) return 1
   // Deterministic per spot → the same situation always returns the same equity.
   const parts = [
     hole.map(c => c.rank + c.suit).join(''), board.map(c => c.rank + c.suit).join(''),
     opponents, Math.round(aggression * 100), tier ?? '', aggressors ?? -1, donkLead ? 1 : 0, facingRaise ? 1 : 0, iters,
     pre?.sig ?? '',
+    ...(delayed ? ['delayed'] : []),   // only when set: every other spot keeps its exact seed
   ]
   const ck = parts.join('|')
   const hit = EQ_CACHE.get(ck)
   if (hit !== undefined) return hit
-  const eq = rangeEquityRun(hole, board, opponents, aggression, iters, tier, aggressors, donkLead, facingRaise, mulberry32(seedFrom(parts)), pre)
+  const eq = rangeEquityRun(hole, board, opponents, aggression, iters, tier, aggressors, donkLead, facingRaise, mulberry32(seedFrom(parts)), pre, delayed)
   if (EQ_CACHE.size > 600) EQ_CACHE.delete(EQ_CACHE.keys().next().value as string)
   EQ_CACHE.set(ck, eq)
   return eq
 }
-function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggression: number, iters: number, tier: VillainTier | undefined, aggressors: number | undefined, donkLead: boolean, facingRaise: boolean, rnd: () => number, pre?: PreRanges): number {
+function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggression: number, iters: number, tier: VillainTier | undefined, aggressors: number | undefined, donkLead: boolean, facingRaise: boolean, rnd: () => number, pre?: PreRanges, delayed = false): number {
   const known = new Set([...hole, ...board].map(c => c.rank + c.suit))
   const deck = fullDeck().filter(c => !known.has(c.rank + c.suit))
   const needBoard = 5 - board.length
@@ -368,7 +394,7 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
       // The blend ramps to 100% by the time we've seen ~2 barrels, so a barreled range
       // is fully shaped (weak hands carry little weight) rather than half-uniform air.
       const blend = Math.min(1, aggr / 0.45)
-      w *= (1 - blend) * 1 + blend * betFrequency(oppHole, board, aggr, donkLead, facingRaise)
+      w *= (1 - blend) * 1 + blend * betFrequency(oppHole, board, aggr, donkLead, facingRaise, delayed && slot < nAgg)
     }
     // Preflop: THIS opponent's own range when known (the 3-/4-bet level then only weighs
     // on the player who actually raised), else the pot-type template for everyone.
@@ -500,6 +526,8 @@ export function getPostflopAdvice(input: {
   hole: Card[]; board: Card[]; pot: number; toCall: number
   heroStack: number; effStack?: number; opponents: number; inPosition: boolean
   aggression?: number; barrels?: number; bb?: number; villainTier?: VillainTier; aggressors?: number; cappedRange?: boolean; callPressure?: number; iters?: number; donkLead?: boolean; facingRaise?: boolean
+  /** First postflop bet, on the river, after the flop AND turn checked through (a delayed stab, not a value lead). */
+  delayedBet?: boolean
   notClosing?: boolean   // a LIVE player still acts behind hero (sandwich): can be raised behind + must beat TWO ranges → tighten marginal one-pair calls
   villainLoose?: boolean   // EXPLOIT: the relevant opponent is a loose-passive / calling-station type (tier-1 fish) → value bigger, bluff less
   villainHasInitiative?: boolean  // the last aggressor is an opponent who acts AFTER the hero → check to the raiser
@@ -544,7 +572,7 @@ export function getPostflopAdvice(input: {
   // is getting 10:1+. (The reverse-implied-odds margin is also dropped below.)
   const tinyBet = toCall > 0 && potOdds < 0.15
 
-  const eq = rangeEquity(hole, board, Math.max(1, opponents), aggression, input.iters ?? 1800, input.villainTier, input.aggressors, input.donkLead && !tinyBet, input.facingRaise && !tinyBet, input.pre)
+  const eq = rangeEquity(hole, board, Math.max(1, opponents), aggression, input.iters ?? 1800, input.villainTier, input.aggressors, input.donkLead && !tinyBet, input.facingRaise && !tinyBet, input.pre, !!input.delayedBet && !input.facingRaise)
   // Bot level of the opponent in front: an AMATEUR is the loose station (value bigger, never
   // bluff him, his bets are value), an EXPERT bluffs more (bluff-catch wider).
   const vLevel = input.villainLevel
@@ -569,7 +597,8 @@ export function getPostflopAdvice(input: {
   // full → don't restate equity/pot-odds here (that was the triple-repetition). No bet to
   // call (checked to us, no block) → keep the equity note.
   if (toCall <= 0) reasons.push(tt('cadv.equityReal', { eq: pct(eq), suffix: eqSuffix }))
-  if (cappedActive && toCall > 0) reasons.push(tt('cadv.capped'))
+  if (input.delayedBet && toCall > 0 && !input.facingRaise) reasons.push(tt('cadv.delayedRiver'))
+  else if (cappedActive && toCall > 0) reasons.push(tt('cadv.capped'))
   if (input.donkLead && !input.facingRaise && toCall > 0) reasons.push(tt('cadv.donkLead'))
   // Gate with !tinyBet so this "a raise means you're behind → fold" reason never shows
   // when the equity model DIDN'T crush (a min-raise at a great price → we still call).
@@ -960,11 +989,11 @@ export function getPostflopAdvice(input: {
         act = tt('cadv.fpReraiseSemi'); why = tt('cadv.fpWhySemi'); kind = 'reraise'
       } else if (effEq >= reqEq) {
         act = isOnePair ? tt('cadv.fpCallBluffcatch') : tt('cadv.fpCall')
-        why = tt('cadv.fpWhyCall', { eq: pct(eq), req: pct(reqEq) }); kind = 'call'
+        why = tt('cadv.fpWhyCall', { eq: pctVs(eq, reqEq)[0], req: pctVs(eq, reqEq)[1] }); kind = 'call'
       } else if (strongDraw && effEq >= reqEq - impliedBuf) {
         act = tt('cadv.fpCallDraw'); why = tt('cadv.fpWhyDraw', { eq: pct(eq), req: pct(reqEq) }); kind = 'call'
       } else {
-        act = tt('cadv.fpFold'); why = tt('cadv.fpWhyFold', { eq: pct(eq), req: pct(reqEq), big: s.allin || (s.frac as number) >= 1 ? tt('cadv.fpBigBet') : '' }); kind = 'fold'
+        act = tt('cadv.fpFold'); why = tt('cadv.fpWhyFold', { eq: pctVs(eq, reqEq)[0], req: pctVs(eq, reqEq)[1], big: s.allin || (s.frac as number) >= 1 ? tt('cadv.fpBigBet') : '' }); kind = 'fold'
       }
       return { label: s.label, reqEq, equation, action: act, why, kind }
     })

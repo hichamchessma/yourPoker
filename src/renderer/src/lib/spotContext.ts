@@ -170,7 +170,7 @@ export interface SpotContext {
   numAllIn: number; raiserBehindJam: boolean; jam: JamContext
   icmTighten: number
   aggression: number; barrels: number; aggressors: number; villainTier?: VillainTier
-  cappedRange: boolean; callPressure: number; donkLead: boolean; facingRaise: boolean
+  cappedRange: boolean; callPressure: number; donkLead: boolean; facingRaise: boolean; delayedBet: boolean
   villainLoose: boolean
   /** At least one live opponent is (probably) a recreational: known level 1, or — when the
    *  profiles are hidden and untagged — he limped this hand, started it on ≤25 BB, or limps
@@ -290,7 +290,12 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   })
   // DONK-LEAD: the bettor is not the preflop aggressor.
   const lastPostAggressor = postAggro.length ? postAggro[postAggro.length - 1].seatIdx : -1
-  const donkLead = toCall > 0 && lastRaiserSeat >= 0 && lastPostAggressor >= 0 && lastPostAggressor !== lastRaiserSeat
+  // DELAYED RIVER STAB: the first postflop bet comes on the river after the flop AND the
+  // turn were checked through — a capped / polarized range (slow-played value would have
+  // bet earlier), NOT a value-heavy lead, whoever raised preflop.
+  const delayedBet = toCall > 0 && phase === 'river' && postAggro.length === 1 && postAggro[0].phase === 'river'
+    && (['flop', 'turn'] as Phase[]).every(st => actions.some(a => a.seatIdx >= 0 && a.phase === st))
+  const donkLead = !delayedBet && toCall > 0 && lastRaiserSeat >= 0 && lastPostAggressor >= 0 && lastPostAggressor !== lastRaiserSeat
   // FACING A RAISE: ≥2 aggressive actions on this street.
   const curStreetAggro = actions.filter(a => a.phase === phase && (a.actionType === 'BET' || a.actionType === 'RAISE' || a.actionType === 'ALL-IN')).length
   const facingRaise = toCall > 0 && phase !== 'preflop' && curStreetAggro >= 2
@@ -345,7 +350,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     raiseToBB: bb > 0 ? currentBet / bb : 2.5, potOdds,
     heroBet: hero.bet, currentBet, minRaise, callersAfterRaise, limpers,
     numAllIn, raiserBehindJam, jam, icmTighten: s.icmTighten,
-    aggression, barrels, aggressors, villainTier, cappedRange, callPressure, donkLead, facingRaise,
+    aggression, barrels, aggressors, villainTier, cappedRange, callPressure, donkLead, facingRaise, delayedBet,
     villainLoose, likelyRecreational: recSeats.length > 0, recSeats, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
     villainRanges, oppOrder, iters: COACH_ITERS,
   }
@@ -417,7 +422,7 @@ export function coachPostflopAdvice(c: SpotContext, hole: Card[]): Advice {
     hole, board: c.board, pot: c.pot, toCall: c.toCall, heroStack: c.heroStack, effStack: c.effStack,
     opponents: c.opponents, inPosition: c.inPosition, aggression: c.aggression, barrels: c.barrels, bb: c.bb,
     villainTier: c.villainTier, villainLoose: c.villainLoose, aggressors: c.aggressors, cappedRange: c.cappedRange,
-    callPressure: c.callPressure, donkLead: c.donkLead, facingRaise: c.facingRaise, notClosing: c.notClosing,
+    callPressure: c.callPressure, donkLead: c.donkLead, facingRaise: c.facingRaise, delayedBet: c.delayedBet, notClosing: c.notClosing,
     villainHasInitiative: c.villainHasInitiative, villainLevel: c.villainLevel, pre: preRangesOf(c),
     likelyRecreational: c.likelyRecreational,
     iters: c.iters,
