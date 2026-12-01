@@ -124,7 +124,8 @@ et le moins coûteux à perdre. Les scores de perf, minuscules, sont synchronis�
 - **Mobile** : la table se joue dans les **deux orientations**. Paysage : `compactTable` pilote le scaling.
   Portrait (`portraitTable` = portrait et largeur < 768) : ovale vertical, sièges en U (`portraitSeatPos`), barre
   d'action « une main » (FOLD / CALL / RAISE + panneau de sizing), outils du dock dans un popover (⋮). Les setups
-  cash / MTT s'empilent en portrait ; seul le replay (`HandHistoryModal`) garde `RotateGate`.
+  cash / MTT s'empilent en portrait ; le replay (`HandHistoryModal`) a aussi son ovale vertical
+  (`replayPortraitPos`) + onglets Table / Journal. Plus aucun écran « tourne ton téléphone ».
   `globals.css` neutralise `backdrop-filter` sur pointeur grossier, fige `text-size-adjust` (iOS
   gonfle le texte en paysage) et gère les safe-areas (`.safe-pb` / `.safe-px`).
 

@@ -10,7 +10,6 @@ import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG } from './tableVisuals'
 import RangeHeatmap from './RangeHeatmap'
-import RotateGate from './RotateGate'
 import EquityReasoningBlock from './EquityReasoning'
 import { useDevice } from '../lib/useDevice'
 import { money, curSymbol, curIsSuffix } from '../lib/money'
@@ -44,10 +43,20 @@ const REPLAY_9MAX: { x: number; y: number }[] = [
   { x: 50, y: 82 }, { x: 25, y: 79 }, { x: 10, y: 60 }, { x: 12, y: 28 }, { x: 33, y: 12 },
   { x: 67, y: 12 }, { x: 88, y: 28 }, { x: 90, y: 60 }, { x: 75, y: 79 },
 ]
+// Portrait phone: hero bottom-centre, opponents on a U around the vertical felt
+// (left flank up, across the top, right flank down) — like the live portrait table.
+function replayPortraitPos(offset: number, n: number): { x: number; y: number } {
+  if (offset === 0) return { x: 50, y: 84 }
+  const u = ((offset - 0.5) / (n - 1)) * 8           // 0..3 left · 3..5 top · 5..8 right
+  if (u < 3) return { x: 14, y: 70 - (u / 3) * 52 }
+  if (u <= 5) return { x: Math.max(30, Math.min(70, 30 + (u - 3.5) * 40)), y: 9 }
+  return { x: 86, y: 18 + ((u - 5) / 3) * 52 }
+}
+
 // Bet chips: top seats UNDER their badge, side seats in toward the centre, the hero beside
 // his cards (above them they landed on the board on a short phone felt), bottom seats above.
-function replayBetOffset(x: number, y: number): { x: number; y: number } {
-  if (y < 22) return { x: 0, y: 17 }
+function replayBetOffset(x: number, y: number, short = false): { x: number; y: number } {
+  if (y < 22) return { x: 0, y: short ? 27 : 17 }          // short phone felt: % are fewer pixels
   if (y > 70 && Math.abs(x - 50) < 10) return { x: 13, y: -7 }
   if (y > 70) return { x: x < 40 ? 6 : x > 60 ? -6 : 0, y: -19 }
   return { x: x < 50 ? 12 : -12, y: 3 }
@@ -62,7 +71,9 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
   titleKey?: string           // override the panel title (e.g. the sim report)
 }) {
   const { t } = useTranslation()
-  const { isPhone } = useDevice()
+  const { isPhone, isPortrait, width: vw } = useDevice()
+  // Phone held upright: the felt stands on its end and the seats follow a U (no rotate gate).
+  const portrait = isPortrait && vw < 768
   // Phone: the table and the action log are two tabs (stacked, the felt had ~190px).
   const [phoneTab, setPhoneTab] = useState<'table' | 'log'>('table')
   const [selectedId, setSelectedId] = useState<number|null>(initialId ?? (records.length > 0 ? records[records.length-1].id : null))
@@ -102,7 +113,12 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlay, stepIdx, selectedId])
   // Clear the critique whenever we move to another step / hand.
-  useEffect(() => { setCritique(null) }, [stepIdx, selectedId])
+  // (judge() moves to the judged step first: that one move keeps its fresh verdict.)
+  const judgedStepRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (judgedStepRef.current === stepIdx) { judgedStepRef.current = null; return }
+    setCritique(null)
+  }, [stepIdx, selectedId])
 
   // Keyboard: ← step back, → step forward, Space = judge the current move,
   // Esc = close the replay. (stepIdx is in deps so the handler isn't stale.)
@@ -181,6 +197,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
     const offset = ((heroIdx >= 0 ? playerArrayIdx - heroIdx : playerArrayIdx) + n) % n
     // 9-max: fixed spots — the two seats on each flank sit at 28% / 60% (they used to
     // touch each other on the plain ellipse); hero bottom-centre.
+    if (portrait) return replayPortraitPos(offset, n)
     if (n === 9) return REPLAY_9MAX[offset]
     const angle = (offset / n) * 2 * Math.PI + Math.PI / 2
     return {
@@ -189,25 +206,46 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
     }
   }
 
+  // "Judge my move" targets a hero decision: the current step if it is one, else the next
+  // one (else the last before) — so the button is usable at any point of the replay.
+  const isHeroDecision = (i: number) => { const a = record.actions[i]; return !!a && a.seatIdx >= 0 && a.isHero && a.actionType !== 'SB' && a.actionType !== 'BB' }
+  const judgeIdx = (() => {
+    if (isHeroDecision(stepIdx)) return stepIdx
+    for (let i = stepIdx + 1; i < record.actions.length; i++) if (isHeroDecision(i)) return i
+    for (let i = stepIdx - 1; i >= 0; i--) if (isHeroDecision(i)) return i
+    return -1
+  })()
+  const judge = () => {
+    if (judgeIdx < 0) return
+    stopAuto(); setPhoneTab('table')
+    if (judgeIdx !== stepIdx) { judgedStepRef.current = judgeIdx; setStepIdx(judgeIdx) }
+    setCritique(critiqueHeroMove(record, judgeIdx))
+  }
+
   // Action log entries up to stepIdx
   const visibleActions = record.actions.slice(0, stepIdx + 1)
 
   return (
     <div className={`fixed inset-0 z-[110] flex items-center justify-center ${isPhone?'p-0':'p-3'}`} style={{background:'rgba(0,0,0,0.9)'}}>
-      <RotateGate onQuit={onClose} />
       <motion.div initial={{opacity:0,scale:0.94,y:16}} animate={{opacity:1,scale:1,y:0}}
         className={`w-full flex flex-col border border-white/10 overflow-hidden ${isPhone?'h-full rounded-none':'max-w-[1480px] h-[94vh] rounded-2xl'}`}
         style={{background:'#070d1a'}}>
 
         {/* Header */}
         <div ref={headerRef} className={`flex items-center justify-between border-b border-white/8 flex-shrink-0 ${isPhone ? 'px-3 py-1.5' : 'px-6 py-4'}`}>
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-bold text-white/70 uppercase tracking-widest">{t(titleKey ?? 'sess.handHistory')}</span>
-            <span className="text-sm text-[#c9a227] font-bold">{records.length} main{records.length>1?'s':''}</span>
+          <div className="flex items-center gap-3 min-w-0">
+            <span className={`font-bold text-white/70 uppercase tracking-widest truncate ${portrait ? 'text-[12px]' : 'text-sm'}`}>{t(titleKey ?? 'sess.handHistory')}</span>
+            {!portrait && <span className="text-sm text-[#c9a227] font-bold">{records.length} main{records.length>1?'s':''}</span>}
             {!isPhone && <span className="text-[10px] text-[#c9a227]/70 hidden md:inline">👁 survole un joueur → sa range</span>}
             <span className="text-[10px] text-white/30 hidden lg:inline">{t('sess.replayHint')}</span>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className={`flex items-center flex-shrink-0 ${isPhone ? 'gap-1.5' : 'gap-2.5'}`}>
+            {judgeIdx >= 0 && (
+              <button onClick={judge} title={t('sess.judgeMove')}
+                className={`flex items-center gap-1.5 rounded-xl border border-[#c9a227]/50 bg-[#c9a227]/10 text-[#e8c547] font-black uppercase tracking-widest transition-all hover:bg-[#c9a227]/20 ${isPhone ? 'min-h-[36px] px-2.5 text-[10px]' : 'px-3.5 py-2 text-[11px]'}`}>
+                👁 {t('sess.judgeMove')}
+              </button>
+            )}
             {/* Revive: re-create THIS exact spot as a playable sandbox. Opponents'
                 cards are re-drawn from the range their line implies at this step. */}
             {onRevive && (
@@ -215,7 +253,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 title={t('sess.reviveTip')}
                 className={`flex items-center gap-2 rounded-xl font-black uppercase tracking-[0.18em] transition-all hover:scale-[1.03] ${isPhone ? 'px-2.5 py-1.5 text-[10px]' : 'px-3.5 py-2 text-[11px]'}`}
                 style={{ background: 'linear-gradient(135deg,#a78bff,#6d4ed6,#3c2a72)', color: '#0a0716', boxShadow: '0 0 22px rgba(140,110,255,0.45)' }}>
-                ⚡ Revive situation
+                ⚡ {portrait ? 'Revive' : 'Revive situation'}
               </button>
             )}
             <button onClick={onClose}
@@ -231,8 +269,9 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
               `relative z-20` keeps it above any player badge that the table area
               positions near its edge, so every hand row stays clickable. */}
           <div className={`relative z-20 ${isPhone
-            ? 'flex-shrink-0 flex overflow-x-auto border-b border-white/8'
+            ? 'flex-shrink-0 flex items-stretch border-b border-white/8'
             : 'w-52 flex-shrink-0 border-r border-white/8 overflow-y-auto'}`}>
+            <div className={isPhone ? 'flex-1 min-w-0 flex overflow-x-auto' : 'contents'}>
             {[...records].reverse().map(r => {
               const profit = r.heroProfit
               return (
@@ -248,27 +287,23 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 </button>
               )
             })}
-          </div>
-
-          {/* Main content — table + action log side-by-side on desktop; two tabs on phone */}
-          <div className={`flex-1 min-w-0 min-h-0 ${isPhone?'flex flex-col':'flex'}`}>
-
-            {/* Title row (outside the felt) — on phone it carries the Table / Log tabs */}
+            </div>
             {isPhone && (
-              <div className="flex items-center gap-2 px-3 pt-1.5 flex-shrink-0">
-                <span className="text-[11px] font-bold text-white/50 uppercase tracking-widest whitespace-nowrap truncate">
-                  Main #{record.handNum} — {record.date.toLocaleDateString('fr')} {record.date.toLocaleTimeString('fr',{hour:'2-digit',minute:'2-digit'})}
-                </span>
-                <div className="ml-auto flex rounded-lg border border-white/10 overflow-hidden flex-shrink-0">
+              <div className="flex-shrink-0 flex items-center px-2 border-l border-white/8">
+                <div className="flex rounded-lg border border-white/10 overflow-hidden">
                   {(['table', 'log'] as const).map(tab => (
                     <button key={tab} onClick={() => setPhoneTab(tab)}
-                      className={`min-h-[36px] px-3 text-[11px] font-bold uppercase tracking-widest transition-colors ${phoneTab === tab ? 'bg-[#c9a227]/20 text-[#e8c547]' : 'text-white/45'}`}>
-                      {tab === 'table' ? t('sess.tabTable') : t('sess.actionLog')}
+                      className={`min-h-[36px] px-2.5 text-[10px] font-bold uppercase tracking-widest transition-colors whitespace-nowrap ${phoneTab === tab ? 'bg-[#c9a227]/20 text-[#e8c547]' : 'text-white/45'}`}>
+                      {tab === 'table' ? t('sess.tabTable') : t('sess.tabLog')}
                     </button>
                   ))}
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Main content — table + action log side-by-side on desktop; two tabs on phone */}
+          <div className={`flex-1 min-w-0 min-h-0 ${isPhone?'flex flex-col':'flex'}`}>
 
             {/* Mini table view */}
             <div className={`relative flex-1 min-h-0 flex-col min-w-0 ${isPhone ? (phoneTab === 'table' ? 'flex gap-1.5 px-2 pb-1.5 pt-1' : 'hidden') : 'flex gap-3 p-5'}`}>
@@ -279,11 +314,13 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
               )}
 
               {/* Table area */}
-              <div className="relative flex-1 min-h-0" style={{minHeight:isPhone?0:360}}>
+              <div className="relative flex-1 min-h-0" style={{minHeight:isPhone?0:360, containerType: portrait ? 'size' : undefined}}>
                 {/* Table SVG bg — decorative, never intercept pointer events. Fits BOTH
                     dimensions (it used to overflow a short phone box, under the title). */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-full h-full [&>svg]:h-full" style={{maxWidth:900,opacity:0.78}}>
+                  <div className="w-full h-full [&>svg]:h-full" style={portrait
+                    ? { width: '96cqh', height: '86cqw', flexShrink: 0, transform: 'rotate(90deg)', opacity: 0.78 }
+                    : {maxWidth:900,opacity:0.78}}>
                     <TableSVG/>
                   </div>
                 </div>
@@ -307,7 +344,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                         left: `${pos.x}%`,
                         top: `${pos.y}%`,
                         // folded seats shrink a bit so no block touches its neighbour
-                        transform: `translate(-50%, -50%) scale(${(isFolded ? 0.82 : 1) * (isPhone ? 0.78 : 1)})`,
+                        transform: `translate(-50%, -50%) scale(${(isFolded ? 0.82 : 1) * (!isPhone ? 1 : pl.isHero ? 0.92 : portrait ? 0.7 : 0.78)})`,
                         zIndex: 10,
                       }}
                       onMouseEnter={!isPhone && inHand ? (e) => { setHoverIdx(pl.idx); setHoverXY({ x: e.clientX, y: e.clientY }) } : undefined}
@@ -320,9 +357,9 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                             const card = pl.holeCards[ci as 0|1]
                             if (!card) return null
                             if (showCards && card) {
-                              return <PlayingCard key={ci} rank={card.rank} suit={card.suit as Suit} w={isPhone?34:54} h={isPhone?48:76}/>
+                              return <PlayingCard key={ci} rank={card.rank} suit={card.suit as Suit} w={isPhone?(pl.isHero?44:36):54} h={isPhone?(pl.isHero?62:50):76}/>
                             }
-                            return <FaceDown key={ci} w={isPhone?28:46} h={isPhone?40:64}/>
+                            return <FaceDown key={ci} w={isPhone?30:46} h={isPhone?42:64}/>
                           })}
                         </div>
                       )}
@@ -364,7 +401,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                   const amt = stepState.streetBets[pl.idx] ?? 0
                   if (amt <= 0) return null
                   const pos = getPlayerPos(i)
-                  const off = replayBetOffset(pos.x, pos.y)
+                  const off = replayBetOffset(pos.x, pos.y, isPhone && !portrait)
                   return (
                     <div key={`bet-${pl.idx}`} className="absolute pointer-events-none flex flex-col items-center gap-0.5"
                       style={{ left: `${pos.x + off.x}%`, top: `${pos.y + off.y}%`, transform: 'translate(-50%,-50%)', zIndex: 12 }}>
@@ -375,13 +412,13 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 })}
 
                 {/* Board cards */}
-                <div className="absolute left-1/2 -translate-x-1/2" style={{top:'47%',transform:'translate(-50%,-50%)'}}>
-                  <div className="flex gap-1.5 items-center">
+                <div className="absolute left-1/2 -translate-x-1/2" style={{top: portrait ? '45%' : isPhone ? '44%' : '47%',transform:'translate(-50%,-50%)'}}>
+                  <div className={`flex items-center ${isPhone ? 'gap-1' : 'gap-1.5'}`}>
                     {stepState.board.map((card, i) => (
                       <div key={i}>
                         {card
-                          ? <PlayingCard rank={card.rank} suit={card.suit as Suit} w={isPhone?32:48} h={isPhone?45:68}/>
-                          : <EmptySlot w={isPhone?32:48} h={isPhone?45:68}/>}
+                          ? <PlayingCard rank={card.rank} suit={card.suit as Suit} w={isPhone?44:48} h={isPhone?62:68}/>
+                          : <EmptySlot w={isPhone?44:48} h={isPhone?62:68}/>}
                       </div>
                     ))}
                   </div>
@@ -390,7 +427,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 {/* Pot — hidden once the hand ends (the chips sweep to the winner instead).
                     Centred on the felt just ABOVE the board: never on the hero's cards. */}
                 {!isEnd && (
-                  <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-[13] ${isPhone ? 'top-[30%]' : 'top-[32%]'}`}>
+                  <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-[13] ${portrait ? 'top-[34%]' : isPhone ? 'top-[22%]' : 'top-[32%]'}`}>
                     <div className={`flex items-center gap-2 bg-black/65 border border-[#c9a227]/30 rounded-lg ${isPhone ? 'px-2.5 py-0.5' : 'px-4 py-1.5'}`}>
                       <span className="text-[11px] text-white/45 uppercase tracking-wide">Pot</span>
                       <span className={`${isPhone ? 'text-[13px]' : 'text-base'} font-bold text-[#c9a227] font-mono`}>{money(stepState.pot)}</span>
@@ -493,14 +530,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
               {(() => {
                 const a = record.actions[stepIdx]
                 if (!a || a.seatIdx < 0 || !a.isHero || a.actionType === 'SB' || a.actionType === 'BB') return null
-                if (!critique) {
-                  return (
-                    <button onClick={() => { stopAuto(); setCritique(critiqueHeroMove(record, stepIdx)) }}
-                      className={`absolute top-1 ${isPhone ? 'left-1' : 'right-1'} z-30 flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#c9a227]/45 bg-[#070d1a]/90 backdrop-blur text-[#c9a227] font-bold text-[11px] uppercase tracking-widest hover:bg-[#c9a227]/20 transition-all shadow-xl shadow-black/50`}>
-                      👁 {t('sess.judgeMove')}
-                    </button>
-                  )
-                }
+                if (!critique) return null   // the trigger lives in the header (👁 Juge mon coup)
                 const vc = critique.verdict === 'good' ? '#34d399' : critique.verdict === 'mistake' ? '#f87171' : '#e8c547'
                 return (
                   <div className="absolute inset-0 z-40 flex items-center justify-center p-3" onClick={() => setCritique(null)}>
