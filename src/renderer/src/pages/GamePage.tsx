@@ -345,8 +345,9 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
       {/* Hole cards — hovering here shows the RANGE (not the bet panel). Only the
           cards are dimmed when folded; name & stack stay readable. Height is RESERVED
           permanently (always 80) so the profile zone never shifts up/down during the
-          deal — only the cards themselves animate (fly in). */}
-      <div className={`flex justify-center relative mb-0.5 transition-all duration-500 ${seat.isFolded?'opacity-20 grayscale':''}`}
+          deal — only the cards themselves animate (fly in). The cards sit at the BOTTOM of
+          that space, against the panel (face-down cards are shorter than the 80px). */}
+      <div className={`flex justify-center items-end relative mb-0.5 transition-all duration-500 ${seat.isFolded?'opacity-20 grayscale':''}`}
         style={{height:80,overflow:'visible',minWidth:80}}
         onMouseEnter={onHoverCards ? (e) => onHoverCards(true, e) : undefined}
         onMouseLeave={onHoverCards ? () => onHoverCards(false) : undefined}
@@ -853,6 +854,8 @@ export default function GamePage(): JSX.Element {
     // floating action bar — but keep it close to aligned with the other seats (the bar
     // sits at the very bottom edge, so a small lift is enough).
     if (offset === 0) y -= compactTable ? 11 : 6
+    // Short phone felt: the top seats sit up on the rim, right under their cards.
+    if (compactTable && y < 20) y -= 2
     return { left: `${x}%`, top: `${y}%`, transform: 'translate(-50%,-50%)' }
   }
 

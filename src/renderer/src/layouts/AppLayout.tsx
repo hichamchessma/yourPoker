@@ -1,8 +1,24 @@
 import { Outlet, useLocation } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import Sidebar from '../components/layout/Sidebar'
 import TopBar from '../components/layout/TopBar'
 import { useDevice } from '../lib/useDevice'
+
+// The lazy pages suspend INSIDE the layout: with the boundary above it (around <Routes>),
+// opening a not-yet-loaded page hid the whole layout mid-transition — the phone drawer's
+// exit animation never finished on the hidden tree, so it stayed frozen open over the new
+// page (backdrop + the old "Home" highlight).
+function Page(): JSX.Element {
+  return (
+    <Suspense fallback={
+      <div className="flex h-full w-full items-center justify-center bg-poker-darker">
+        <div className="w-8 h-8 border-2 border-poker-teal border-t-transparent rounded-full animate-spin" />
+      </div>
+    }>
+      <Outlet />
+    </Suspense>
+  )
+}
 
 export default function AppLayout(): JSX.Element {
   const path = useLocation().pathname
@@ -21,7 +37,7 @@ export default function AppLayout(): JSX.Element {
       <div className="flex h-dvh w-screen overflow-hidden bg-poker-darker">
         <Sidebar autoHide />
         <main className="flex-1 flex flex-col overflow-hidden">
-          <div className="flex-1 overflow-hidden"><Outlet /></div>
+          <div className="flex-1 overflow-hidden"><Page /></div>
         </main>
       </div>
     )
@@ -31,7 +47,7 @@ export default function AppLayout(): JSX.Element {
     return (
       <div className="flex flex-col h-dvh w-screen overflow-hidden bg-poker-darker">
         <TopBar onMenu={() => setDrawerOpen(true)} />
-        <div className="flex-1 overflow-hidden"><Outlet /></div>
+        <div className="flex-1 overflow-hidden"><Page /></div>
         <Sidebar drawer drawerOpen={drawerOpen} onCloseDrawer={() => setDrawerOpen(false)} />
       </div>
     )
@@ -43,7 +59,7 @@ export default function AppLayout(): JSX.Element {
       <Sidebar />
       <main className="flex-1 flex flex-col overflow-hidden">
         <TopBar />
-        <div className="flex-1 overflow-hidden"><Outlet /></div>
+        <div className="flex-1 overflow-hidden"><Page /></div>
       </main>
     </div>
   )

@@ -83,8 +83,9 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
   const [pendingNav, setPendingNav] = useState<string | null>(null)
   const go = (path: string): void => {
     if (activeFormat && currentPath === '/game' && path !== '/game') setPendingNav(path)
-    else { navigate(path); onCloseDrawer?.(); setRevealed(false) }
+    else { onCloseDrawer?.(); setRevealed(false); navigate(path) }
   }
+  useEffect(() => { onCloseDrawer?.(); setRevealed(false) }, [currentPath]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Mascot pointer ──────────────────────────────────────────────────────
   // A little runner that parks beside the *selected* menu item and dashes to
@@ -308,32 +309,15 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
     </div>
   )
 
-  // Phone: off-canvas drawer with a dimmed backdrop, slides in from the left.
+  // Phone: off-canvas drawer with a dimmed backdrop, slides in from the left. Always
+  // mounted and driven by CSS (transform / opacity / visibility): an AnimatePresence exit
+  // could stay stuck and freeze the drawer open over the new page, showing a stale
+  // "Home" highlight. Mounted, its active item always follows the real route.
   if (drawer) {
     return (
       <>
         {leaveModal}
-        <AnimatePresence>
-          {drawerOpen && (
-            <>
-              <motion.div
-                key="drawer-backdrop"
-                className="fixed inset-0 z-[90]"
-                style={{ background: 'rgba(0,0,0,0.6)' }}
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                onClick={onCloseDrawer}
-              />
-              <motion.div
-                key="drawer-panel"
-                className="fixed left-0 top-0 bottom-0 z-[100] shadow-2xl shadow-black/60"
-                initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
-                transition={{ type: 'tween', duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              >
-                {content}
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+        <SlideDrawer open={drawerOpen} onClose={() => onCloseDrawer?.()}>{content}</SlideDrawer>
       </>
     )
   }
@@ -348,19 +332,7 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
     return (
       <>
         {leaveModal}
-        <AnimatePresence>
-          {revealed && (
-            <>
-              <motion.div key="bg" className="fixed inset-0 z-[90]" style={{ background: 'rgba(0,0,0,0.6)' }}
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setRevealed(false)} />
-              <motion.div key="panel" className="fixed left-0 top-0 bottom-0 z-[100] shadow-2xl shadow-black/60"
-                initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
-                transition={{ type: 'tween', duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>
-                {content}
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+        <SlideDrawer open={revealed} onClose={() => setRevealed(false)}>{content}</SlideDrawer>
       </>
     )
   }
@@ -397,6 +369,23 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
         )}
         {content}
       </motion.div>
+    </>
+  )
+}
+
+// The phone menu drawer: backdrop + panel sliding in from the left, pure CSS transitions.
+// Closed, it's invisible (visibility flips at the END of the slide) and click-through.
+function SlideDrawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }): JSX.Element {
+  return (
+    <>
+      <div aria-hidden onClick={onClose}
+        className={`fixed inset-0 z-[90] transition-[opacity,visibility] duration-300 ${open ? 'opacity-100 visible' : 'opacity-0 invisible pointer-events-none'}`}
+        style={{ background: 'rgba(0,0,0,0.6)' }} />
+      <div aria-hidden={!open}
+        className={`fixed left-0 top-0 bottom-0 z-[100] shadow-2xl shadow-black/60 transition-[transform,visibility] duration-300 ${open ? 'translate-x-0 visible' : '-translate-x-full invisible'}`}
+        style={{ transitionTimingFunction: 'cubic-bezier(0.22,1,0.36,1)' }}>
+        {children}
+      </div>
     </>
   )
 }
