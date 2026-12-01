@@ -31,7 +31,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
-| **Coach** (145) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river) | `npm run bench:coach` |
+| **Coach** (162) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode EXPLOIT** (profiler + déviations + parité) | `npm run bench:coach` |
 | **Moteur** (118) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`), **bots préflop : AK/QQ+ jamais foldés vs 3-bet/4-bet tapis (≤ 120 BB) + call-off à la cote du pot** | `npm run bench:engine` |
 
 Un banc échoué **sort en code 1** et liste les invariants cassés. Les assertions utilisent des mains
@@ -79,6 +79,11 @@ franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Mon
   mémoïsée par board), `hasStrongDraw`, `preflopProbs`, `POS_BONUS`. Les bots live, les bots de
   simulation et les ranges affichées importent TOUS d'ici — ces fonctions ont déjà divergé une fois
   (tirage couleur fantôme, brelan du board compté comme value) : **ne les redéfinis jamais ailleurs**.
+- **`src/renderer/src/lib/playerProfiler.ts`** — mode **EXPLOIT** : stats de session par siège (VPIP / PFR / limp /
+  fold-to-c-bet / WTSD) + prior par niveau → archétype STATION / NIT / REG / MANIAC. Le snapshot porte les lectures
+  (`exploit`), `spotContext` en tire `exploitPre` (déviations préflop, `exploitPreflop`) / `exploitPost` (cible
+  postflop → règles dans `getPostflopAdvice`). Le mode et les profils sont figés sur chaque main (`coachMode`,
+  `exploitProfiles`) → « Juge mon coup » raisonne pareil. Bascule `GTO | EXPLOIT` dans `fxStore`.
 - **`src/renderer/src/lib/simEngine.ts`** — moteur de SIMULATION séparé (Monte-Carlo équité/tournois),
   pur lui aussi. À ne pas confondre avec le moteur live (GamePage/pokerEngine).
 - **`src/renderer/src/components/RangeAssistant.tsx`** — le panneau coach (onglets Range / 🧠 histoire).

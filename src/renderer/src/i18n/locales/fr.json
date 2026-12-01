@@ -1462,5 +1462,27 @@
     "wins": "{{name}} gagne — {{hand}}",
     "skip": "Passer",
     "toggle": "Animations All-In cinématiques : {{state}}"
+  },
+  "exploit": {
+    "exploit": "EXPLOIT",
+    "switchTip": "Stratégie du coach : GTO (théorique) ou EXPLOIT (s'adapte au profil réel de chaque adversaire)",
+    "tag_station": "STATION",
+    "tag_nit": "NIT",
+    "tag_reg": "REG",
+    "tag_maniac": "MANIAC",
+    "stationValue": "Exploit vs {{name}} [{{tag}}] : il paie trop → je value plus gros ({{pct}} du pot) avec ma top paire / bonne 2e paire.",
+    "stationNoBluff": "Exploit vs {{name}} [{{tag}}] : il paie tout → zéro bluff pur, je checke et je garde mes jetons pour la value.",
+    "nitCbet": "Exploit vs {{name}} [{{tag}}] : fit-or-fold → c-bet 30 % du pot avec quasi toute ma range sur ce flop sec.",
+    "nitFold": "Exploit vs {{name}} [{{tag}}] : un nit qui relance à la turn / river a presque toujours la main → je sur-folde.",
+    "maniacCatch": "Exploit vs {{name}} [{{tag}}] : il bluffe énormément → je paie avec ma paire (bluff-catch) sans relancer, pour garder ses bluffs dans le pot.",
+    "maniacCheck": "Exploit vs {{name}} [{{tag}}] : je checke pour le laisser bluffer — plan check-call avec ma paire.",
+    "regOverbet": "Exploit vs {{name}} [{{tag}}] : sa range est plafonnée après son check-back → overbet {{pct}} du pot avec ma value.",
+    "regXR": "Exploit vs {{name}} [{{tag}}] : il c-bet beaucoup → check-raise semi-bluff avec mon tirage sur ce flop connecté.",
+    "noDeviation": "Exploit vs {{name}} [{{tag}}] : pas de déviation rentable ici — la ligne standard reste la bonne.",
+    "preIsoStation": "Exploit vs {{name}} [{{tag}}] : j'isole ses limps plus cher (4,5 BB + 1 BB par limper) avec une range mergée (ATo+, KJo+, QJs, 77+).",
+    "preStealNit": "Exploit vs {{name}} [{{tag}}] : blindes serrées → je vole plus large (A2s–A9s, K9s+, QTs+, connecteurs assortis).",
+    "preThreeBetNit": "Exploit vs {{name}} [{{tag}}] : il ouvre serré et folde trop aux 3-bets → 3-bet light en position (A2s–A9s, K9s+, QTs+, connecteurs assortis).",
+    "preFoldVsNit3bet": "Exploit vs {{name}} [{{tag}}] : le 3-bet d'un nit, c'est QQ+/AK → je folde AJo, KQo et TT hors de position.",
+    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}] : il 3-bet énormément derrière → je resserre mon open (pas d'offsuit faibles ni de petits gappers)."
   }
 }

@@ -11,6 +11,7 @@ import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity, pctVs } from
 import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
 import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
+import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
@@ -573,6 +574,70 @@ console.log('Q. Top paire multiway (flop dynamique / river après check-check):'
   t(advAt('Qd9c', B, 'flop').action === 'CHECK', '2e paire (Q9) multiway → check passif conservé')
   t(advAt('Ad3c', B, 'flop').action === 'CHECK', 'top paire kicker faible (A3) → pas de c-bet forcé multiway')
   t(advAt('Ad9d', 'Qs Ah 2h Ks 8h', 'river').action === 'CHECK', 'river qui complète la couleur (3e cœur) → pas de value bet automatique')
+}
+
+// ════ R. MODE EXPLOIT : PROFILER + DÉVIATIONS DU COACH ════
+console.log('R. Mode EXPLOIT (profiler + déviations):')
+{
+  // ── profiler : priors par niveau, classement, comptage d'une main ──
+  t(profileOf(undefined, 1).tag === 'station' && profileOf(undefined, 2).tag === 'reg' && profileOf(undefined, 3).tag === 'reg',
+    'priors : Amateur → STATION, Pro / Expert → REG (avant toute main observée)')
+  t(profileOf({ ...emptyCounts(), hands: 40, vpip: 5, pfr: 4 }, 2).tag === 'nit', '40 mains à 12 % VPIP → NIT (le prior s’efface)')
+  t(profileOf({ ...emptyCounts(), hands: 40, vpip: 20, pfr: 16 }, 2).tag === 'maniac', '40 mains à 50 % VPIP / 40 % PFR → MANIAC')
+  t(classify(0.4, 0.06, 0.25) === 'station' && classify(0.22, 0.17, 0.02) === 'reg', 'classement : loose-passif → STATION, TAG → REG')
+  const counts: Record<string, any> = {}
+  const pl = (idx: number, isHero = false, foldedAtEnd = false) => ({ idx, isHero, dealt: true, foldedAtEnd })
+  const ac0 = (seatIdx: number, actionType: string, amount: number, phase = 'preflop') => ({ phase, seatIdx, name: '', isHero: seatIdx === 0, actionType, amount, potAfter: 0 })
+  // seat 1 limpe, seat 2 relance, seat 1 paie ; flop : c-bet du seat 2, le seat 1 folde.
+  accumulateHand(counts, i => 's' + i, [pl(0, true, true), pl(1, false, true), pl(2)], [
+    ac0(1, 'CALL', 100), ac0(2, 'RAISE', 400), ac0(0, 'FOLD', 0), ac0(1, 'CALL', 400),
+    { phase: 'flop', seatIdx: -1, name: '', isHero: false, actionType: 'FLOP', amount: 0, potAfter: 0 }, ac0(2, 'BET', 300, 'flop'), ac0(1, 'FOLD', 0, 'flop')] as any, 100)
+  t(counts.s1.limp === 1 && counts.s1.vpip === 1 && counts.s1.pfr === 0 && counts.s1.cbetFaced === 1 && counts.s1.cbetFolded === 1,
+    'une main comptée : limp + VPIP, c-bet affronté puis foldé (seat 1)')
+  t(counts.s2.pfr === 1 && counts.s2.vpip === 1 && !counts.s0, 'le relanceur compte en PFR ; le héros n’est jamais profilé')
+
+  // ── déviations postflop (même spot, GTO vs EXPLOIT) ──
+  const AX = (hole: string, board: string, o: any = {}) => getPostflopAdvice({ hole: H(hole), board: BD(board), pot: 1000, toCall: o.toCall ?? 0, heroStack: 9000, effStack: 9000,
+    opponents: 1, inPosition: o.ip ?? true, aggression: o.aggr ?? (o.toCall ? 0.5 : 0), barrels: o.toCall ? 1 : 0, bb: 50, cappedRange: o.capped, facingRaise: o.raise,
+    heroPFR: o.pfr, exploit: o.ex ? { tag: o.ex, name: 'Salma' } : undefined } as any)
+  const g1 = AX('AdKc', 'Kh 7c 2d'), e1 = AX('AdKc', 'Kh 7c 2d', { ex: 'station' })
+  console.log(`   top paire vs STATION : GTO ${g1.action} ${bf(g1).toFixed(2)} → EXPLOIT ${e1.action} ${bf(e1).toFixed(2)} · « ${e1.exploit?.note.slice(0, 60)}… »`)
+  t(e1.action === 'BET' && bf(e1) >= 0.75 && bf(e1) > bf(g1), 'vs STATION : top paire misée plus gros (75-100 % pot)')
+  t(!!e1.exploit?.deviated && e1.reasons[0] === e1.exploit.note && !g1.exploit, 'la note « Exploit vs Salma [STATION] » mène les raisons ; rien en GTO')
+  t(AX('Ad7s', 'Kh 7c 2d').action === 'CHECK' && AX('Ad7s', 'Kh 7c 2d', { ex: 'station' }).action === 'BET', 'vs STATION : bonne 2e paire value-bet (GTO checke)')
+  t(AX('QsJd', 'Kh 7c 2d', { pfr: true }).action === 'CHECK' && bf(AX('QsJd', 'Kh 7c 2d', { pfr: true, ex: 'nit' })) === 0.3, 'vs NIT : c-bet 30 % avec de l’air sur flop sec (GTO checke)')
+  t(AX('AdKc', 'Kh 7c 2d 5s', { toCall: 300, raise: true, aggr: 0.4 }).action === 'CALL' && AX('AdKc', 'Kh 7c 2d 5s', { toCall: 300, raise: true, aggr: 0.4, ex: 'nit' }).action === 'FOLD',
+    'vs NIT : top paire face à une relance turn → over-fold (GTO paie)')
+  t(AX('Ad9s', 'Kh 7c 2d 5s 9h', { toCall: 700, aggr: 0.7 }).action === 'FOLD' && AX('Ad9s', 'Kh 7c 2d 5s 9h', { toCall: 700, aggr: 0.7, ex: 'maniac' }).action === 'CALL',
+    'vs MANIAC : 2e paire bluff-catch la mise river (GTO folde)')
+  t(bf(AX('KsQs', 'Kd Qh 4c 8s', { capped: true })) < 1 && bf(AX('KsQs', 'Kd Qh 4c 8s', { capped: true, ex: 'reg' })) === 1.2, 'vs REG plafonné après check-back : overbet 120 % à la turn')
+  t(AX('9s8s', 'Ts 7s 2h', { toCall: 400, ip: false }).action === 'CALL' && AX('9s8s', 'Ts 7s 2h', { toCall: 400, ip: false, ex: 'reg' }).action === 'RAISE',
+    'vs REG : check-raise semi-bluff du gros tirage sur flop connecté (GTO paie)')
+
+  // ── déviations préflop (contexte complet) + parité live ⇄ replay ──
+  const P = (idx: number, pos: string, isHero: boolean, hole: string) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 10000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number) => ({ phase: 'preflop', seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  const R = (tag: string) => ({ tag, name: 'V', vpip: 0.4, pfr: 0.08 })
+  const rec = (players: any[], actions: any[], ex?: any) => ({ id: 60, handNum: 1, date: new Date(), sb: 50, bb: 100, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: [null, null, null, null, null], players, actions, coachMode: ex ? 'exploit' : 'gto', exploitProfiles: ex }) as any
+  const isoP = [P(0, 'BTN', true, 'AsTd'), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, '9h8h'), P(3, 'UTG', false, 'QhTd')]
+  const isoA = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(3, 'CALL', 100, 250), ac(0, 'RAISE', 600, 850)]
+  const isoEx = { 1: R('reg'), 2: R('reg'), 3: R('station') }
+  const cG = buildSpotContext(snapshotFromRecord(rec(isoP, isoA), 4)!)!, cE = buildSpotContext(snapshotFromRecord(rec(isoP, isoA, isoEx), 4)!)!
+  t(cE.exploitPre?.kind === 'isoStation' && coachPreflopSize(cE, 'raise').to > coachPreflopSize(cG, 'raise').to, 'iso vs limper STATION : plus cher (4,5 BB + 1/limper) et range mergée')
+  const f3P = [P(0, 'UTG', true, 'TsTd'), P(1, 'BTN', false, '7d2s'), P(2, 'SB', false, '9h8h'), P(3, 'BB', false, 'QhTd')]
+  const f3A = [ac(2, 'SB', 50, 50), ac(3, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(0, 'RAISE', 250, 400), ac(1, 'RAISE', 800, 1200), ac(2, 'FOLD', 0, 1200), ac(3, 'FOLD', 0, 1200), ac(0, 'CALL', 800, 1750)]
+  const m3G = coachPreflopMap(buildSpotContext(snapshotFromRecord(rec(f3P, f3A), 7)!)!), m3E = coachPreflopMap(buildSpotContext(snapshotFromRecord(rec(f3P, f3A, { 1: R('nit'), 2: R('reg'), 3: R('reg') }), 7)!)!)
+  t(m3G.get('TT') === 'call' && m3E.get('TT') === 'fold' && m3E.get('QQ') === m3G.get('QQ'), 'vs 3-bet d’un NIT hors de position : TT folde (GTO paie), QQ+ inchangé')
+  const seat = (idx: number, pos: string, isHero: boolean, hole: string, stack: number, bet: number) =>
+    ({ idx, position: pos, isHero, level: 2, seatType: isHero ? 'human' : 'bot', isSittingOut: false, isEliminated: false, holeCards: H(hole), isFolded: false, isAllIn: false, stack, bet })
+  const liveE = buildSpotContext(liveSnapshot({
+    seats: [seat(0, 'BTN', true, 'AsTd', 10000, 0), seat(1, 'SB', false, '7d2s', 9950, 50), seat(2, 'BB', false, '9h8h', 9900, 100), seat(3, 'UTG', false, 'QhTd', 9900, 100)],
+    dealerIdx: 0, phase: 'preflop', community: [null, null, null, null, null], pot: 250, currentBet: 100, bb: 100,
+    actions: isoA.slice(0, 4), icmTighten: 1, exploit: isoEx,
+  } as any))!
+  t(JSON.stringify(liveE) === JSON.stringify(cE), 'PARITÉ exploit : contexte live = contexte rejoué (« Juge mon coup » lit les profils de la main)')
 }
 
 console.log('\n' + '═'.repeat(52))

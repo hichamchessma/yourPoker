@@ -5,8 +5,8 @@ import {
   GRID_RANKS, handKeyFromCards, cellKey, FIVE_BET_LABEL,
   ACTION_LABEL, SCENARIO_LABEL, type Scenario, type RangeAction,
 } from '../lib/preflopRanges'
-import { buildEquityReasoning, buildPreflopStory, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
-import { coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, type SpotContext, type CoachSize } from '../lib/spotContext'
+import { buildEquityReasoning, buildPreflopStory, EXPLOIT_TAG_KEY, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
+import { coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, type SpotContext, type CoachSize, type ExploitPreKind } from '../lib/spotContext'
 import { useIsPro } from '../lib/entitlements'
 import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
@@ -44,6 +44,14 @@ interface UnifiedAdvice {
   outs?: OutCard[]
   /** Exact recommended amount, in the table currency + BB ("à 750 DH (15 BB)"). */
   amountText?: string
+  /** EXPLOIT mode: the exploited opponent and the deviation (themes the coach bubble). */
+  exploit?: ExploitInfo
+}
+interface ExploitInfo { tag: string; name: string; note: string }
+// EXPLOIT preflop deviations → their explanation (literal keys for the i18n linter).
+const EXPLOIT_PRE_KEY: Record<ExploitPreKind, string> = {
+  isoStation: 'exploit.preIsoStation', stealNit: 'exploit.preStealNit', threeBetNit: 'exploit.preThreeBetNit',
+  foldVsNit3bet: 'exploit.preFoldVsNit3bet', tightVsManiac: 'exploit.preTightVsManiac',
 }
 
 export default function RangeAssistant({
@@ -157,6 +165,9 @@ export default function RangeAssistant({
         reasons.push(t('padv.closing', { eq: pct(equity), odds: pct(potOddsPre) }))
       if (icmPressure > 0.3)
         reasons.push(t('padv.icm', { n: Math.round(icmPressure * 100) }))
+      const ex = spot.exploitPre
+      const exploit = ex ? { tag: t(EXPLOIT_TAG_KEY[ex.tag]), name: ex.name, note: t(EXPLOIT_PRE_KEY[ex.kind], { name: ex.name, tag: t(EXPLOIT_TAG_KEY[ex.tag]) }) } : undefined
+      if (exploit) reasons.unshift(exploit.note)
       const story = heroKey ? buildPreflopStory({
         position, scenario: vsJam ? 'vsJam' : (scenario as string), heroKey, chart, eq: equity,
         raiseToBB, vsJam, effBB, inPosition, reshove, heroRaised: heroOpened,
@@ -166,14 +177,15 @@ export default function RangeAssistant({
           : reshove ? t('padv.reshoveAction') : fiveBet && chart === '4bet' ? FIVE_BET_LABEL
           : chart === '3bet' && scenario === 'squeeze' ? '3-BET / SQUEEZE' : ACTION_LABEL[chart],
         amountText: amountOf(pfSize), color: ACTION_COLOR[chart].bg, sizingText,
-        equity, potOdds, madeHand: heroKey ?? '—', draws: [], strongDraw: false, reasons, story,
+        equity, potOdds, madeHand: heroKey ?? '—', draws: [], strongDraw: false, reasons, story, exploit,
         confidence: chart === 'fold' && equity < 0.35 ? 'haute' : (chart === 'raise' || chart === '3bet') && equity > 0.55 ? 'haute' : 'moyenne',
       }
     }
     if (board.length < 3) return null
     const a = coachPostflopAdvice(spot, [card1, card2])
     const pSize = coachPostflopSize(spot, a)
-    return { amountText: amountOf(pSize), actionText: pSize.move === 'allin' ? 'ALL-IN' : a.action, color: ADVICE_COLOR[a.action], sizingText: a.sizingText, equity: a.equity, potOdds: a.potOdds, madeHand: a.madeHand, draws: a.draws, strongDraw: a.strongDraw, reasons: a.reasons, confidence: a.confidence, facePlan: a.facePlan, proPlan: a.proPlan, story: a.story, outs: a.outs }
+    return { amountText: amountOf(pSize), actionText: pSize.move === 'allin' ? 'ALL-IN' : a.action, color: ADVICE_COLOR[a.action], sizingText: a.sizingText, equity: a.equity, potOdds: a.potOdds, madeHand: a.madeHand, draws: a.draws, strongDraw: a.strongDraw, reasons: a.reasons, confidence: a.confidence, facePlan: a.facePlan, proPlan: a.proPlan, story: a.story, outs: a.outs,
+      exploit: a.exploit ? { tag: t(EXPLOIT_TAG_KEY[a.exploit.tag as keyof typeof EXPLOIT_TAG_KEY]), name: a.exploit.name, note: a.exploit.note } : undefined }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // i18n.language: the reasons/sizing/madeHand are built with t() INSIDE this memo,
     // so they must rebuild when the language changes (otherwise the coach panel stays
@@ -296,7 +308,7 @@ export default function RangeAssistant({
               {!isPreflop && advice.proPlan && <ProPlanBand plan={advice.proPlan} isPro={isPro} />}
               {/* Non-embedded (trainer) shows the story inline; in-game it lives in the intro view */}
               {!embedded && !!advice.story?.length && (
-                <div className="mb-4"><StoryHero action={advice.actionText} color={advice.color} hand={heroKey} sizing={advice.sizingText} story={advice.story} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} /></div>
+                <div className="mb-4"><StoryHero action={advice.actionText} color={advice.color} hand={heroKey} sizing={advice.sizingText} story={advice.story} exploit={advice.exploit} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} /></div>
               )}
 
               {/* Equity / pot odds */}
@@ -456,7 +468,7 @@ export default function RangeAssistant({
         )}
         {advice?.story?.length
           ? <StoryHero action={advice.actionText} color={advice.color} hand={heroKey} sizing={advice.sizingText}
-              amount={advice.amountText} story={advice.story} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} />
+              amount={advice.amountText} story={advice.story} exploit={advice.exploit} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} />
           : <p className="text-white/50 text-sm py-10 text-center rounded-2xl border border-white/10" style={{ background: '#070d1a' }}>{t('coach.waitFlop')}</p>}
         </div>
       </motion.div>
@@ -553,12 +565,16 @@ function RangeGrid({ rangeMap, heroKey, legend, isReshove, fiveBet, compact }: {
 // "In a pro's head" — a comic-style bubble: the coach avatar reasoning out loud into a
 // thought cloud that LEADS with the recommended action (highlighted) and then explains it,
 // beats revealing with a stagger. This floats on its own, outside the analysis panel.
-function StoryHero({ action, color, hand, sizing, amount, story, sig }: {
+function StoryHero({ action, color, hand, sizing, amount, story, sig, exploit }: {
   action: string; color: string; hand?: string | null; sizing?: string; amount?: string; story: string[]; sig: string
+  /** EXPLOIT mode: amber / emerald theme + the exploited target leads the bubble. */
+  exploit?: ExploitInfo
 }) {
   const { t } = useTranslation()
   // Opaque cloud so the bubble READS clearly against any (dark/blurred) table background.
-  const cloud = { borderColor: 'rgba(167,139,255,0.6)', background: 'rgb(36,26,82)' }
+  const cloud = exploit
+    ? { borderColor: 'rgba(245,158,11,0.65)', background: 'rgb(40,30,8)' }
+    : { borderColor: 'rgba(167,139,255,0.6)', background: 'rgb(36,26,82)' }
   const puffs = [{ s: 6, l: -20, b: -2, d: 0.18 }, { s: 9, l: -13, b: 7, d: 0.30 }, { s: 13, l: -6, b: 18, d: 0.42 }]
   // FOLD's chart colour is a near-black grey (#1a2230) / dark brick (#c0392b) → invisible on
   // the dark pill. Use a bright readable tone for the highlighted action instead.
@@ -567,7 +583,7 @@ function StoryHero({ action, color, hand, sizing, amount, story, sig }: {
     <div key={`story-${sig}`} className="flex gap-3 items-end">
       {/* Coach avatar — the pro, mid-thought */}
       <motion.div className="relative shrink-0 w-[56px] h-[56px] rounded-full overflow-hidden border-2"
-        style={{ borderColor: '#a78bfa', boxShadow: '0 0 16px rgba(167,139,255,0.55)' }}
+        style={exploit ? { borderColor: '#f59e0b', boxShadow: '0 0 16px rgba(245,158,11,0.55)' } : { borderColor: '#a78bfa', boxShadow: '0 0 16px rgba(167,139,255,0.55)' }}
         initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.3 }}>
         <img src="/assets/player-avatar.webp" alt="coach" draggable={false} className="w-full h-full object-cover" />
       </motion.div>
@@ -581,9 +597,20 @@ function StoryHero({ action, color, hand, sizing, amount, story, sig }: {
         <motion.div initial="hidden" animate="show"
           variants={{ hidden: {}, show: { transition: { staggerChildren: 0.22, delayChildren: 0.5 } } }}
           className="relative rounded-[22px] border-2 p-3.5 space-y-2"
-          style={{ borderColor: 'rgba(167,139,255,0.55)', background: 'linear-gradient(180deg, #241a52, #181232)',
-            boxShadow: '0 14px 44px rgba(0,0,0,0.6), 0 0 0 1px rgba(167,139,255,0.12)' }}>
-          <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: '#c4b5fd' }}>{t('story.title')}</p>
+          style={exploit
+            ? { borderColor: 'rgba(245,158,11,0.6)', background: 'linear-gradient(180deg, #2a1f06, #0d2419)', boxShadow: '0 14px 44px rgba(0,0,0,0.6), 0 0 0 1px rgba(52,211,153,0.15)' }
+            : { borderColor: 'rgba(167,139,255,0.55)', background: 'linear-gradient(180deg, #241a52, #181232)', boxShadow: '0 14px 44px rgba(0,0,0,0.6), 0 0 0 1px rgba(167,139,255,0.12)' }}>
+          <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: exploit ? '#fcd34d' : '#c4b5fd' }}>
+            {t('story.title')}{exploit && <span className="ml-1.5 text-[#34d399]">· {t('exploit.exploit')}</span>}
+          </p>
+          {/* EXPLOIT: who is exploited, and how */}
+          {exploit && (
+            <motion.p variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
+              className="text-[11.5px] leading-snug rounded-lg px-2.5 py-1.5 border border-emerald-400/30 bg-emerald-950/40 text-emerald-100">
+              <span className="font-black text-amber-300 mr-1">🎯 {exploit.name} [{exploit.tag}]</span>
+              {exploit.note.replace(/^[^:]*:\s*/, '')}
+            </motion.p>
+          )}
           {/* LEAD with the action, highlighted — dark neutral pill so the action colour pops */}
           <motion.div variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
             className="inline-flex flex-col gap-0.5 px-3 py-1.5 rounded-lg max-w-full"

@@ -12,7 +12,8 @@
 import type { Phase, HistoryAction, HandHistoryRecord } from './handTypes'
 import { type Scenario, type RangeAction, type JamContext, buildRangeMap, buildJamCallMap, rangeToCombos } from './preflopRanges'
 import { getPostflopAdvice, monteCarloEquity, equityVsCombos, type Advice, type VillainTier, type Card, type PreRanges } from './postflopAdvisor'
-import { applyAction, initRange, handCombos, POS_BONUS, type RangeWeights, type ActCat } from './rangeEstimator'
+import { applyAction, initRange, handCombos, preflopStrength, POS_BONUS, type RangeWeights, type ActCat } from './rangeEstimator'
+import type { Archetype, ExploitRead } from './playerProfiler'
 
 /** Monte-Carlo iterations for EVERY coach equity (live, auto-play, verdict, report). The
  *  equity is seeded by the spot INCLUDING this count, so one shared value = one answer. */
@@ -74,6 +75,8 @@ export interface SpotSnapshot {
   live?: boolean             // "live" table dynamic (the bots limp / call wide — see preflopProbs)
   /** Seats that limp a lot this SESSION (hidden tables: a recreational tell). */
   frequentLimpers?: number[]
+  /** EXPLOIT mode: the profiler's read of each opponent (absent = GTO mode). */
+  exploit?: Record<number, ExploitRead>
 }
 
 // Live table → snapshot. Takes the GamePage seat shape structurally (no import of the page).
@@ -87,6 +90,7 @@ export function liveSnapshot(g: {
   /** …unless the hero tagged him (manual note → level 1 recreational / 2 tight reg / 3 aggro reg). */
   readLevels?: Record<number, number>
   frequentLimpers?: number[]
+  exploit?: Record<number, ExploitRead>
 }): SpotSnapshot {
   return {
     seats: g.seats.map(s => ({
@@ -97,7 +101,7 @@ export function liveSnapshot(g: {
     })),
     dealerIdx: g.dealerIdx, phase: g.phase, board: g.community.filter(Boolean) as Card[],
     pot: g.pot, currentBet: g.currentBet, bb: g.bb, actions: g.actions, icmTighten: g.icmTighten ?? 1, live: !!g.live,
-    frequentLimpers: g.frequentLimpers,
+    frequentLimpers: g.frequentLimpers, exploit: g.exploit,
   }
 }
 
@@ -148,6 +152,7 @@ export function snapshotFromRecord(record: HandHistoryRecord, actionIdx: number)
     dealerIdx, phase: act.phase, board: boardAt(record.board, act.phase),
     pot, currentBet, bb: record.bb, actions: record.actions.slice(0, actionIdx), icmTighten: record.icmTighten ?? 1,
     live: record.tableStyle === 'live', frequentLimpers: record.frequentLimpers,
+    exploit: record.coachMode === 'exploit' ? record.exploitProfiles : undefined,
   }
 }
 
@@ -190,7 +195,12 @@ export interface SpotContext {
   /** Live opponents, the ones driving the action first (aggressors → slots of the equity model). */
   oppOrder: number[]
   iters: number
+  /** EXPLOIT mode — the preflop deviation in play and the opponent it targets… */
+  exploitPre?: { kind: ExploitPreKind; tag: Archetype; name: string }
+  /** …and, postflop, the profiled opponent the decision is about. */
+  exploitPost?: { tag: Archetype; name: string }
 }
+export type ExploitPreKind = 'isoStation' | 'stealNit' | 'threeBetNit' | 'foldVsNit3bet' | 'tightVsManiac'
 
 export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const hero = s.seats.find(x => x.isHero)
@@ -343,6 +353,36 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
   const raiser = lastRaiserSeat >= 0 && lastRaiserSeat !== hero.idx ? s.seats.find(x => x.idx === lastRaiserSeat) : undefined
   const villainRanges: Record<number, Record<string, number>> = {}
   for (const v of villains) villainRanges[v.idx] = preflopRangeOf(v, actions, bb, !!s.live)
+  // EXPLOIT mode: which deviation applies, against whom.
+  let exploitPre: SpotContext['exploitPre'], exploitPost: SpotContext['exploitPost']
+  if (s.exploit) {
+    const ex = s.exploit
+    const tagOf = (i: number) => ex[i]?.tag
+    const who = (i: number) => ({ tag: ex[i].tag, name: ex[i].name })
+    if (phase === 'preflop') {
+      if (scenario === 'iso') {
+        const st = [...limpedSeats].find(i => i !== hero.idx && tagOf(i) === 'station')
+        if (st !== undefined) exploitPre = { kind: 'isoStation', ...who(st) }
+      } else if (scenario === 'rfi') {
+        const behind = villains.filter(x => pre(x.idx) > pre(hero.idx) && ex[x.idx])
+        const maniac = behind.find(x => tagOf(x.idx) === 'maniac')
+        if (maniac) exploitPre = { kind: 'tightVsManiac', ...who(maniac.idx) }
+        else if (['CO', 'BTN', 'SB', 'BTN/SB'].includes(hero.position) && behind.length > 0 && behind.every(x => tagOf(x.idx) === 'nit'))
+          exploitPre = { kind: 'stealNit', ...who(behind[0].idx) }
+      } else if (scenario === 'vsopen' && lastRaiserSeat >= 0 && tagOf(lastRaiserSeat) === 'nit' && post(hero.idx) > post(lastRaiserSeat)) {
+        exploitPre = { kind: 'threeBetNit', ...who(lastRaiserSeat) }
+      } else if (scenario === 'vs3bet' && lastRaiserSeat >= 0 && tagOf(lastRaiserSeat) === 'nit' && threeBettorIP) {
+        exploitPre = { kind: 'foldVsNit3bet', ...who(lastRaiserSeat) }
+      }
+    } else {
+      // The opponent betting / holding the initiative, else a lone one; multiway: a table of
+      // one kind, else any calling station (value bigger vs him).
+      const same = villains.length > 0 && villains.every(v => tagOf(v.idx) === tagOf(villains[0].idx))
+      const target = (focus && ex[focus.idx] ? focus : undefined) ?? (same && ex[villains[0].idx] ? villains[0] : undefined)
+        ?? villains.find(v => tagOf(v.idx) === 'station')
+      if (target) exploitPost = who(target.idx)
+    }
+  }
   const aggOrder = [...new Set(postAggro.map(a => a.seatIdx).reverse())]
   const oppOrder = [...aggOrder.filter(i => villains.some(x => x.idx === i)), ...villains.map(x => x.idx).filter(i => !aggOrder.includes(i))]
 
@@ -358,6 +398,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     aggression, barrels, aggressors, villainTier, cappedRange, callPressure, donkLead, facingRaise, delayedBet, checkedThrough,
     villainLoose, likelyRecreational: recSeats.length > 0, recSeats, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
     villainRanges, oppOrder, iters: COACH_ITERS,
+    ...(exploitPre ? { exploitPre } : {}), ...(exploitPost ? { exploitPost } : {}),
   }
 }
 
@@ -415,11 +456,39 @@ function jammerRead(actions: HistoryAction[], j: SpotSeat, bb: number): NonNulla
 // ── The two coach entry points (every surface calls THESE) ──────────────────────
 export function coachPreflopMap(c: SpotContext): Map<string, RangeAction> {
   if (c.numAllIn >= 1) return buildJamCallMap(c.effBB, c.numAllIn, c.icmTighten, c.raiserBehindJam, c.jam)
-  return buildRangeMap(c.scenario as Scenario, c.position, c.playersBehind, {
+  const base = buildRangeMap(c.scenario as Scenario, c.position, c.playersBehind, {
     effBB: c.effBB, raiseToBB: c.raiseToBB, multiway: c.multiway, numCallers: c.numCallers,
     vsOpenerPos: c.vsOpenerPos, reRaiseRatio: c.reRaiseRatio, threeBettorIP: c.threeBettorIP,
     heroIP: c.heroIPvsRaiser, raiserLevel: c.raiserLevel, icmTighten: c.icmTighten, closingAction: c.closingAction, potOdds: c.potOdds,
   })
+  return c.exploitPre ? exploitPreflop(base, c.exploitPre.kind) : base
+}
+
+// EXPLOIT preflop deviations (on top of the GTO chart):
+//  · iso vs a STATION limper: merged value range (ATo+, KJo+, QJs, 77+), sized bigger;
+//  · steal vs NIT blinds (CO/BTN/SB) and 3-bet light IP vs a NIT opener: A2s-A9s, K9s+,
+//    QTs+, suited connectors; vs a NIT's 3-bet OOP: fold AJo, KQo, TT (it's QQ+/AK);
+//  · a MANIAC behind: tighten the open (no weak offsuit / gapper opens he 3-bets off).
+const ISO_MERGED = ['ATo', 'AJo', 'AQo', 'AKo', 'KJo', 'KQo', 'QJs', '77', '88', '99', 'TT', 'JJ', 'QQ', 'KK', 'AA']
+const LIGHT_VS_NIT = ['A2s', 'A3s', 'A4s', 'A5s', 'A6s', 'A7s', 'A8s', 'A9s', 'K9s', 'KTs', 'KJs', 'KQs', 'QTs', 'QJs', 'JTs', 'T9s', '98s', '87s', '76s', '65s', '54s']
+function keyChen(k: string): number {
+  const suited = k.endsWith('s')
+  return preflopStrength({ rank: k[0], suit: '♠' } as Card, { rank: k[1], suit: suited ? '♠' : '♥' } as Card)
+}
+export function exploitPreflop(m: Map<string, RangeAction>, kind: ExploitPreKind): Map<string, RangeAction> {
+  const out = new Map(m)
+  const loosen = (keys: string[], a: RangeAction) => keys.forEach(k => { const cur = out.get(k) ?? 'fold'; if (cur === 'fold' || cur === 'call') out.set(k, a) })
+  if (kind === 'isoStation') loosen(ISO_MERGED, 'raise')
+  else if (kind === 'stealNit') loosen(LIGHT_VS_NIT, 'raise')
+  else if (kind === 'threeBetNit') loosen(LIGHT_VS_NIT, '3bet')
+  else if (kind === 'foldVsNit3bet') ['AJo', 'KQo', 'TT'].forEach(k => out.set(k, 'fold'))
+  else if (kind === 'tightVsManiac') {
+    for (const [k, a] of out) {
+      const pair = k.length === 2
+      if (a === 'raise' && (pair ? 'AKQJT98765'.indexOf(k[0]) < 0 : keyChen(k) < 7)) out.set(k, 'fold')
+    }
+  }
+  return out
 }
 
 export function coachPostflopAdvice(c: SpotContext, hole: Card[]): Advice {
@@ -430,6 +499,7 @@ export function coachPostflopAdvice(c: SpotContext, hole: Card[]): Advice {
     callPressure: c.callPressure, donkLead: c.donkLead, facingRaise: c.facingRaise, delayedBet: c.delayedBet, checkedThrough: c.checkedThrough, notClosing: c.notClosing,
     villainHasInitiative: c.villainHasInitiative, villainLevel: c.villainLevel, pre: preRangesOf(c),
     likelyRecreational: c.likelyRecreational,
+    exploit: c.exploitPost, heroPFR: c.heroRaisedPre && c.lastRaiserSeat === c.heroIdx,
     iters: c.iters,
   })
 }
@@ -471,7 +541,7 @@ export function coachPreflopSize(c: SpotContext, chart: RangeAction): CoachSize 
   if (c.effBB <= 13 || c.numAllIn >= 1 || isFiveBetJam(c, chart) || reshove) return { move: 'allin', to: allInTo }
   const to = chart === '3bet' ? c.currentBet * (3 + c.callersAfterRaise)
     : chart === '4bet' ? c.currentBet * 2.3
-    : (c.scenario === 'iso' ? 3.5 : 2.5) * c.bb + c.limpers * c.bb
+    : (c.scenario === 'iso' ? (c.exploitPre?.kind === 'isoStation' ? 4.5 : 3.5) : 2.5) * c.bb + c.limpers * c.bb
   if (to > c.effStack * 0.5) return { move: 'allin', to: allInTo }
   return sized(c, c.currentBet > c.bb || c.toCall > 0 ? 'raise' : 'bet', to)
 }

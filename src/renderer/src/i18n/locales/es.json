@@ -1462,5 +1462,27 @@
     "wins": "{{name}} gana — {{hand}}",
     "skip": "Saltar",
     "toggle": "Animaciones all-in cinemáticas: {{state}}"
+  },
+  "exploit": {
+    "exploit": "EXPLOIT",
+    "switchTip": "Estrategia del coach: GTO (teoría) o EXPLOIT (se adapta al perfil real de cada rival)",
+    "tag_station": "STATION",
+    "tag_nit": "NIT",
+    "tag_reg": "REG",
+    "tag_maniac": "MANIAC",
+    "stationValue": "Exploit vs {{name}} [{{tag}}]: paga demasiado → apuesto valor más grande ({{pct}} del bote) con top pair / buena segunda pareja.",
+    "stationNoBluff": "Exploit vs {{name}} [{{tag}}]: lo paga todo → cero faroles puros, paso y guardo mis fichas para el valor.",
+    "nitCbet": "Exploit vs {{name}} [{{tag}}]: fit-or-fold → c-bet 30 % del bote con casi todo mi rango en este flop seco.",
+    "nitFold": "Exploit vs {{name}} [{{tag}}]: un nit que sube en el turn / river casi siempre la tiene → foldeo de más.",
+    "maniacCatch": "Exploit vs {{name}} [{{tag}}]: farolea muchísimo → pago con mi pareja (bluff-catch) sin subir, para mantener sus faroles.",
+    "maniacCheck": "Exploit vs {{name}} [{{tag}}]: paso para dejarle farolear — plan check-call con mi pareja.",
+    "regOverbet": "Exploit vs {{name}} [{{tag}}]: su rango está limitado tras su check-back → overbet {{pct}} del bote con mi valor.",
+    "regXR": "Exploit vs {{name}} [{{tag}}]: hace mucha c-bet → check-raise semi-farol con mi proyecto en este flop conectado.",
+    "noDeviation": "Exploit vs {{name}} [{{tag}}]: no hay desviación rentable aquí — la línea estándar sigue siendo la mejor.",
+    "preIsoStation": "Exploit vs {{name}} [{{tag}}]: aíslo sus limps más caro (4,5 BB + 1 BB por limper) con un rango mergeado (ATo+, KJo+, QJs, 77+).",
+    "preStealNit": "Exploit vs {{name}} [{{tag}}]: ciegas tight → robo más amplio (A2s–A9s, K9s+, QTs+, conectores del mismo palo).",
+    "preThreeBetNit": "Exploit vs {{name}} [{{tag}}]: abre tight y foldea demasiado a los 3-bets → 3-bet light en posición (A2s–A9s, K9s+, QTs+, conectores del mismo palo).",
+    "preFoldVsNit3bet": "Exploit vs {{name}} [{{tag}}]: el 3-bet de un nit es QQ+/AK → foldeo AJo, KQo y TT fuera de posición.",
+    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}]: hace 3-bet muchísimo detrás → cierro mi open (sin offsuit débiles ni gappers pequeños)."
   }
 }

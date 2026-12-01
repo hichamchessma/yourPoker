@@ -1462,5 +1462,27 @@
     "wins": "{{name}} wins — {{hand}}",
     "skip": "Skip",
     "toggle": "Cinematic all-in animations: {{state}}"
+  },
+  "exploit": {
+    "exploit": "EXPLOIT",
+    "switchTip": "Coach strategy: GTO (theory) or EXPLOIT (adapts to each opponent's real profile)",
+    "tag_station": "STATION",
+    "tag_nit": "NIT",
+    "tag_reg": "REG",
+    "tag_maniac": "MANIAC",
+    "stationValue": "Exploit vs {{name}} [{{tag}}]: he calls too much → I value bet bigger ({{pct}} pot) with top pair / good second pair.",
+    "stationNoBluff": "Exploit vs {{name}} [{{tag}}]: he calls everything → no pure bluffs, I check and keep my chips for value.",
+    "nitCbet": "Exploit vs {{name}} [{{tag}}]: fit-or-fold → c-bet 30% pot with nearly my whole range on this dry flop.",
+    "nitFold": "Exploit vs {{name}} [{{tag}}]: a nit raising the turn / river almost always has it → I over-fold.",
+    "maniacCatch": "Exploit vs {{name}} [{{tag}}]: he bluffs a ton → I call with my pair (bluff-catch) without raising, to keep his bluffs in.",
+    "maniacCheck": "Exploit vs {{name}} [{{tag}}]: I check to let him bluff — check-call plan with my pair.",
+    "regOverbet": "Exploit vs {{name}} [{{tag}}]: his range is capped after the check-back → overbet {{pct}} pot with my value.",
+    "regXR": "Exploit vs {{name}} [{{tag}}]: he c-bets a lot → check-raise semi-bluff with my draw on this connected flop.",
+    "noDeviation": "Exploit vs {{name}} [{{tag}}]: no profitable deviation here — the standard line stays best.",
+    "preIsoStation": "Exploit vs {{name}} [{{tag}}]: I isolate his limps bigger (4.5 BB + 1 BB per limper) with a merged range (ATo+, KJo+, QJs, 77+).",
+    "preStealNit": "Exploit vs {{name}} [{{tag}}]: tight blinds → I steal wider (A2s–A9s, K9s+, QTs+, suited connectors).",
+    "preThreeBetNit": "Exploit vs {{name}} [{{tag}}]: he opens tight and over-folds to 3-bets → 3-bet light in position (A2s–A9s, K9s+, QTs+, suited connectors).",
+    "preFoldVsNit3bet": "Exploit vs {{name}} [{{tag}}]: a nit's 3-bet is QQ+/AK → I fold AJo, KQo and TT out of position.",
+    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}]: he 3-bets a ton behind → I tighten my open (no weak offsuit or small gappers)."
   }
 }

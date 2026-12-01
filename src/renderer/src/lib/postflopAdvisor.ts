@@ -30,6 +30,11 @@ export function pctVs(a: number, b: number): [string, string] {
 /** |equity − price| ≤ 1.5 pt: a marginal spot, said as such (never "I don't have the price"). */
 export const CLOSE_CALL = 0.015
 
+/** Profiler archetype → its i18n label key (literal keys, for the i18n linter). */
+export const EXPLOIT_TAG_KEY: Record<'station' | 'nit' | 'reg' | 'maniac', string> = {
+  station: 'exploit.tag_station', nit: 'exploit.tag_nit', reg: 'exploit.tag_reg', maniac: 'exploit.tag_maniac',
+}
+
 export function handCatLabel(cat: number): string { return tt(`hand.cat${Math.max(0, Math.min(8, cat))}`) }
 function drawLabel(c: DrawCode): string { return tt(c === 'flush' ? 'hand.drawFlush' : c === 'oesd' ? 'hand.drawOesd' : 'hand.drawGut') }
 function drawDisplay(cs: DrawCode[]): string[] { return cs.map(drawLabel) }
@@ -73,6 +78,8 @@ export interface Advice {
   outs: OutCard[]          // specific cards (flop/turn) that improve the hero's hand
   betFrac?: number         // recommended bet/raise size as a fraction of the pot (for auto-play)
   jam?: boolean            // recommended size is all-in
+  /** EXPLOIT mode: who is exploited and how (the note leads the reasons). */
+  exploit?: { tag: string; name: string; note: string; deviated: boolean }
 }
 
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A']
@@ -538,6 +545,10 @@ export function getPostflopAdvice(input: {
   delayedBet?: boolean
   /** Every earlier postflop street was checked through (nobody bet the flop / turn). */
   checkedThrough?: boolean
+  /** EXPLOIT mode: the profiled opponent the decision is about (absent = GTO baseline). */
+  exploit?: { tag: 'station' | 'nit' | 'reg' | 'maniac'; name: string }
+  /** The hero made the last preflop raise (he holds the c-bet initiative). */
+  heroPFR?: boolean
   notClosing?: boolean   // a LIVE player still acts behind hero (sandwich): can be raised behind + must beat TWO ranges → tighten marginal one-pair calls
   villainLoose?: boolean   // EXPLOIT: the relevant opponent is a loose-passive / calling-station type (tier-1 fish) → value bigger, bluff less
   villainHasInitiative?: boolean  // the last aggressor is an opponent who acts AFTER the hero → check to the raiser
@@ -991,6 +1002,66 @@ export function getPostflopAdvice(input: {
     }
   }
 
+  // ── EXPLOIT mode: deviate from the baseline against the profiled opponent ──
+  //  STATION  pays too much → no pure bluffs; value top pair / good 2nd pair, 75-100% pot.
+  //  NIT      fit-or-fold → c-bet 30% pot with ~the whole range on a dry flop as the
+  //           preflop raiser; over-fold to his turn / river raises (it's the nuts).
+  //  MANIAC   bluffs a ton → bluff-catch top / middle pair (call, never raise him off his
+  //           bluffs), check OOP to let him barrel.
+  //  REG      capped after a check-back → overbet 120% pot with value on turn / river;
+  //           check-raise semi-bluff strong draws on connected flops (he c-bets a lot).
+  let exploitOut: Advice['exploit']
+  const ex = input.exploit
+  if (ex) {
+    let note = ''
+    const tagTxt = tt(EXPLOIT_TAG_KEY[ex.tag])
+    const say = (k: string, o: Record<string, unknown> = {}) => { note = tt(k, { name: ex.name, tag: tagTxt, ...o }) }
+    const valueHand = isStrongValue || (isOnePair && (effPair === 'top' || effPair === 'overpair' || (effPair === 'second' && eq >= 0.5)))
+    const pureBluff = !isOnePair && !isStrongValue && !strongDraw
+    const flushOnBoard = maxSuitAll >= 4 && effCat < 5
+    const dryFlop = board.length === 3 && maxSuitAll <= 1 && !straightPossibleB
+    if (ex.tag === 'station') {
+      if (toCall <= 0 && action === 'BET' && pureBluff) {
+        action = 'CHECK'; sizingText = tt('cadv.szCheck'); betFrac = 0; jam = false; say('exploit.stationNoBluff')
+      } else if (toCall <= 0 && valueHand && !dangerKind && !flushOnBoard) {
+        const f = isStrongValue ? 1 : effPair === 'second' ? 0.75 : 0.8
+        action = 'BET'; betFrac = f; jam = false
+        sizingText = tt('cadv.szValueBet', { frac: fracLabel(f), amt: money(round(pot * f)) })
+        say('exploit.stationValue', { pct: `${Math.round(f * 100)}%` })
+      }
+    } else if (ex.tag === 'nit') {
+      if (toCall <= 0 && board.length === 3 && input.heroPFR && dryFlop && !isStrongValue) {
+        action = 'BET'; betFrac = 0.3; jam = false
+        sizingText = tt('cadv.szValueBet', { frac: fracLabel(0.3), amt: money(round(pot * 0.3)) })
+        say('exploit.nitCbet')
+      } else if (toCall > 0 && input.facingRaise && board.length >= 4 && action !== 'FOLD' && (!isStrongValue || eq < 0.6)) {
+        action = 'FOLD'; sizingText = tt('cadv.szFold'); betFrac = 0; jam = false; say('exploit.nitFold')
+      }
+    } else if (ex.tag === 'maniac') {
+      const catcher = isOnePair && (effPair === 'top' || effPair === 'second' || effPair === 'overpair')
+      if (toCall > 0 && catcher && (action === 'RAISE' || (action === 'FOLD' && eq >= potOdds - 0.05))) {
+        action = 'CALL'; sizingText = tt('cadv.szCall', { toCall: money(toCall) }); betFrac = 0; jam = false; say('exploit.maniacCatch')
+      } else if (toCall <= 0 && !inPosition && catcher && action === 'BET') {
+        action = 'CHECK'; sizingText = tt('cadv.szCheck'); betFrac = 0; jam = false; say('exploit.maniacCheck')
+      }
+    } else if (ex.tag === 'reg') {
+      if (toCall <= 0 && input.cappedRange && board.length >= 4 && isStrongValue && Math.max(1, opponents) === 1 && !dangerKind && !flushOnBoard
+        && !(action === 'BET' && betFrac >= 1.1)) {   // already overbetting → keep that size
+        action = 'BET'; betFrac = 1.2; jam = false
+        sizingText = tt('cadv.szValueBet', { frac: fracLabel(1.2), amt: money(round(pot * 1.2)) })
+        say('exploit.regOverbet', { pct: '120%' })
+      } else if (toCall > 0 && board.length === 3 && strongDraw && !inPosition && !input.facingRaise && (straightPossibleB || maxSuitAll >= 2 || wet >= 0.4) && action !== 'RAISE') {
+        action = 'RAISE'; betFrac = 0.8; jam = false
+        sizingText = tt('cadv.szValueRaise', { frac: fracLabel(0.8), amt: money(round(toCall + (pot + toCall) * 0.8)) })
+        say('exploit.regXR')
+      }
+    }
+    const deviated = !!note
+    if (!deviated) note = tt('exploit.noDeviation', { name: ex.name, tag: tagTxt })
+    reasons.unshift(note)
+    exploitOut = { tag: ex.tag, name: ex.name, note, deviated }
+  }
+
   // Plan ahead: if we check, what to do when an opponent bets behind us, for
   // each common sizing. Pot odds drive the call/fold; a strong hand check-raises.
   // Anticipation plan: if the opponent bets / raises behind us, what's the move
@@ -1056,7 +1127,7 @@ export function getPostflopAdvice(input: {
     inPosition, opponents: Math.max(1, opponents), spr, aggression, capped: cappedActive, donkLead: !!input.donkLead, proPlan,
     villainLoose: looseRead,
   })
-  return { action, sizingText, equity: eq, potOdds, madeHand, madeCat: cat, draws, strongDraw, reasons, confidence, facePlan, proPlan, story, outs: outsList, betFrac, jam }
+  return { action, sizingText, equity: eq, potOdds, madeHand, madeCat: cat, draws, strongDraw, reasons, confidence, facePlan, proPlan, story, outs: outsList, betFrac, jam, ...(exploitOut ? { exploit: exploitOut } : {}) }
 }
 
 // PREFLOP "in a pro's head" — same idea, told from the preflop facts (position, what

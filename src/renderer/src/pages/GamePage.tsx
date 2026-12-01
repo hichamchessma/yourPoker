@@ -10,7 +10,8 @@ import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonT
 import RangeAssistant from '../components/RangeAssistant'
 import RangeEvolution, { type RangeStep } from '../components/RangeEvolution'
 import { handKeyFromCards } from '../lib/preflopRanges'
-import { handCatLabel } from '../lib/postflopAdvisor'
+import { handCatLabel, EXPLOIT_TAG_KEY } from '../lib/postflopAdvisor'
+import { accumulateHand, profileOf, type ProfileCounts, type ExploitRead } from '../lib/playerProfiler'
 import { bestHandScore, computeSidePots, distributePayouts, resolveAction } from '../lib/pokerEngine'
 import { setCurrency, setMoneyLocale, money, curSymbol, bbLabel } from '../lib/money'
 import { isElectron } from '../lib/platform'
@@ -244,6 +245,9 @@ function DockButton({ icon, label, onClick, side, tone, active = false, badge, t
   )
 }
 
+// EXPLOIT archetype colours (seat chips): station green, nit sky, reg gold, maniac red.
+const PROFILE_COLOR: Record<ExploitRead['tag'], string> = { station: '#4ade80', nit: '#38bdf8', reg: '#facc15', maniac: '#f87171' }
+
 // ─── Portrait (phone held upright) table geometry ─────────────────────────────
 // The hero sits bottom-centre; the opponents follow a "U" around the vertical oval:
 // up the left flank, across the top, down the right flank — 9-max = 3 left, 2 top,
@@ -296,7 +300,7 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
@@ -306,6 +310,8 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
   tagColor?:string; tagTitle?:string; onTag?:()=>void
   /** All-in fire aura (orange = first all-in, blue = who paid it). */
   fire?:'agg'|'call'
+  /** EXPLOIT mode: the profiler's read of this opponent (archetype chip + VPIP/PFR). */
+  profile?:ExploitRead
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -371,6 +377,14 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
           )}
         </AnimatePresence>
       </div>
+
+      {/* EXPLOIT mode: archetype chip (+ VPIP/PFR), astride the cards / panel seam */}
+      {profile && (
+        <span className="absolute left-1/2 -translate-x-1/2 z-10 px-1.5 py-px rounded-full border text-[9px] font-black tracking-wider whitespace-nowrap pointer-events-none"
+          style={{ top: 70, color: PROFILE_COLOR[profile.tag], borderColor: `${PROFILE_COLOR[profile.tag]}aa`, background: 'rgba(4,8,18,0.92)' }}>
+          {t(EXPLOIT_TAG_KEY[profile.tag])} <span className="text-white/60 font-mono">{Math.round(profile.vpip * 100)}/{Math.round(profile.pfr * 100)}</span>
+        </span>
+      )}
 
       {/* Info panel — hovering here (name / stack) shows the BET panel in manual mode */}
       <div className={`relative rounded-2xl border backdrop-blur-md overflow-hidden transition-all duration-500 ${compact?'min-w-[86px]':'min-w-[115px]'} ${fire ? `fire-${fire}` : ''}
@@ -623,6 +637,23 @@ export default function GamePage(): JSX.Element {
   // Session limp tracking (hidden tables): a seat that limps ≥35% of its hands (≥4 seen) reads
   // as a recreational. Frozen for the hand being played so the replay judges with the same list.
   const limpStatsRef = useRef<Record<number, { hands: number; limps: number }>>({})
+  // EXPLOIT mode: per-seat session stats (VPIP / PFR / limp / fold-to-c-bet / WTSD), keyed
+  // by seat + name (a new player in the seat starts fresh), blended with the level prior.
+  const profileCountsRef = useRef<Record<string, ProfileCounts>>({})
+  const [, setProfileVersion] = useState(0)
+  const coachMode = useFxStore(s => s.coachMode)
+  const toggleCoachMode = useFxStore(s => s.toggleCoachMode)
+  // The read of every opponent at this table (hidden profiles: the hero's note, else a reg prior).
+  const exploitReads = (seats: Seat[]): Record<number, ExploitRead> => {
+    const out: Record<number, ExploitRead> = {}
+    const notes = tagLevels(playerTagsRef.current)
+    for (const s of seats) {
+      if (s.isHero || s.isEliminated) continue
+      const pf = profileOf(profileCountsRef.current[`${s.idx}:${s.name}`], cfg.hideProfiles ? (notes[s.idx] ?? 2) : s.level)
+      out[s.idx] = { tag: pf.tag, name: s.name, vpip: pf.vpip, pfr: pf.pfr }
+    }
+    return out
+  }
   const handFreqLimpersRef = useRef<number[]>([])
   const [playerTags, setPlayerTags] = useState<Record<number, PlayerTag>>({})
   const playerTagsRef = useRef(playerTags)
@@ -960,6 +991,8 @@ export default function GamePage(): JSX.Element {
       readLevels: cfg.hideProfiles ? tagLevels(playerTagsRef.current) : undefined,
       frequentLimpers: handFreqLimpersRef.current.length ? handFreqLimpersRef.current : undefined,
       tableStyle: cfg.tableStyle,
+      coachMode: useFxStore.getState().coachMode,
+      exploitProfiles: useFxStore.getState().coachMode === 'exploit' ? exploitReads(finalGs.seats) : undefined,
     }
     handHistoryRef.current = [...handHistoryRef.current, record]
     // Update the session limp stats with this hand, for the NEXT hand's read.
@@ -979,6 +1012,12 @@ export default function GamePage(): JSX.Element {
       handFreqLimpersRef.current = Object.entries(limpStatsRef.current)
         .filter(([, st]) => st.hands >= 4 && st.limps / st.hands >= 0.35).map(([k]) => Number(k))
     }
+    // …and the profiler's stats (the NEXT hand reads them).
+    accumulateHand(profileCountsRef.current,
+      idx => { const pl = record.players.find(x => x.idx === idx); return pl ? `${idx}:${pl.name}` : null },
+      record.players.map(pl => ({ idx: pl.idx, isHero: pl.isHero, dealt: pl.holeCards[0] !== null || pl.holeCards[1] !== null, foldedAtEnd: pl.isFolded })),
+      record.actions, bbAmt)
+    setProfileVersion(v => v + 1)
     setHandHistory(handHistoryRef.current)
     currentHandActionsRef.current = []
     // Tournament: if the hero just busted (freezeout), finish the tournament with
@@ -2848,8 +2887,10 @@ export default function GamePage(): JSX.Element {
     pot: st.pot, currentBet: st.currentBet, bb: bbAmt, actions: currentHandActionsRef.current, icmTighten,
     hiddenProfiles: !!cfg.hideProfiles, live: cfg.tableStyle === 'live', readLevels: tagLevels(playerTags),
     frequentLimpers: handFreqLimpersRef.current,
+    exploit: coachMode === 'exploit' && !noHelp ? exploitReads(st.seats) : undefined,
   }))
   const spot = hero ? spotFor(gs) : null
+  const seatReads = coachMode === 'exploit' && !noHelp ? exploitReads(gs.seats) : null
   const canCheck = isHeroTurn && gs.currentBet === (hero?.bet ?? 0)
   const callAmt = isHeroTurn ? Math.min((gs.currentBet - (hero?.bet ?? 0)), hero?.stack ?? 0) : 0
   // Raise sizing (all "raise to" totals): minimum legal raise, all-in cap, and
@@ -3213,6 +3254,14 @@ export default function GamePage(): JSX.Element {
           </button>
         )}
 
+        {/* Coach strategy switch — GTO baseline / EXPLOIT (deviates vs each profiled opponent) */}
+        {!noHelp && gs.phase !== 'idle' && (
+          <button onClick={toggleCoachMode} title={t('exploit.switchTip')} aria-label={t('exploit.switchTip')}
+            className={`app-drag-none flex items-center rounded-full border p-0.5 text-[10px] font-black tracking-widest transition-colors ${portraitTable || compactTable ? 'min-h-[36px]' : ''} ${coachMode === 'exploit' ? 'border-amber-400/50 bg-amber-950/40' : 'border-white/12 bg-black/40'}`}>
+            <span className={`px-2 py-1 rounded-full transition-colors ${coachMode === 'gto' ? 'bg-[#a78bff]/30 text-[#e4dcff]' : 'text-white/40'}`}>GTO</span>
+            <span className={`px-2 py-1 rounded-full transition-colors ${coachMode === 'exploit' ? 'bg-amber-500/30 text-amber-200' : 'text-white/40'}`}>{t('exploit.exploit')}</span>
+          </button>
+        )}
         {/* Phones: "Follow the coach" stays one tap away (its dock is folded in the popover). */}
         {popDock && tournament && isHeroTurn && !manualMode && !heroBusted && !noHelp && (
           <button onClick={() => coachMoveRef.current()} aria-label={`${t('game.followCoach')} (S)`}
@@ -3561,6 +3610,7 @@ export default function GamePage(): JSX.Element {
                   tagTitle={`${t('game.tagHint')} · ${t(TAG_LABEL_KEY[playerTags[seat.idx] ?? 'none'])}`}
                   onTag={cfg.hideProfiles && !seat.isHero ? () => cycleTag(seat.idx) : undefined}
                   fire={cineOn && !seat.isFolded ? seat.fire : undefined}
+                  profile={seatReads?.[seat.idx]}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
                     : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}

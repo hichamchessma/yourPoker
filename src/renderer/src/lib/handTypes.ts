@@ -5,6 +5,7 @@
 // their bundles. Pure types: zero runtime cost.
 // -----------------------------------------------------------------------------
 import type { EquityReasoning } from './postflopAdvisor'
+import type { ExploitRead } from './playerProfiler'
 
 export type Suit = '♠' | '♥' | '♦' | '♣'
 export type Phase = 'idle' | 'dealing' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown'
@@ -38,6 +39,10 @@ export interface HandHistoryRecord {
   frequentLimpers?: number[]
   /** Table dynamic the bots played with ("live" = Marrakech-style low-stakes live game). */
   tableStyle?: 'live'
+  /** Coach strategy when the hand was played ('exploit' → the profiles below drove it). */
+  coachMode?: 'gto' | 'exploit'
+  /** EXPLOIT mode: each opponent's profile as read at the start of the hand. */
+  exploitProfiles?: Record<number, ExploitRead>
 }
 
 // -- Coach critique of one hero action (the "Juge mon coup" verdict) --
