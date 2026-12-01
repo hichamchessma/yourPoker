@@ -261,15 +261,18 @@ function portraitSeatPos(offset: number, total: number): { left: string; top: st
   return { left: `${x}%`, top: `${y}%`, transform: 'translate(-50%,-50%)' }
 }
 // Bet chips in portrait: toward the felt's centre, clear of the narrow seat cards.
-function portraitBetOffset(leftPct: number, topPct: number): { x: number; y: number } {
-  if (topPct > 80) return { x: 0, y: -22 }                     // hero: above the hole cards
+// `py` = extra pixels: the hero's chips sit a FIXED gap above his cards (a % of a short
+// real-phone felt landed them on his first card), between his cards and the pot.
+function portraitBetOffset(leftPct: number, topPct: number): { x: number; y: number; py?: number } {
+  if (topPct > 80) return { x: 0, y: 0, py: -112 }             // hero: just above the hole cards
   if (topPct < 14) return { x: leftPct < 50 ? 5 : -5, y: 10 }   // top seats: below the panel
+  if (topPct > 60) return { x: leftPct < 50 ? 20 : -20, y: -6 } // low flanks: up + in, off the hero's cards
   return { x: leftPct < 50 ? 24 : -24, y: 0 }                   // flanks: in toward the board
 }
 function portraitDealerOffset(leftPct: number, topPct: number): [number, number] {
   if (topPct > 80) return [-25, -1]                            // hero: left of the panel
   if (topPct < 14) return [leftPct < 50 ? -9 : 9, 9]           // top seats: outer corner, below
-  return [leftPct < 50 ? 11 : -11, 8]                          // flanks: just inside, below
+  return [leftPct < 50 ? 19 : -19, -9]                         // flanks: on the felt, by their cards / chips
 }
 // Phone tournament HUD: one solid line under the top bar (two in portrait); the felt
 // starts below it so it never sits on a seat.
@@ -632,7 +635,7 @@ export default function GamePage(): JSX.Element {
   // Board cards: one line that fits between the side seats on a portrait phone.
   const boardW = portraitTable ? 37 : compactTable ? 40 : 62
   const boardH = portraitTable ? 52 : compactTable ? 56 : 88
-  const chipOffset = (l: number, tp: number) => portraitTable ? portraitBetOffset(l, tp) : betOffset(l, tp)
+  const chipOffset = (l: number, tp: number): { x: number; y: number; py?: number } => portraitTable ? portraitBetOffset(l, tp) : betOffset(l, tp)
   const potPos = portraitTable ? PORTRAIT_POT : POT_POS
   // Phones (portrait AND landscape): the side docks fold into a popover under the top bar
   // (⋮ in the header) — on the short landscape felt they covered the side seats + the HUD.
@@ -3565,7 +3568,7 @@ export default function GamePage(): JSX.Element {
                   turnPaused={gs.paused || coachOpen || manualMode || rangeFilmOpen}
                   hideTimer={manualMode || (seat.isHero && !noHelp)}
                   onRebuy={!tournament && seat.isEliminated ? () => rebuyPlayer(seat.idx) : undefined}
-                  onAddChips={!tournament && !seat.isEliminated ? () => addChips(seat.idx) : undefined}
+                  onAddChips={!tournament && !seat.isEliminated && !(portraitTable && !seat.isHero) ? () => addChips(seat.idx) : undefined}
                   onHoverCards={manualMode ? (entering) => {
                     // Manual authoring only: hovering the cards hides the bet panel
                     // (cards = range view). In normal play, ranges open on CLICK.
@@ -3657,18 +3660,21 @@ export default function GamePage(): JSX.Element {
               const pos = getSeatPosPct(seat.idx, gs.seats.length)
               const off = chipOffset(parseFloat(pos.left), parseFloat(pos.top))
               return (
-                <motion.div key={`bet-${seat.idx}`}
-                  className="absolute pointer-events-none flex flex-col items-center gap-1"
-                  initial={{opacity:0,scale:0.7,y:6}} animate={{opacity:1,scale:1,y:0}}
-                  transition={{type:'spring',stiffness:340,damping:22}}
+                // The outer box centres the stack on its spot; framer animates an INNER box —
+                // on the same element its scale/y wiped the translate(-50%,-50%) and every bet
+                // stack sat half its size off to the right and down.
+                <div key={`bet-${seat.idx}`} className="absolute pointer-events-none"
                   style={{
                     left: `calc(${pos.left} + ${off.x}%)`,
-                    top: `calc(${pos.top} + ${off.y}%)`,
+                    top: `calc(${pos.top} + ${off.y}% + ${off.py ?? 0}px)`,
                     transform: 'translate(-50%,-50%)',
                     // Above the seat panel (active hero = z20) so the bet is never hidden
                     // behind the hole cards; the hero's own bet sits highest.
                     zIndex: seat.isHero ? 26 : 22,
                   }}>
+                <motion.div className="flex flex-col items-center gap-1"
+                  initial={{opacity:0,scale:0.7,y:6}} animate={{opacity:1,scale:1,y:0}}
+                  transition={{type:'spring',stiffness:340,damping:22}}>
                   <ChipStack amount={seat.bet} sz={compactTable?9:17} maxVisible={5}/>
                   {/* Gold pill — dark text on a gold gradient pops on the felt and reads at a glance */}
                   <span className={`font-mono font-black tracking-tight text-[#1a1206] rounded-full whitespace-nowrap ${compactTable?'text-[8px] px-1.5 py-px':'text-[11px] px-2 py-0.5'}`}
@@ -3676,6 +3682,7 @@ export default function GamePage(): JSX.Element {
                     {money(seat.bet)}
                   </span>
                 </motion.div>
+                </div>
               )
             })}
 

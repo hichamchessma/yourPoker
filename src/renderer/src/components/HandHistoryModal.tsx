@@ -302,7 +302,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                   const inHand = !isFolded && (pl.holeCards[0] !== null || pl.holeCards[1] !== null)
                   return (
                     <div key={pl.idx}
-                      className={`absolute flex flex-col items-center transition-all duration-300 ${isFolded?'opacity-30 grayscale':''} ${inHand?'cursor-help':''}`}
+                      className={`absolute flex flex-col items-center transition-all duration-300 ${isFolded?'opacity-60 grayscale':''} ${inHand?'cursor-help':''}`}
                       style={{
                         left: `${pos.x}%`,
                         top: `${pos.y}%`,
@@ -380,8 +380,8 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                     {stepState.board.map((card, i) => (
                       <div key={i}>
                         {card
-                          ? <PlayingCard rank={card.rank} suit={card.suit as Suit} w={isPhone?38:48} h={isPhone?54:68}/>
-                          : <EmptySlot w={isPhone?38:48} h={isPhone?54:68}/>}
+                          ? <PlayingCard rank={card.rank} suit={card.suit as Suit} w={isPhone?32:48} h={isPhone?45:68}/>
+                          : <EmptySlot w={isPhone?32:48} h={isPhone?45:68}/>}
                       </div>
                     ))}
                   </div>
@@ -419,7 +419,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 {/* End-of-hand result — FLOATS in the felt's bottom-left corner so it
                     never reflows the layout: the table stays static when the hand ends,
                     and the won board/cards stay fully visible behind it. */}
-                {isEnd && (
+                {isEnd && !isPhone && (
                   <div className="absolute bottom-1.5 left-1.5 z-30 rounded-xl border border-[#c9a227]/25 bg-[#070d1a]/90 backdrop-blur px-3 py-2 shadow-xl shadow-black/50 flex flex-col gap-1">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="text-[8px] text-white/40 uppercase tracking-wide">Gagnant</span>
@@ -438,6 +438,17 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                   </div>
                 )}
               </div>
+
+              {/* Phone: the end-of-hand recap is a compact bar above the timeline (the
+                  floating card covered the bottom-left seat on a short landscape felt). */}
+              {isEnd && isPhone && (
+                <div className="flex-shrink-0 self-center flex items-center gap-3 rounded-lg border border-[#c9a227]/25 bg-[#070d1a]/90 px-3 py-1 text-[11px] whitespace-nowrap">
+                  <span><span className="text-[9px] text-white/40 uppercase tracking-wide mr-1">Gagnant</span><b className="text-[#c9a227]">{record.winnerNames.join(', ')}</b></span>
+                  <span><span className="text-[9px] text-white/40 uppercase tracking-wide mr-1">Pot</span><b className="text-white/70">{money(record.finalPot)}</b></span>
+                  <span><span className="text-[9px] text-white/40 uppercase tracking-wide mr-1">{t('sess.yourResult')}</span>
+                    <b className={record.heroProfit>0?'text-emerald-400':record.heroProfit<0?'text-red-400':'text-white/50'}>{record.heroProfit>0?'+':''}{record.heroProfit} BB</b></span>
+                </div>
+              )}
 
               {/* Step controls */}
               <div className={`flex items-center flex-shrink-0 ${isPhone ? 'gap-1.5' : 'gap-2'}`}>
