@@ -1487,8 +1487,10 @@ export default function GamePage(): JSX.Element {
   // Betting closed with an all-in and 2+ hands live → instead of dealing the board on the
   // felt, pre-draw it from the REAL deck (same order as dealCommunity) and let the overlay
   // play the runout. Returns false (normal flow) when the cinematic doesn't apply.
+  // Accéléré / Turbo only speed up the bots' routine actions — an all-in showdown always
+  // gets the full cinematic (the player can still "Skip" it or switch it off with 🔥).
   function startCinematic(state: GState, collectMs: number): boolean {
-    if (!cineAllowedRef.current || fastFwdRef.current || simModeRef.current || manualModeRef.current) return false
+    if (!cineAllowedRef.current || simModeRef.current || manualModeRef.current) return false
     const live = state.seats.filter(s => !s.isFolded && !s.isEliminated && s.holeCards[0] && s.holeCards[1])
     if (live.length < 2 || !live.some(s => s.isAllIn)) return false
     if (live.filter(s => !s.isAllIn && s.stack > 0).length > 1) return false   // betting still open
