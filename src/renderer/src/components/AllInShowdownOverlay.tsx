@@ -25,9 +25,10 @@ export interface CinePlayer {
 }
 
 // Runout timeline (ms) — see the spec: flop cascade, 800ms suspense before the turn,
-// 1100ms before the river (300ms when someone is already drawing dead), 1.6s hold.
+// 1100ms before the river (300ms when someone is already drawing dead), then the result
+// is held long enough to read it: 3s heads-up, 4.5s multiway (more hands to read).
 const T_OPEN = 750, FLOP_STAGGER = 160, AFTER_FLOP = 650, TURN_WAIT = 800, AFTER_TURN = 450
-const RIVER_WAIT = 1100, RIVER_WAIT_DEAD = 300, PEEL = 320, HOLD = 1600
+const RIVER_WAIT = 1100, RIVER_WAIT_DEAD = 300, PEEL = 320, HOLD_HU = 3000, HOLD_MULTI = 4500
 
 const RV: Record<string, number> = { 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, T: 10, J: 11, Q: 12, K: 13, A: 14 }
 const RANK_WORD: Record<number, string> = { 14: 'hand.rankA', 13: 'hand.rankK', 12: 'hand.rankQ', 11: 'hand.rankJ', 10: 'hand.rankT' }
@@ -84,7 +85,7 @@ export default function AllInShowdownOverlay({ players, board, known, compact, o
     tm += PEEL
     at(tm, () => { setShown(5); setFx('river'); playSound('booom') })
     at(tm + 650, () => playSound('win'))
-    at(tm + HOLD, finish)
+    at(tm + (players.length > 2 ? HOLD_MULTI : HOLD_HU), finish)
     return () => ids.forEach(clearTimeout)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
