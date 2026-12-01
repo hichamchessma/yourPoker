@@ -24,11 +24,13 @@ export interface CinePlayer {
   avatar: AvatarSpec; photo?: string
 }
 
-// Runout timeline (ms) — see the spec: flop cascade, 800ms suspense before the turn,
-// 1100ms before the river (300ms when someone is already drawing dead), then the result
+// Runout timeline (ms), a progressive build-up: hands flip face up, 1.5s to read them
+// before the first street, 2.5s after the flop before the turn "BOM", 4s after the turn
+// before the river "BOOOM" (0.4s when someone is already drawing dead), then the result
 // is held long enough to read it: 3s heads-up, 4.5s multiway (more hands to read).
-const T_OPEN = 750, FLOP_STAGGER = 160, AFTER_FLOP = 650, TURN_WAIT = 800, AFTER_TURN = 450
-const RIVER_WAIT = 1100, RIVER_WAIT_DEAD = 300, PEEL = 320, HOLD_HU = 3000, HOLD_MULTI = 4500
+// The river "peel" glow runs during the last PEEL ms before it slams.
+const REVEAL = 120, BEFORE_FIRST = 1500, FLOP_STAGGER = 160, FLOP_TO_TURN = 2500
+const TURN_TO_RIVER = 4000, TURN_TO_RIVER_DEAD = 400, PEEL = 320, HOLD_HU = 3000, HOLD_MULTI = 4500
 
 const RV: Record<string, number> = { 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, T: 10, J: 11, Q: 12, K: 13, A: 14 }
 const RANK_WORD: Record<number, string> = { 14: 'hand.rankA', 13: 'hand.rankK', 12: 'hand.rankQ', 11: 'hand.rankJ', 10: 'hand.rankT' }
@@ -67,22 +69,24 @@ export default function AllInShowdownOverlay({ players, board, known, compact, o
   useEffect(() => {
     const ids: ReturnType<typeof setTimeout>[] = []
     const at = (ms: number, f: () => void) => ids.push(setTimeout(f, ms))
-    at(120, () => { setOpened(true); playSound('flip') })
-    let tm = T_OPEN
+    at(REVEAL, () => { setOpened(true); playSound('flip') })
+    const first = REVEAL + BEFORE_FIRST
+    // The turn: 2.5s after the last flop card, or first street if the flop was already out.
+    let turnAt = -1
     if (known < 3) {
-      at(tm, () => { setShown(3); setFx('flop') })
-      for (let i = 0; i < 3; i++) at(tm + i * FLOP_STAGGER, () => playSound('slap'))
-      tm += 2 * FLOP_STAGGER + AFTER_FLOP
-    }
-    if (known < 4) {
-      tm += TURN_WAIT
-      at(tm, () => { setShown(4); setFx('turn'); playSound('bom') })
-      tm += AFTER_TURN
-    }
+      at(first, () => { setShown(3); setFx('flop') })
+      for (let i = 0; i < 3; i++) at(first + i * FLOP_STAGGER, () => playSound('slap'))
+      turnAt = first + 2 * FLOP_STAGGER + FLOP_TO_TURN
+    } else if (known < 4) turnAt = first
+    if (turnAt >= 0) at(turnAt, () => { setShown(4); setFx('turn'); playSound('bom') })
     const dead = (eqAt[4] ?? []).some(e => e <= 0)
-    tm += dead ? RIVER_WAIT_DEAD : RIVER_WAIT
-    at(tm, () => setFx('peel'))
-    tm += PEEL
+    // The river: 4s after the turn (0.4s if someone is drawing dead). All-in on the turn →
+    // the turn was on screen from the reveal: 4s from there, never under the 1.5s read.
+    const riverAt = turnAt >= 0
+      ? turnAt + (dead ? TURN_TO_RIVER_DEAD : TURN_TO_RIVER)
+      : Math.max(first, REVEAL + (dead ? TURN_TO_RIVER_DEAD : TURN_TO_RIVER))
+    at(riverAt - PEEL, () => setFx('peel'))
+    const tm = riverAt
     at(tm, () => { setShown(5); setFx('river'); playSound('booom') })
     at(tm + 650, () => playSound('win'))
     at(tm + (players.length > 2 ? HOLD_MULTI : HOLD_HU), finish)
