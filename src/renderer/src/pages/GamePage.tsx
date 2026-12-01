@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame } from 'lucide-react'
+import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame } from 'lucide-react'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
@@ -243,6 +243,35 @@ function DockButton({ icon, label, onClick, side, tone, active = false, badge, t
     </button>
   )
 }
+
+// ─── Portrait (phone held upright) table geometry ─────────────────────────────
+// The hero sits bottom-centre; the opponents follow a "U" around the vertical oval:
+// up the left flank, across the top, down the right flank — 9-max = 3 left, 2 top,
+// 3 right, and fewer players spread evenly on the same path (heads-up = top centre).
+const PORTRAIT_POT = { x: 50, y: 58 }
+const P_LEFT = 13, P_RIGHT = 87, P_TOP = 9, P_LOW = 82, P_TOP_X = [33, 67]
+function portraitSeatPos(offset: number, total: number): { left: string; top: string; transform: string } {
+  if (offset === 0) return { left: '50%', top: '86%', transform: 'translate(-50%,-50%)' }
+  // Path in "units": left flank 0..3, top 3..5, right flank 5..8 (8 = one unit per 9-max opponent).
+  const u = ((offset - 0.5) / (total - 1)) * 8
+  let x: number, y: number
+  if (u < 3) { x = P_LEFT; y = P_LOW - (u / 3) * (P_LOW - P_TOP - 8) }
+  else if (u <= 5) { x = P_TOP_X[0] + ((u - 3.5) / 1) * (P_TOP_X[1] - P_TOP_X[0]); y = P_TOP; x = Math.max(P_TOP_X[0] - 6, Math.min(P_TOP_X[1] + 6, x)) }
+  else { x = P_RIGHT; y = P_TOP + 8 + ((u - 5) / 3) * (P_LOW - P_TOP - 8) }
+  return { left: `${x}%`, top: `${y}%`, transform: 'translate(-50%,-50%)' }
+}
+// Bet chips in portrait: toward the felt's centre, clear of the narrow seat cards.
+function portraitBetOffset(leftPct: number, topPct: number): { x: number; y: number } {
+  if (topPct > 80) return { x: 0, y: -22 }                     // hero: above the hole cards
+  if (topPct < 14) return { x: leftPct < 50 ? 5 : -5, y: 10 }   // top seats: below the panel
+  return { x: leftPct < 50 ? 24 : -24, y: 0 }                   // flanks: in toward the board
+}
+function portraitDealerOffset(leftPct: number, topPct: number): [number, number] {
+  if (topPct > 80) return [-25, -1]                            // hero: left of the panel
+  if (topPct < 14) return [leftPct < 50 ? -9 : 9, 9]           // top seats: outer corner, below
+  return [leftPct < 50 ? 11 : -11, 8]                          // flanks: just inside, below
+}
+const PORTRAIT_DOCK = 'absolute z-40 flex-row flex-wrap justify-center gap-1.5 p-1.5 rounded-2xl border border-white/12 bg-[#070d1a]/95 shadow-xl shadow-black/60 '
 
 // A jagged lightning path between two points (percent coords) for the all-in energy arc.
 function boltPoints(x1: number, y1: number, x2: number, y2: number): string {
@@ -484,8 +513,10 @@ export default function GamePage(): JSX.Element {
   const [confirmLeavePath, setConfirmLeavePath] = useState<string | null>(null)
 
   // ─── Mobile: touch + orientation. On a touch device the range/coach open on TAP
-  //     instead of hover; the table needs landscape so portrait shows a rotate prompt.
-  const { isTouch, isPhone, isPortrait, height: viewportH, reduceFx } = useDevice()
+  //     instead of hover. A phone held upright gets its own vertical table (portraitTable).
+  const { isTouch, isPhone, isPortrait, width: viewportW, height: viewportH, reduceFx } = useDevice()
+  // Portrait phone: vertical oval, 9 seats on a U around the felt, one-hand thumb bar.
+  const portraitTable = isPortrait && viewportW < 768
   // A phone in LANDSCAPE is wide (~850px) so width-based isPhone is false there — the
   // table must compact based on the short viewport HEIGHT instead.
   const compactTable = isTouch && viewportH < 540
@@ -566,9 +597,9 @@ export default function GamePage(): JSX.Element {
   const [sitOut, setSitOut] = useState(false)
   const [rebuyAmt, setRebuyAmt] = useState(stackBB * bbAmt)
   // Pre-action ("check box") queued while waiting for the hero's turn.
-  const [preAction, setPreActionState] = useState<'none' | 'fold' | 'checkcall'>('none')
-  const preActionRef = useRef<'none' | 'fold' | 'checkcall'>('none')
-  function setPreAction(v: 'none' | 'fold' | 'checkcall') { preActionRef.current = v; setPreActionState(v) }
+  const [preAction, setPreActionState] = useState<'none' | 'fold' | 'checkfold' | 'checkcall'>('none')
+  const preActionRef = useRef<'none' | 'fold' | 'checkfold' | 'checkcall'>('none')
+  function setPreAction(v: 'none' | 'fold' | 'checkfold' | 'checkcall') { preActionRef.current = v; setPreActionState(v) }
   // ── Range Vision: estimated ranges, tracked live per seat — ALWAYS ON now.
   // Hover any in-hand player → their range. Hover your own profile → range +
   // full coach advice (no buttons to click; it's a hover-card kept open while
@@ -593,7 +624,16 @@ export default function GamePage(): JSX.Element {
     playerTagsRef.current = n
     return n
   })
-  const crowdedDock = compactTable && gs.seats.length >= 7
+  // Board cards: one line that fits between the side seats on a portrait phone.
+  const boardW = portraitTable ? 37 : compactTable ? 40 : 62
+  const boardH = portraitTable ? 52 : compactTable ? 56 : 88
+  const chipOffset = (l: number, tp: number) => portraitTable ? portraitBetOffset(l, tp) : betOffset(l, tp)
+  const potPos = portraitTable ? PORTRAIT_POT : POT_POS
+  const crowdedDock = !portraitTable && compactTable && gs.seats.length >= 7
+  // Portrait: the side docks fold into a popover under the top bar (⋮ in the header).
+  const [toolsOpen, setToolsOpen] = useState(false)
+  // Portrait thumb bar: the sizing panel slides up above the three big buttons.
+  const [raiseOpen, setRaiseOpen] = useState(false)
   // Side docks — the "how does this work" tip on the look-at-a-player tool (tap to show).
   const [lookTip, setLookTip] = useState(false)
   useEffect(() => { if (!lookTip) return; const tm = setTimeout(() => setLookTip(false), 2600); return () => clearTimeout(tm) }, [lookTip])
@@ -785,6 +825,7 @@ export default function GamePage(): JSX.Element {
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
   function getSeatPosPct(idx: number, total: number): { left: string; top: string; transform: string } {
+    if (portraitTable) return portraitSeatPos(((idx - selectedSeat) + total) % total, total)
     // Hero always at bottom center (index maps to anglular position)
     // seats are ordered: hero at bottom, others clockwise
     const heroLocal = selectedSeat
@@ -815,10 +856,10 @@ export default function GamePage(): JSX.Element {
       const seatPos = getSeatPosPct(fromSeatIdx, total)
       const fromX = parseFloat(seatPos.left)
       const fromY = parseFloat(seatPos.top)
-      const off = betOffset(fromX, fromY)
+      const off = chipOffset(fromX, fromY)
       const flight: ChipFlight = {
         id, fromX: fromX + off.x, fromY: fromY + off.y,
-        toX: POT_POS.x, toY: POT_POS.y, amount, kind: 'collect',
+        toX: potPos.x, toY: potPos.y, amount, kind: 'collect',
       }
       setChipFlights(f => [...f, flight])
       setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), 750)
@@ -847,7 +888,7 @@ export default function GamePage(): JSX.Element {
       const toX = parseFloat(seatPos.left)
       const toY = parseFloat(seatPos.top)
       const flight: ChipFlight = {
-        id, fromX: POT_POS.x, fromY: POT_POS.y,
+        id, fromX: potPos.x, fromY: potPos.y,
         toX, toY, amount, kind: 'payout',
       }
       setChipFlights(f => [...f, flight])
@@ -3020,12 +3061,15 @@ export default function GamePage(): JSX.Element {
     if (!h) return
     const toCall = cur.currentBet - h.bet
     if (pa === 'fold') heroAction('FOLD')
+    else if (pa === 'checkfold') heroAction(toCall <= 0 ? 'CHECK' : 'FOLD')
     else { if (toCall <= 0) heroAction('CHECK'); else heroAction('CALL', Math.min(toCall, h.stack)) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHeroTurn])
 
   // A new hand clears any queued pre-action.
   useEffect(() => { setPreAction('none') }, [gs.handNum])
+  // The portrait sizing panel closes as soon as the hero's turn ends.
+  useEffect(() => { if (!isHeroTurn) setRaiseOpen(false) }, [isHeroTurn])
 
   // ─── All-in fire: impact (table shake) on the first all-in, an energy arc to each
   // player who pays it, and an arcade "ignite" sound — once per newly lit seat.
@@ -3092,24 +3136,6 @@ export default function GamePage(): JSX.Element {
         onLeave={() => { const p = confirmLeavePath; setConfirmLeavePath(null); if (p) navigate(p) }}
       />
 
-      {/* Phone in portrait — the table needs landscape. Prompt a rotation. */}
-      {isPhone && isPortrait && (
-        <div className="fixed inset-0 z-[300] flex flex-col items-center justify-center gap-5 px-8 text-center"
-          style={{ background: 'rgba(4,6,12,0.97)' }}>
-          <motion.div animate={{ rotate: [0, 0, 90, 90, 0] }} transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut', times: [0, 0.2, 0.45, 0.75, 1] }}>
-            <RotateCw size={58} className="text-[#00d4ff]" />
-          </motion.div>
-          <div>
-            <h2 className="text-lg font-black text-white">{t('game.rotateTitle')}</h2>
-            <p className="mt-1.5 text-[13px] text-white/55 max-w-xs mx-auto">{t('game.rotateBody')}</p>
-          </div>
-          <button onClick={() => navigate('/lobby')}
-            className="mt-2 text-[12px] text-white/45 underline underline-offset-2 hover:text-white/70">
-            {t('game.quit')}
-          </button>
-        </div>
-      )}
-
       {/* ── HEADER (draggable title bar) ── */}
       <header className={`app-drag flex items-center border-b border-white/8 flex-shrink-0 relative z-30 ${compactTable ? 'gap-1 px-2 py-0' : 'gap-3 px-4 py-2'}`}
         style={{background:'rgba(5,8,16,0.97)'}}>
@@ -3148,12 +3174,12 @@ export default function GamePage(): JSX.Element {
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-bold text-white/50 uppercase tracking-widest whitespace-nowrap">{t('sess.handLabel')}</span>
           <span className="text-[10px] font-bold text-[#c9a227]">#{gs.handNum}</span>
-          <span className="text-[10px] px-2 py-0.5 rounded border border-white/10 text-white/40 font-bold uppercase tracking-widest whitespace-nowrap">
+          {!portraitTable && <span className="text-[10px] px-2 py-0.5 rounded border border-white/10 text-white/40 font-bold uppercase tracking-widest whitespace-nowrap">
             {t('phase.' + gs.phase)}
-          </span>
+          </span>}
         </div>
-        <div className="h-4 w-px bg-white/10"/>
-        <div className="flex items-center gap-1.5">
+        {!portraitTable && <div className="h-4 w-px bg-white/10"/>}
+        <div className={`${portraitTable ? 'hidden' : 'flex'} items-center gap-1.5`}>
           <span className="text-[10px] text-white/45 uppercase tracking-wide">Pot</span>
           <span className="text-[11px] font-bold text-[#c9a227] font-mono whitespace-nowrap">
             {money(gs.pot)}{showBB && gs.pot > 0 && !compactTable && <span className="text-white/50 font-semibold"> · {bbLabel(gs.pot, bbAmt)}</span>}
@@ -3167,6 +3193,14 @@ export default function GamePage(): JSX.Element {
             className={`app-drag-none flex items-center gap-1.5 px-3 py-1.5 ${hdrTap} rounded-lg text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-all`}
             style={{background:'linear-gradient(135deg,#c9a227,#8B6810)',color:'#0a0a0a'}}>
             <Play size={12}/> {t('game.startShort')}
+          </button>
+        )}
+
+        {/* Portrait: every table tool sits in one popover under the bar (no side docks). */}
+        {portraitTable && (
+          <button onClick={() => setToolsOpen(v => !v)} aria-label={t('game.dockTools')}
+            className={`app-drag-none w-10 h-10 rounded-xl border flex items-center justify-center transition-colors ${toolsOpen ? 'border-[#00d4ff]/60 bg-[#00d4ff]/15 text-[#67e8f9]' : 'border-white/10 bg-white/5 text-white/65'}`}>
+            {toolsOpen ? <X size={18}/> : <MoreVertical size={18}/>}
           </button>
         )}
 
@@ -3189,15 +3223,15 @@ export default function GamePage(): JSX.Element {
 
       {/* ── TABLE AREA ── */}
       <div className="flex-1 relative overflow-hidden min-h-0"
-        onClick={isTouch ? () => { setHoverSeat(null); cancelOppGrace() } : undefined}>
+        onClick={isTouch ? () => { setHoverSeat(null); cancelOppGrace(); setToolsOpen(false) } : undefined}>
         <Room variant={roomVariant}/>
 
         {/* ── SIDE DOCKS ── the table's tools, on the outer edges (clear of the seats and
             of the coach cards): coach & reading tools on the left, flow controls on the
             right. Desktop: the left dock leaves the menu's hover strip free; touch: the
             dock's first button opens the menu (it replaces the old edge tab). */}
-        <div className={`absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
-          style={{ left: isTouch ? 'max(4px, env(safe-area-inset-left))' : 24 }}
+        <div className={portraitTable ? `${PORTRAIT_DOCK} ${toolsOpen ? 'flex' : 'hidden'}` : `absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+          style={portraitTable ? { top: 6, left: 8, right: 8, width: 'fit-content', marginInline: 'auto' } : { left: isTouch ? 'max(4px, env(safe-area-inset-left))' : 24 }}
           onClick={e => e.stopPropagation()}>
           {isTouch && (
             <DockButton side="left" icon={<Menu size={18}/>} label={t('game.dockMenu')}
@@ -3251,8 +3285,8 @@ export default function GamePage(): JSX.Element {
         </div>
 
         {gs.phase !== 'idle' && (!crowdedDock || dockOpen) && (
-          <div className={`absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
-            style={{ right: isTouch ? 'max(4px, env(safe-area-inset-right))' : 16 }}
+          <div className={portraitTable ? `${PORTRAIT_DOCK} ${toolsOpen ? 'flex' : 'hidden'}` : `absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+            style={portraitTable ? { top: 62, left: 8, right: 8, width: 'fit-content', marginInline: 'auto' } : { right: isTouch ? 'max(4px, env(safe-area-inset-right))' : 16 }}
             onClick={e => e.stopPropagation()}>
             {sessionFormat && !simMode && (
               <DockButton side="right" icon={<FastForward size={18}/>}
@@ -3424,6 +3458,7 @@ export default function GamePage(): JSX.Element {
             crosses this boundary to reach it). The film closes via its own zone-leave,
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
+          style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: 4 } : undefined}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3436,16 +3471,19 @@ export default function GamePage(): JSX.Element {
 
             {/* Table SVG */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none"
-              style={{padding:'18px 28px'}}>
-              <div style={{width:'100%',maxWidth:1120}}>
+              style={portraitTable ? undefined : {padding:'18px 28px'}}>
+              <div style={portraitTable
+                // Portrait: the same oval stood on its end — its width is the box's HEIGHT.
+                ? { width: 'min(calc((100dvh - 150px) * 0.94), 158vw)', flexShrink: 0, transform: 'rotate(90deg)' }
+                : {width:'100%',maxWidth:1120}}>
                 <TableSVG variant={roomVariant}/>
               </div>
             </div>
 
             {/* Community cards */}
             {gs.phase !== 'idle' && gs.phase !== 'dealing' && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top:'34%',transform:'translate(-50%,-50%)'}}>
-                <div className={`flex items-end ${compactTable ? 'gap-1' : 'gap-2'}`}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)'}}>
+                <div className={`flex items-end ${compactTable || portraitTable ? 'gap-1' : 'gap-2'}`}>
                   {gs.community.map((card, i) => (
                     <AnimatePresence key={i}>
                       {card ? (
@@ -3453,10 +3491,10 @@ export default function GamePage(): JSX.Element {
                           initial={{y:-40,opacity:0,scale:0.5,rotateY:90}}
                           animate={{y:0,opacity:1,scale:1,rotateY:0}}
                           transition={{type:'spring',stiffness:300,damping:25,delay:i*0.08}}>
-                          <PlayingCard rank={card.rank} suit={card.suit} w={compactTable?40:62} h={compactTable?56:88}/>
+                          <PlayingCard rank={card.rank} suit={card.suit} w={boardW} h={boardH}/>
                         </motion.div>
                       ) : (
-                        <EmptySlot key={`empty-${i}`} w={compactTable?40:62} h={compactTable?56:88}/>
+                        <EmptySlot key={`empty-${i}`} w={boardW} h={boardH}/>
                       )}
                     </AnimatePresence>
                   ))}
@@ -3468,9 +3506,9 @@ export default function GamePage(): JSX.Element {
                 central chip pile represents what's already collected; live bets
                 still sit in front of players until the street ends. */}
             {gs.phase !== 'idle' && gs.pot > 0 && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top:`${POT_POS.y}%`,transform:'translate(-50%,-50%)'}}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top:`${potPos.y}%`,transform:'translate(-50%,-50%)'}}>
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/70 border border-[#c9a227]/30 backdrop-blur-sm"
-                  style={compactTable ? { transform: 'scale(0.56)' } : undefined}>
+                  style={compactTable ? { transform: 'scale(0.56)' } : portraitTable ? { transform: 'scale(0.78)' } : undefined}>
                   {collectedPot > 0 && <ChipStack amount={collectedPot} sz={compactTable?10:20} maxVisible={6}/>}
                   <div className="flex flex-col leading-none">
                     <span className="text-[10px] text-white/45 uppercase tracking-widest">Pot total</span>
@@ -3490,15 +3528,16 @@ export default function GamePage(): JSX.Element {
                 <SeatPanel
                   key={seat.idx}
                   seat={seat}
-                  compact={compactTable}
+                  compact={compactTable || (portraitTable && !seat.isHero)}
                   bbUnit={showBB ? bbAmt : 0}
                   hideLevel={!!cfg.hideProfiles}
                   tagColor={playerTags[seat.idx] ? TAG_COLOR[playerTags[seat.idx]] : undefined}
                   tagTitle={`${t('game.tagHint')} · ${t(TAG_LABEL_KEY[playerTags[seat.idx] ?? 'none'])}`}
                   onTag={cfg.hideProfiles && !seat.isHero ? () => cycleTag(seat.idx) : undefined}
                   fire={cineOn && !seat.isFolded ? seat.fire : undefined}
-                  avatarSize={compactTable ? (seat.isHero ? 56 : 46) : 42}
-                  style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)` : pos.transform }}
+                  avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
+                  style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
+                    : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
                   isWinner={isWinner}
                   isShowdown={isShowdown}
                   turnSeconds={decisionTimer}
@@ -3577,16 +3616,17 @@ export default function GamePage(): JSX.Element {
               const pos = getSeatPosPct(gs.dealerIdx, gs.seats.length)
               const leftPct = parseFloat(pos.left)
               const topPct = parseFloat(pos.top)
-              // Offset dealer button slightly toward center
-              const offX = leftPct < 50 ? 8 : -8
-              const offY = topPct < 50 ? 6 : -6
+              // Offset dealer button slightly toward center (portrait: clear of the narrow seat
+              // cards and of the hero's hole cards)
+              const [offX, offY] = portraitTable ? portraitDealerOffset(leftPct, topPct)
+                : [leftPct < 50 ? 8 : -8, topPct < 50 ? 6 : -6]
               return (
                 <motion.div className="absolute pointer-events-none"
                   initial={false}
                   animate={{ left: `${leftPct + offX}%`, top: `${topPct + offY}%` }}
                   transition={{ type: 'spring', stiffness: 120, damping: 18, mass: 0.7 }}
                   style={{ transform: 'translate(-50%,-50%)', zIndex: 15 }}>
-                  <DealerButtonToken size={compactTable?17:34}/>
+                  <DealerButtonToken size={compactTable?17:portraitTable?22:34}/>
                 </motion.div>
               )
             })()}
@@ -3595,7 +3635,7 @@ export default function GamePage(): JSX.Element {
             {gs.phase !== 'idle' && gs.seats.map(seat => {
               if (seat.bet <= 0 || seat.isFolded) return null
               const pos = getSeatPosPct(seat.idx, gs.seats.length)
-              const off = betOffset(parseFloat(pos.left), parseFloat(pos.top))
+              const off = chipOffset(parseFloat(pos.left), parseFloat(pos.top))
               return (
                 <motion.div key={`bet-${seat.idx}`}
                   className="absolute pointer-events-none flex flex-col items-center gap-1"
@@ -3656,7 +3696,7 @@ export default function GamePage(): JSX.Element {
           {/* Action buttons — compact & centred (not full-width) so the felt shows through.
               `relative` anchors the floating raise-preset column; pointer-events re-enabled
               here (the gradient wrapper is click-through). */}
-          <div className={`relative pointer-events-auto flex items-center justify-center px-4 ${compactTable ? 'gap-2 py-1' : 'gap-2.5 py-2'}`}>
+          <div className={`relative pointer-events-auto flex items-center justify-center ${portraitTable ? 'px-3 gap-2 pt-1 pb-2' : compactTable ? 'px-4 gap-2 py-1' : 'px-4 gap-2.5 py-2'}`}>
             {heroAllInLive ? (
               <div className="flex-1 flex items-center justify-center gap-2">
                 <div className="w-2 h-2 rounded-full bg-purple-400 animate-pulse"/>
@@ -3697,6 +3737,78 @@ export default function GamePage(): JSX.Element {
                   style={{background:'linear-gradient(135deg,#22aa44,#145c22)',color:'white'}}>
                   Rebuy
                 </motion.button>
+              </div>
+            ) : isHeroTurn && portraitTable ? (
+              /* ── One-hand thumb bar: three full-width buttons; RAISE unfolds the sizing panel ── */
+              <div className="flex-1 flex flex-col gap-2 min-w-0">
+                {raiseOpen && canRaise && (() => {
+                  const sizeTo = (frac: number) => clampRaise(gs.currentBet + Math.round((gs.pot + callAmt) * frac / bbAmt) * bbAmt)
+                  const minTo = Math.min(minRaiseTo, heroMaxTo)
+                  const amt = clampRaise(heroBetAmt)
+                  const presets = [
+                    { label: isOpenBet ? 'Min' : '2x', amt: isOpenBet ? minTo : clampRaise(gs.currentBet * 2) },
+                    { label: '½ Pot', amt: sizeTo(1 / 2) },
+                    { label: '¾ Pot', amt: sizeTo(3 / 4) },
+                    { label: 'Pot', amt: sizeTo(1) },
+                    { label: 'All-in', amt: heroMaxTo },
+                  ]
+                  return (
+                    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+                      className="rounded-2xl border border-[#c9a227]/40 p-2.5 flex flex-col gap-2.5 shadow-2xl shadow-black/70"
+                      style={{ background: 'rgba(14,11,5,0.97)' }}>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {presets.map(p => {
+                          const on = amt === Math.min(p.amt, heroMaxTo)
+                          return (
+                            <button key={p.label} onClick={() => setHeroBetAmt(Math.min(p.amt, heroMaxTo))}
+                              className={`min-h-[44px] rounded-lg border flex flex-col items-center justify-center leading-tight transition-colors ${on ? 'border-[#f5c542] bg-[#c9a227]/30 text-[#fff1c2]' : p.label === 'All-in' ? 'border-purple-500/50 bg-purple-950/50 text-purple-100' : 'border-[#c9a227]/35 bg-[#1a1408] text-[#f6dd85]'}`}>
+                              <span className="text-[11px] font-black whitespace-nowrap">{p.label}</span>
+                              <span className="text-[10px] font-mono opacity-75 whitespace-nowrap">{bbLabel(Math.min(p.amt, heroMaxTo), bbAmt)}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <input type="range" min={minTo} max={heroMaxTo} step={bbAmt} value={amt}
+                          onChange={e => setHeroBetAmt(Number(e.target.value))}
+                          className="flex-1 h-9 accent-[#c9a227]" aria-label={t('game.betSize')} />
+                        <div className="text-right leading-tight shrink-0">
+                          <p className="text-[15px] font-black font-mono text-[#f5c542]">{money(amt)}</p>
+                          <p className="text-[10px] font-mono text-white/50">{bbLabel(amt, bbAmt)}</p>
+                        </div>
+                      </div>
+                      <motion.button whileTap={{ scale: 0.97 }}
+                        onClick={() => { setRaiseOpen(false); heroAction(isOpenBet ? 'BET' : 'RAISE', amt) }}
+                        className="min-h-[50px] w-full rounded-xl font-black uppercase tracking-widest text-[15px]"
+                        style={{ background: 'linear-gradient(135deg,#f5d76e,#c9a227)', color: '#1a1206' }}>
+                        {amt >= heroMaxTo ? 'All-in' : isOpenBet ? 'Bet' : 'Raise'} {money(amt)}
+                      </motion.button>
+                    </motion.div>
+                  )
+                })()}
+                <div className="grid grid-cols-3 gap-2">
+                  <motion.button whileTap={{ scale: 0.95 }} onClick={() => heroAction('FOLD')}
+                    className="min-h-[54px] rounded-xl border border-red-600/50 bg-red-900/40 text-red-200 font-black uppercase tracking-widest text-[15px]">
+                    Fold
+                  </motion.button>
+                  {canCheck ? (
+                    <motion.button whileTap={{ scale: 0.95 }} onClick={() => heroAction('CHECK')}
+                      className="min-h-[54px] rounded-xl border border-sky-500/50 bg-sky-900/40 text-sky-100 font-black uppercase tracking-widest text-[15px]">
+                      Check
+                    </motion.button>
+                  ) : (
+                    <motion.button whileTap={{ scale: 0.95 }} onClick={() => heroAction('CALL', callAmt)}
+                      className="min-h-[54px] rounded-xl border border-emerald-500/50 bg-emerald-900/40 text-emerald-100 font-black uppercase leading-tight flex flex-col items-center justify-center">
+                      <span className="text-[15px] tracking-widest">Call</span>
+                      <span className="text-[11px] font-mono font-bold opacity-85">{money(callAmt)}</span>
+                    </motion.button>
+                  )}
+                  <motion.button whileTap={{ scale: 0.95 }} disabled={!canRaise}
+                    onClick={() => { if (!raiseOpen) setHeroBetAmt(v => clampRaise(v)); setRaiseOpen(v => !v) }}
+                    className={`min-h-[54px] rounded-xl border font-black uppercase tracking-widest text-[15px] disabled:opacity-30 ${raiseOpen ? 'border-[#f5c542] bg-[#c9a227]/35 text-[#fff1c2]' : 'border-[#c9a227]/55 bg-[#3a2c08]/70 text-[#f5c542]'}`}>
+                    {isOpenBet ? 'Bet' : 'Raise'}
+                  </motion.button>
+                </div>
               </div>
             ) : isHeroTurn ? (
               <>
@@ -3801,6 +3913,20 @@ export default function GamePage(): JSX.Element {
                       style={{background:sitOut?'linear-gradient(135deg,#22aa44,#145c22)':'linear-gradient(135deg,#c9a227,#8B6810)',color:sitOut?'white':'#0a0a0a'}}>
                       {sitOut ? 'Sit In' : 'Sit Out'}
                     </button>
+                  </div>
+                ) : heroInHand && portraitTable ? (
+                  <div className="grid grid-cols-3 gap-2 w-full">
+                    {([
+                      ['fold', 'Auto-Fold', 'border-red-500 bg-red-600/30 text-red-100', 'border-red-700/45 bg-red-900/20 text-red-300/90'],
+                      ['checkfold', 'Check/Fold', 'border-amber-400 bg-amber-600/30 text-amber-100', 'border-amber-700/45 bg-amber-900/20 text-amber-300/90'],
+                      ['checkcall', preCanCheck ? 'Check' : `Call ${money(preCallAmt)}`, 'border-emerald-400 bg-emerald-600/30 text-emerald-100', 'border-emerald-700/45 bg-emerald-900/20 text-emerald-300/90'],
+                    ] as const).map(([v, label, on, off]) => (
+                      <button key={v} onClick={() => setPreAction(preAction === v ? 'none' : v)}
+                        className={`min-h-[48px] flex items-center justify-center gap-1.5 px-1 rounded-xl border text-[12px] font-bold uppercase tracking-wide whitespace-nowrap transition-all ${preAction === v ? on : off}`}>
+                        <span className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center text-[10px] ${preAction === v ? 'bg-white/25 border-white/60' : 'border-current opacity-60'}`}>{preAction === v ? '✓' : ''}</span>
+                        <span className="truncate">{label}</span>
+                      </button>
+                    ))}
                   </div>
                 ) : heroInHand ? (
                   /* Pre-action check boxes — compact (same footprint as the turn buttons),
@@ -3989,7 +4115,7 @@ export default function GamePage(): JSX.Element {
       <AnimatePresence>
         {cine && (
           <AllInShowdownOverlay key={`cine-${cine.gen}-${gs.handNum}`} players={cine.players} board={cine.community}
-            known={cine.known} compact={compactTable || isPhone} onDone={finishCinematic}/>
+            known={cine.known} compact={compactTable || isPhone || portraitTable} portrait={portraitTable} onDone={finishCinematic}/>
         )}
       </AnimatePresence>
 

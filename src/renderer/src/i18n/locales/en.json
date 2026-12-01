@@ -659,6 +659,7 @@
     "tag_tight": "Tight reg",
     "tag_aggro": "Aggressive reg",
     "dockTools": "Tools",
+    "betSize": "Bet size",
     "dockCoach": "Coach",
     "dockHistory": "History",
     "followCoach": "Follow the coach"

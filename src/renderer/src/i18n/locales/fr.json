@@ -659,6 +659,7 @@
     "tag_tight": "Reg serré",
     "tag_aggro": "Reg agressif",
     "dockTools": "Outils",
+    "betSize": "Montant de la mise",
     "dockCoach": "Coach",
     "dockHistory": "Historique",
     "followCoach": "Suivre le coach"

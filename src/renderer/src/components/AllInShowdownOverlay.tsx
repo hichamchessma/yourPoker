@@ -37,13 +37,15 @@ const RANK_WORD: Record<number, string> = { 14: 'hand.rankA', 13: 'hand.rankK', 
 const RANK_PLURAL: Record<number, string> = { 14: 'allin.rk_A', 13: 'allin.rk_K', 12: 'allin.rk_Q', 11: 'allin.rk_J' }
 const same = (a: Card, b: Card) => a.rank === b.rank && a.suit === b.suit
 
-export default function AllInShowdownOverlay({ players, board, known, compact, onDone }: {
+export default function AllInShowdownOverlay({ players, board, known, compact, portrait = false, onDone }: {
   players: CinePlayer[]
   /** The full 5-card board (pre-drawn from the real deck). */
   board: Card[]
   /** How many board cards were already out when the betting closed (0, 3 or 4). */
   known: number
   compact: boolean
+  /** Phone held upright: heads-up stacks opponent / VS + board / hero; multiway is a 2-column grid. */
+  portrait?: boolean
   /** Called ONCE — at the end of the cinematic or on "Skip". */
   onDone: () => void
 }) {
@@ -125,7 +127,8 @@ export default function AllInShowdownOverlay({ players, board, known, compact, o
   const hu = players.length === 2
   const n = players.length
   // Card sizes: big face-to-face heads-up, smaller as the multiway strip fills up.
-  const hole = hu ? (compact ? [46, 64] : [86, 120]) : n <= 4 ? (compact ? [38, 53] : [62, 87]) : n <= 6 ? (compact ? [31, 43] : [50, 70]) : (compact ? [26, 36] : [42, 59])
+  const hole = portrait ? (hu ? [54, 76] : n <= 4 ? [38, 53] : [30, 42])
+    : hu ? (compact ? [46, 64] : [86, 120]) : n <= 4 ? (compact ? [38, 53] : [62, 87]) : n <= 6 ? (compact ? [31, 43] : [50, 70]) : (compact ? [26, 36] : [42, 59])
   const bc = compact ? [44, 62] : [74, 104]
   const av = hu ? (compact ? 34 : 56) : n <= 4 ? (compact ? 28 : 44) : (compact ? 22 : 34)
 
@@ -139,8 +142,8 @@ export default function AllInShowdownOverlay({ players, board, known, compact, o
         initial={{ opacity: 0, y: hu ? 0 : -14, x: hu ? (i === 0 ? -40 : 40) : 0 }}
         animate={{ opacity: lost ? 0.45 : 1, y: 0, x: 0 }}
         transition={{ duration: 0.35, delay: 0.05 * i }}
-        className={`relative flex flex-col items-center rounded-2xl border ${compact ? 'px-1.5 py-1 gap-0.5' : 'px-3 py-2.5 gap-1.5'} ${isWin ? 'cine-winner' : ''}`}
-        style={{ background: 'rgba(6,10,22,0.82)', borderColor: isWin ? '#f5c542' : p.fire === 'agg' ? 'rgba(255,140,40,0.55)' : 'rgba(80,170,255,0.5)', minWidth: hu ? (compact ? 150 : 250) : undefined }}>
+        className={`relative flex flex-col items-center rounded-2xl border ${portrait && !hu ? 'w-full' : ''} ${compact ? 'px-1.5 py-1 gap-0.5' : 'px-3 py-2.5 gap-1.5'} ${isWin ? 'cine-winner' : ''}`}
+        style={{ background: 'rgba(6,10,22,0.82)', borderColor: isWin ? '#f5c542' : p.fire === 'agg' ? 'rgba(255,140,40,0.55)' : 'rgba(80,170,255,0.5)', minWidth: hu ? (portrait ? 220 : compact ? 150 : 250) : undefined }}>
         {isWin && <Sparks />}
         <div className={`flex items-center ${compact ? 'gap-1' : 'gap-2'}`}>
           <div className={`rounded-full shrink-0 ${p.fire === 'agg' ? 'fire-agg' : 'fire-call'}`}>
@@ -217,7 +220,22 @@ export default function AllInShowdownOverlay({ players, board, known, compact, o
       onClick={e => e.stopPropagation()}>
       <div className={`w-full h-full flex flex-col items-center justify-center ${compact ? 'gap-2 px-2' : 'gap-6 px-6'} ${fx === 'turn' || fx === 'river' ? 'cine-shake' : ''}`}>
         <p className={`font-black uppercase tracking-[0.3em] text-white/60 ${compact ? 'text-[9px]' : 'text-[11px]'}`}>{t('allin.title')}</p>
-        {hu ? (
+        {portrait && hu ? (() => {
+          // Opponent on top, VS + board in the middle, the hero (players[0] when in) at the bottom.
+          const [low, top] = players[1].isHero ? [1, 0] : [0, 1]
+          return (
+            <div className="flex flex-col items-center gap-2">
+              {block(players[top], top)}
+              <span className="cine-vs font-black italic text-[24px] leading-none">VS</span>
+              {boardRow}
+              {block(players[low], low)}
+            </div>
+          )
+        })() : portrait ? (
+          <div className="grid grid-cols-2 gap-1.5 w-full max-w-[400px]">
+            {players.map(block)}
+          </div>
+        ) : hu ? (
           <div className={`flex items-center ${compact ? 'gap-3' : 'gap-8'}`}>
             {block(players[0], 0)}
             <span className={`cine-vs font-black italic ${compact ? 'text-[22px]' : 'text-[46px]'}`}>VS</span>
@@ -228,7 +246,7 @@ export default function AllInShowdownOverlay({ players, board, known, compact, o
             {players.map(block)}
           </div>
         )}
-        {boardRow}
+        {!(portrait && hu) && boardRow}
       </div>
       <button onClick={finish}
         className="absolute top-2 right-2 min-h-[44px] px-3 rounded-xl border border-white/15 bg-black/55 text-white/75 hover:text-white hover:border-white/35 text-[12px] font-bold flex items-center gap-1.5 transition-colors"

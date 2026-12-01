@@ -121,7 +121,10 @@ et le moins coûteux à perdre. Les scores de perf, minuscules, sont synchronis�
   tout vers `index.html`), `HashRouter` sur Electron (`file://`). Voir `main.tsx`.
 - **Code-splitting** : seules landing/auth/lobby sont eager ; tout le reste est en `React.lazy`. Ne
   ré-importe pas statiquement une page lourde dans le shell, ça annulerait le découpage.
-- **Mobile** : la table se joue en **paysage forcé** (`RotateGate`). `compactTable` pilote le scaling.
+- **Mobile** : la table se joue dans les **deux orientations**. Paysage : `compactTable` pilote le scaling.
+  Portrait (`portraitTable` = portrait et largeur < 768) : ovale vertical, sièges en U (`portraitSeatPos`), barre
+  d'action « une main » (FOLD / CALL / RAISE + panneau de sizing), outils du dock dans un popover (⋮). Les setups
+  cash / MTT s'empilent en portrait ; seul le replay (`HandHistoryModal`) garde `RotateGate`.
   `globals.css` neutralise `backdrop-filter` sur pointeur grossier, fige `text-size-adjust` (iOS
   gonfle le texte en paysage) et gère les safe-areas (`.safe-pb` / `.safe-px`).
 

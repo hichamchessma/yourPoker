@@ -7,7 +7,6 @@ import { useAuthStore } from '../store/authStore'
 import { useLiveSession } from '../store/liveSessionStore'
 import { useDevice } from '../lib/useDevice'
 import { ResumeSessionModal } from '../components/SessionDialogs'
-import RotateGate from '../components/RotateGate'
 
 // ── Types ──────────────────────────────────────────────────────────
 type SlotType = 'bot' | 'human' | 'empty'
@@ -198,7 +197,9 @@ export default function TrainingSetupPage(): JSX.Element {
   const navigate = useNavigate()
   const { user } = useAuthStore()
   const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Joueur'
-  const { reduceFx } = useDevice()
+  const { reduceFx, isPortrait, width: vw } = useDevice()
+  // Phone held upright: the 3 columns stack (table + confirm first, settings below, scrolling).
+  const portrait = isPortrait && vw < 768
 
   const savedSession = useLiveSession(s => s.cash)
   const clearResumable = useLiveSession(s => s.clearResumable)
@@ -337,7 +338,6 @@ export default function TrainingSetupPage(): JSX.Element {
 
   return (
     <div className="relative flex flex-col h-full bg-poker-darker overflow-hidden">
-      <RotateGate onQuit={() => navigate('/lobby')} />
       <ResumeSessionModal
         open={showResume && !!savedSession}
         label={savedSession?.label ?? ''}
@@ -382,11 +382,11 @@ export default function TrainingSetupPage(): JSX.Element {
           ))}
         </div>
 
-        {/* Main row — always 3 columns (landscape is forced on phones via RotateGate) */}
-        <div className="flex-1 flex gap-2 md:gap-3 min-h-0">
+        {/* Main row — 3 columns; a portrait phone stacks them (table + confirm first) and scrolls */}
+        <div className={portrait ? 'flex-1 flex flex-col gap-2 min-h-0 overflow-y-auto pb-3' : 'flex-1 flex gap-2 md:gap-3 min-h-0'}>
 
           {/* ── LEFT PANEL ── */}
-          <div className="w-36 md:w-44 flex-shrink-0 flex flex-col gap-1.5 md:gap-2 overflow-y-auto md:overflow-hidden">
+          <div className={portrait ? 'w-full flex-shrink-0 flex flex-col gap-1.5' : 'w-36 md:w-44 flex-shrink-0 flex flex-col gap-1.5 md:gap-2 overflow-y-auto md:overflow-hidden'}>
 
             {/* Number of players */}
             <div className="glass-card p-3 flex-shrink-0">
@@ -469,7 +469,8 @@ export default function TrainingSetupPage(): JSX.Element {
           </div>
 
           {/* ── CENTER: TABLE + CONFIRM ── */}
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 md:gap-3 [@media(max-height:500px)]:gap-1.5 min-h-0">
+          <div className={portrait ? 'order-first flex-shrink-0 flex flex-col items-center justify-center gap-2' : 'flex-1 flex flex-col items-center justify-center gap-2 md:gap-3 [@media(max-height:500px)]:gap-1.5 min-h-0'}
+            style={portrait ? { height: 'min(64vh, 520px)' } : undefined}>
 
             {/* Table wrapper */}
             <div ref={tableRef} className="relative w-full max-w-2xl flex-1 min-h-0 flex items-center justify-center">
@@ -649,7 +650,7 @@ export default function TrainingSetupPage(): JSX.Element {
           </div>
 
           {/* ── RIGHT PANEL ── */}
-          <div className="w-40 md:w-52 flex-shrink-0 flex flex-col gap-1.5 md:gap-2 overflow-y-auto md:overflow-hidden">
+          <div className={portrait ? 'w-full flex-shrink-0 flex flex-col gap-1.5' : 'w-40 md:w-52 flex-shrink-0 flex flex-col gap-1.5 md:gap-2 overflow-y-auto md:overflow-hidden'}>
 
             {/* Currency + Big-blind value + Stack */}
             <div className="glass-card p-3 flex-shrink-0">
