@@ -1206,8 +1206,12 @@ export default function GamePage(): JSX.Element {
         if (a.amount > maxTo + 1e-6) { preRaises++; maxTo = a.amount }
         else if (preRaises === 0 && a.actionType === 'CALL') limpers++
       }
+      // Effective stack vs the deepest live opponent, and the REAL price of the call
+      // (capped at our stack) — a big re-jam is called off on the pot odds.
+      const oppDeep = Math.max(0, ...state.seats.filter(s => s.idx !== seat.idx && !s.isFolded && !s.isEliminated).map(s => s.stack + s.bet))
+      const effBB = bbAmt > 0 ? Math.min(seat.stack + seat.bet, oppDeep) / bbAmt : 0
       const pp = preflopProbs(psv, posBonus, preRaises, tier, toCall, bbAmt > 0 ? toCall / bbAmt : 0,
-        { key: handKeyFromCards(c1, c2), live: cfg.tableStyle === 'live', limpers })
+        { key: handKeyFromCards(c1, c2), live: cfg.tableStyle === 'live', limpers, potOdds: effOdds, effBB })
       let acc = pp.aggr
       if (rand < acc) {
         const size = preRaises === 0 ? 0.8 : 0.9     // opens a touch smaller than re-raises

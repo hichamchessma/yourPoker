@@ -9,6 +9,7 @@
 //
 import { bestHandScore, evalFive, computeSidePots, distributePayouts, resolveAction, isReopened, type BetTable } from '../src/renderer/src/lib/pokerEngine'
 import { allInEquity, eval7, best7 } from '../src/renderer/src/lib/allInEquity'
+import { preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 
 const C = (r: string, s: string) => ({ rank: r, suit: s })
 const H = (str: string) => str.trim().split(/\s+/).map(x => C(x[0], x[1])) as any   // "Ah Kd Qc" → cards
@@ -235,6 +236,41 @@ console.log('F. Équité all-in (runout exact) :')
   const ms = performance.now() - t0
   console.log(`   flop 6-way exact : ${ms.toFixed(1)} ms`)
   t(ms < 60, 'runout exact au flop à 6 joueurs en quelques ms (borne large : < 60 ms)')
+}
+
+// ════ G. BOTS PRÉFLOP : AK / QQ+ NE FOLDENT JAMAIS UN 4-BET TAPIS (pot-committed) ════
+console.log('G. Bots vs 4-bet / 3-bet tapis (premiums + cote du pot) :')
+{
+  // La main #20 (cash 75/150) : Solid Steve (Pro) 3-bet à 1 500 avec AKo, ~46 BB, puis 4-bet
+  // all-in en face → il reste 5 425 à payer dans un pot de ~8 500 (cote ≈ 39 %).
+  const bb = 150
+  const spot = (hand: string, tier: number, o: { raises?: number; toCall?: number; pot?: number; effBB?: number } = {}) => {
+    const cards = H(hand)
+    const key = (() => {
+      const R = '23456789TJQKA', [a, b] = cards.map((c: any) => c.rank).sort((x: string, y: string) => R.indexOf(y) - R.indexOf(x))
+      return a === b ? a + b : a + b + (cards[0].suit === cards[1].suit ? 's' : 'o')
+    })()
+    const toCall = o.toCall ?? 5425, pot = o.pot ?? 8500
+    return preflopProbs(preflopStrength(cards[0], cards[1]), POS_BONUS['CO'], o.raises ?? 3, tier, toCall, toCall / bb,
+      { key, potOdds: toCall / (pot + toCall), effBB: o.effBB ?? 46 })
+  }
+  const noFold = (pp: any) => pp.fold === 0
+  t(spot('As Kc', 2).call === 1, 'main #20 : Solid (Pro) 3-bet AKo à 46 BB → CALL le 4-bet tapis (plus de fold)')
+  for (const tier of [1, 2, 3]) {
+    for (const h of ['As Kc', 'As Ks', 'Qs Qd', 'Ks Kd', 'Ah Ad']) {
+      t(noFold(spot(h, tier)), `niveau ${tier} : ${h} ne folde jamais un 4-bet tapis à 46 BB`)
+      t(noFold(spot(h, tier, { toCall: 13500, pot: 16000, effBB: 100 })), `niveau ${tier} : ${h} ne folde jamais un 4-bet tapis à 100 BB`)
+      t(noFold(spot(h, tier, { raises: 2, toCall: 5800, pot: 6800 })), `niveau ${tier} : ${h} ne folde jamais un 3-bet tapis après avoir ouvert`)
+    }
+  }
+  t(spot('As Kc', 2, { toCall: 21000, pot: 24000, effBB: 150 }).fold === 1, '150 BB effectifs (> 120) : le verrou premium ne s’applique plus à AKo')
+  // cote du pot : la value du tier suivant paie un gros tapis, les bluffs de 3-bet foldent
+  t(spot('Ts Td', 2).call === 1, 'TT à 46 BB face au 4-bet tapis (cote 39 %, équité ~40 %) → CALL (pot-committed)')
+  t(spot('As Qs', 2).call === 1, 'AQs idem → CALL')
+  t(spot('As 5s', 3).fold === 1, 'A5s (bluff de 3-bet) → FOLD face au 4-bet tapis')
+  t(spot('Kc Jd', 2).fold === 1, 'KJo (bluff) → FOLD')
+  t(spot('Ts Td', 2, { toCall: 13500, pot: 9000, effBB: 100 }).fold === 1, 'TT à 100 BB, mauvaise cote (60 %) → FOLD')
+  t(spot('Ts Td', 2, { toCall: 1950, pot: 3300, effBB: 100 }).fold === 1, 'un 4-bet NON tapis (13 BB à payer) reste une décision de range : TT folde')
 }
 
 console.log('\n' + '═'.repeat(52))

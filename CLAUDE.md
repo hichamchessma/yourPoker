@@ -32,7 +32,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
 | **Coach** (134) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables | `npm run bench:coach` |
-| **Moteur** (65) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`) | `npm run bench:engine` |
+| **Moteur** (118) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`), **bots préflop : AK/QQ+ jamais foldés vs 3-bet/4-bet tapis (≤ 120 BB) + call-off à la cote du pot** | `npm run bench:engine` |
 
 Un banc échoué **sort en code 1** et liste les invariants cassés. Les assertions utilisent des mains
 franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Monte-Carlo.

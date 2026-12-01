@@ -139,7 +139,28 @@ export function policyFor(tier: number, human: boolean, mood = 0): PolicyParams 
 // Extra preflop context: the hand's 169 key (some ranges are hand-specific, e.g. a Pro
 // 4-bets AKs but not AKo), the "live" table dynamic (Marrakech-style low-stakes live game)
 // and the number of limpers already in.
-export interface PreflopStyle { key?: string; live?: boolean; limpers?: number }
+export interface PreflopStyle {
+  key?: string; live?: boolean; limpers?: number
+  /** Price of the call: amount to call / (pot + amount to call). Lets a big re-jam be
+   *  called on the pot odds (pot-committed) instead of on hand strength alone. */
+  potOdds?: number
+  /** Effective stack (BB) vs the raiser — the premium lock holds up to 120bb. */
+  effBB?: number
+}
+
+// Never-fold premiums vs a 3-bet / 4-bet (shove or not) up to 120bb effective: whatever
+// the profile, AA-QQ and AK are never folded to a re-raise (a "Solid" bot used to 3-bet
+// AKo at 46bb and fold it to the 4-bet jam for a ~3:1 price).
+const PREMIUM_LOCK = new Set(['AA', 'KK', 'QQ', 'AKs', 'AKo'])
+const PREMIUM_LOCK_MAX_BB = 120
+// Equity of the next value tier vs a re-jam range (QQ+, AK + some JJ-TT / AQ / A5s
+// bluffs). Against a BIG re-raise these call when the pot odds are good enough
+// (pot-committed) — the pure 3-bet bluffs (A2s-A5s, KJo…) aren't listed: they fold.
+const JAM_CALL_EQ: Record<string, number> = {
+  JJ: 0.45, TT: 0.40, '99': 0.36, '88': 0.34, AQs: 0.40, AQo: 0.37, AJs: 0.36, AJo: 0.33, KQs: 0.35, ATs: 0.34, KQo: 0.32,
+}
+// A re-raise this big (in BB to call) is a call-OFF decision: pot odds, not flat ranges.
+const CALL_OFF_BB = 18
 export function preflopProbs(psv: number, posBonus: number, priorRaises: number, tier: number, toCall: number, priceBB = 0, st: PreflopStyle = {}): Record<ActCat, number> {
   // Chen-scale thresholds. openTh maps to realistic widths:
   //   UTG≈6.7 (~17%) · HJ≈5.9 (~24%) · CO≈5.3 (~27%) · BTN≈4.7 (~42%).
@@ -157,6 +178,11 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
   const isoWiden = live && !fish && priorRaises <= 0 && limpers > 0 ? 0.6 + 0.25 * Math.min(3, limpers) : 0
   const openTh = (10.0 - posBonus * 5.3) - (fish ? 0.9 : 0) + (shark ? 0.3 : 0) - isoWiden
   const RAISE: Record<ActCat, number> = { fold: 0, check: 0, call: 0, aggr: 1 }
+  const CALL: Record<ActCat, number> = { fold: 0, check: 0, call: 1, aggr: 0 }
+  const key = st.key ?? ''
+  const premium = PREMIUM_LOCK.has(key) && (st.effBB ?? 0) <= PREMIUM_LOCK_MAX_BB
+  // Calling off a big re-raise on the pot odds: equity vs a jam range ≥ the price.
+  const pricedCallOff = priceBB >= CALL_OFF_BB && st.potOdds !== undefined && (JAM_CALL_EQ[key] ?? 0) >= st.potOdds
 
   // Unopened pot — open our position range, otherwise check (BB) / fold.
   if (priorRaises <= 0) {
@@ -206,14 +232,17 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
     const jamLift = Math.max(0, Math.min(1, (priceBB - 18) / 30))
     const flatLo = flatLoBase + jamLift * Math.max(0, 13 - flatLoBase)
     if (value4) return RAISE
+    if (premium) return CALL                                       // AK / QQ+ never folds a 3-bet
     if (shark && k === 'A5s' && jamLift < 0.4) return { fold: 0.5, check: 0, call: 0, aggr: 0.5 }  // polarized 4-bet bluff
-    if (psv >= flatLo) return { fold: 0, check: 0, call: 1, aggr: 0 }
+    if (psv >= flatLo || pricedCallOff) return CALL
     return { fold: 1, check: 0, call: 0, aggr: 0 }
   }
 
-  // vs a 4-BET+ → jam the nuts, call the next tier, fold the rest.
+  // vs a 4-BET+ → jam the nuts, call the next tier (+ AKo: premium lock), call off the
+  // value tier when a big jam prices it in (pot-committed), fold the bluffs.
   if (psv >= 15) return RAISE                     // AA, KK
-  if (psv >= 12) return { fold: 0, check: 0, call: 1, aggr: 0 }  // QQ, JJ, AKs
+  if (psv >= 12 || premium) return CALL           // QQ, JJ, AKs, AKo
+  if (pricedCallOff) return CALL                  // e.g. TT / AQs for ~3:1 after a 3-bet
   return { fold: 1, check: 0, call: 0, aggr: 0 }
 }
 
@@ -264,6 +293,7 @@ export interface ActionCtx {
                        // (premiums only), not a flat-call of the whole opening range
   live?: boolean       // preflop: "live" table dynamic (Marrakech preset) — see preflopProbs
   limpers?: number     // preflop: limpers already in when this player acted
+  effBB?: number       // preflop: effective stack vs the raiser (BB) — the premium lock's depth cap
 }
 
 const RANK_BLOCK = (board: Card[]) => {
@@ -285,7 +315,7 @@ export function applyAction(range: RangeWeights, observed: ActCat, ctx: ActionCt
     // Pre-flop: raw chart value (1..10); post-flop: made-hand strength (0..1).
     const strength = ctx.preflop ? preflopStrength(a, b) : madeStrength([a, b], ctx.board)
     const draw = ctx.preflop ? false : hasStrongDraw([a, b], ctx.board)
-    const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, { key: h.key, live: ctx.live, limpers: ctx.limpers })
+    const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, { key: h.key, live: ctx.live, limpers: ctx.limpers, potOdds: ctx.potOdds, effBB: ctx.effBB })
     const nw = w * probs[observed]
     out[h.key] = nw; total += nw
   }
