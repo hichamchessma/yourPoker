@@ -271,6 +271,9 @@ function portraitDealerOffset(leftPct: number, topPct: number): [number, number]
   if (topPct < 14) return [leftPct < 50 ? -9 : 9, 9]           // top seats: outer corner, below
   return [leftPct < 50 ? 11 : -11, 8]                          // flanks: just inside, below
 }
+// Phone tournament HUD: one solid line under the top bar (two in portrait); the felt
+// starts below it so it never sits on a seat.
+const HUD_STRIP_H = 20
 const PORTRAIT_DOCK = 'absolute z-40 flex-row flex-wrap justify-center gap-1.5 p-1.5 rounded-2xl border border-white/12 bg-[#070d1a]/95 shadow-xl shadow-black/60 '
 
 // A jagged lightning path between two points (percent coords) for the all-in energy arc.
@@ -563,7 +566,9 @@ export default function GamePage(): JSX.Element {
   }))
   const [chipFlights, setChipFlights] = useState<ChipFlight[]>([])
   const [heroBetAmt, setHeroBetAmt] = useState(bbAmt * 2)
-  const [showBetInput, setShowBetInput] = useState(true)   // custom raise amount visible by default (⌨ can hide it)
+  // Custom raise amount visible by default on desktop (⌨ toggles it); folded on a short
+  // phone screen, where the sizing chips take its place in the bar.
+  const [showBetInput, setShowBetInput] = useState(() => !(window.matchMedia('(pointer: coarse)').matches && window.innerHeight < 540))
   const [handHistory, setHandHistory] = useState<HandHistoryRecord[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyReview, setHistoryReview] = useState<{ id: number; step: number } | null>(null) // open history on a flagged spot
@@ -629,8 +634,10 @@ export default function GamePage(): JSX.Element {
   const boardH = portraitTable ? 52 : compactTable ? 56 : 88
   const chipOffset = (l: number, tp: number) => portraitTable ? portraitBetOffset(l, tp) : betOffset(l, tp)
   const potPos = portraitTable ? PORTRAIT_POT : POT_POS
-  const crowdedDock = !portraitTable && compactTable && gs.seats.length >= 7
-  // Portrait: the side docks fold into a popover under the top bar (⋮ in the header).
+  // Phones (portrait AND landscape): the side docks fold into a popover under the top bar
+  // (⋮ in the header) — on the short landscape felt they covered the side seats + the HUD.
+  const popDock = portraitTable || compactTable
+  const crowdedDock = !popDock && compactTable && gs.seats.length >= 7
   const [toolsOpen, setToolsOpen] = useState(false)
   // Portrait thumb bar: the sizing panel slides up above the three big buttons.
   const [raiseOpen, setRaiseOpen] = useState(false)
@@ -3196,8 +3203,16 @@ export default function GamePage(): JSX.Element {
           </button>
         )}
 
-        {/* Portrait: every table tool sits in one popover under the bar (no side docks). */}
-        {portraitTable && (
+        {/* Phones: "Follow the coach" stays one tap away (its dock is folded in the popover). */}
+        {popDock && tournament && isHeroTurn && !manualMode && !heroBusted && !noHelp && (
+          <button onClick={() => coachMoveRef.current()} aria-label={`${t('game.followCoach')} (S)`}
+            className="app-drag-none w-10 h-10 rounded-xl border flex items-center justify-center"
+            style={{ borderColor: 'rgba(167,139,255,0.8)', background: 'linear-gradient(135deg, rgba(124,92,240,0.55), rgba(78,56,168,0.55))', color: '#efe8ff' }}>
+            <Sparkles size={17}/>
+          </button>
+        )}
+        {/* Phones: every table tool sits in one popover under the bar (no side docks). */}
+        {popDock && (
           <button onClick={() => setToolsOpen(v => !v)} aria-label={t('game.dockTools')}
             className={`app-drag-none w-10 h-10 rounded-xl border flex items-center justify-center transition-colors ${toolsOpen ? 'border-[#00d4ff]/60 bg-[#00d4ff]/15 text-[#67e8f9]' : 'border-white/10 bg-white/5 text-white/65'}`}>
             {toolsOpen ? <X size={18}/> : <MoreVertical size={18}/>}
@@ -3230,8 +3245,8 @@ export default function GamePage(): JSX.Element {
             of the coach cards): coach & reading tools on the left, flow controls on the
             right. Desktop: the left dock leaves the menu's hover strip free; touch: the
             dock's first button opens the menu (it replaces the old edge tab). */}
-        <div className={portraitTable ? `${PORTRAIT_DOCK} ${toolsOpen ? 'flex' : 'hidden'}` : `absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
-          style={portraitTable ? { top: 6, left: 8, right: 8, width: 'fit-content', marginInline: 'auto' } : { left: isTouch ? 'max(4px, env(safe-area-inset-left))' : 24 }}
+        <div className={popDock ? `${PORTRAIT_DOCK} ${toolsOpen ? 'flex' : 'hidden'}` : `absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+          style={popDock ? { top: 6, left: 8, right: 8, width: 'fit-content', marginInline: 'auto' } : { left: isTouch ? 'max(4px, env(safe-area-inset-left))' : 24 }}
           onClick={e => e.stopPropagation()}>
           {isTouch && (
             <DockButton side="left" icon={<Menu size={18}/>} label={t('game.dockMenu')}
@@ -3275,7 +3290,7 @@ export default function GamePage(): JSX.Element {
           {/* "Follow the coach" — tournament auto-pilot: one click plays EXACTLY the
               coach's recommended move (precise size). Shortcut: S. Lives in the dock so
               it never sits on the Fold button. */}
-          {tournament && isHeroTurn && !manualMode && !heroBusted && !noHelp && (
+          {tournament && isHeroTurn && !manualMode && !heroBusted && !noHelp && !popDock && (
             <motion.div initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }}>
               <DockButton side="left" icon={<Sparkles size={18}/>} label={`${t('game.followCoach')} (S)`}
                 active tone={{ border: 'rgba(167,139,255,0.8)', bg: 'linear-gradient(135deg, rgba(124,92,240,0.55), rgba(78,56,168,0.55))', fg: '#efe8ff' }}
@@ -3285,8 +3300,8 @@ export default function GamePage(): JSX.Element {
         </div>
 
         {gs.phase !== 'idle' && (!crowdedDock || dockOpen) && (
-          <div className={portraitTable ? `${PORTRAIT_DOCK} ${toolsOpen ? 'flex' : 'hidden'}` : `absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
-            style={portraitTable ? { top: 62, left: 8, right: 8, width: 'fit-content', marginInline: 'auto' } : { right: isTouch ? 'max(4px, env(safe-area-inset-right))' : 16 }}
+          <div className={popDock ? `${PORTRAIT_DOCK} ${toolsOpen ? 'flex' : 'hidden'}` : `absolute z-40 flex flex-col ${crowdedDock ? 'top-1.5' : 'top-1/2 -translate-y-1/2'} ${isTouch ? 'gap-1' : 'gap-1.5 p-1 rounded-2xl border border-white/5 bg-black/30'}`}
+            style={popDock ? { top: 62, left: 8, right: 8, width: 'fit-content', marginInline: 'auto' } : { right: isTouch ? 'max(4px, env(safe-area-inset-right))' : 16 }}
             onClick={e => e.stopPropagation()}>
             {sessionFormat && !simMode && (
               <DockButton side="right" icon={<FastForward size={18}/>}
@@ -3371,7 +3386,7 @@ export default function GamePage(): JSX.Element {
           const timer = coachOpen ? t('game.hudPause') : `${Math.floor(tourHud.secondsLeft / 60)}:${String(tourHud.secondsLeft % 60).padStart(2, '0')}`
           // Phone: a slim full-width strip pinned ABOVE the seats so it never covers a
           // player. Desktop keeps the rich floating pill.
-          if (compactTable) {
+          if (compactTable || portraitTable) {
             const Mini = ({ l, v, accent }: { l: string; v: string; accent?: boolean }) => (
               <span className="flex items-baseline gap-0.5 whitespace-nowrap">
                 <span className="text-[6px] uppercase tracking-wider text-white/35 font-bold">{l}</span>
@@ -3386,8 +3401,8 @@ export default function GamePage(): JSX.Element {
             // Grouped: Level/Blinds/Next on the left, Players centred, Stack/Place/ITM
             // on the right — so the strip reads as 3 · players · 3.
             return (
-              <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3 py-1"
-                style={{ background: 'linear-gradient(180deg, rgba(14,10,3,0.94) 35%, rgba(14,10,3,0))' }}>
+              <div className={`absolute top-0 left-0 right-0 z-30 flex items-center justify-between border-b border-[#f0c060]/15 ${portraitTable ? 'flex-wrap gap-x-3 gap-y-0.5 px-2 py-1' : 'px-3 py-0.5'}`}
+                style={{ background: 'rgba(14,10,3,0.97)', minHeight: HUD_STRIP_H }}>
                 <div className="flex items-center gap-2.5">
                   <Mini l={t('game.hudLevel')} v={`${Math.min(tourLevelIdx + 1, tourLevels.length)}`} accent />
                   <Mini l={t('game.hudBlinds')} v={`${curLevel.sb.toLocaleString()}/${curLevel.bb.toLocaleString()}`} />
@@ -3458,7 +3473,8 @@ export default function GamePage(): JSX.Element {
             crosses this boundary to reach it). The film closes via its own zone-leave,
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
-          style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: 4 } : undefined}
+          style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
+            : compactTable && tournament ? { paddingTop: HUD_STRIP_H + 2 } : undefined}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3696,7 +3712,7 @@ export default function GamePage(): JSX.Element {
           {/* Action buttons — compact & centred (not full-width) so the felt shows through.
               `relative` anchors the floating raise-preset column; pointer-events re-enabled
               here (the gradient wrapper is click-through). */}
-          <div className={`relative pointer-events-auto flex items-center justify-center ${portraitTable ? 'px-3 gap-2 pt-1 pb-2' : compactTable ? 'px-4 gap-2 py-1' : 'px-4 gap-2.5 py-2'}`}>
+          <div className={`relative pointer-events-auto flex items-center justify-center max-w-[100vw] overflow-x-hidden ${portraitTable ? 'px-3 gap-2 pt-1 pb-2' : compactTable ? 'flex-wrap px-2 gap-1.5 py-1' : 'px-4 gap-2.5 py-2'}`}>
             {heroAllInLive ? (
               <div className="flex-1 flex items-center justify-center gap-2">
                 <div className="w-2 h-2 rounded-full bg-purple-400 animate-pulse"/>
@@ -3815,7 +3831,7 @@ export default function GamePage(): JSX.Element {
                 {/* ── Raise presets — chips in the action row, right of Raise-To (order-last),
                     so they never cover the hero's cards or the buttons. Each shows its pot
                     fraction, its size in BB and the $ amount; a tap raises that size. ── */}
-                {canRaise && (() => {
+                {canRaise && !(compactTable && showBetInput) && (() => {
                   const sizeTo = (frac: number) => clampRaise(gs.currentBet + Math.round((gs.pot + callAmt) * frac / bbAmt) * bbAmt)
                   const fmtBB = (amt: number) => { const b = amt / bbAmt; return b >= 10 ? `${Math.round(b)}` : `${Math.round(b * 10) / 10}` }
                   const seen = new Set<number>()
@@ -3826,18 +3842,23 @@ export default function GamePage(): JSX.Element {
                     { label: 'Pot', amt: sizeTo(1) },
                   ].filter(p => { if (p.amt >= heroMaxTo || seen.has(p.amt)) return false; seen.add(p.amt); return true })
                   return (
-                    <div className="order-last flex flex-row gap-1.5">
+                    <div className={`order-last flex flex-row ${compactTable ? 'gap-1' : 'gap-1.5'}`}>
                       {/* All-in sits on top */}
                       <motion.button whileTap={{ scale: 0.96 }} onClick={() => heroAction('ALL-IN', heroMaxTo)}
-                        className={`order-last min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-purple-500/55 bg-[#1a1030] whitespace-nowrap hover:bg-purple-900/60 transition-all shadow-lg shadow-black/50 ${compactTable ? 'px-2 py-1' : 'px-3 py-1.5'}`}>
+                        className={`order-last min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-purple-500/55 bg-[#1a1030] whitespace-nowrap hover:bg-purple-900/60 transition-all shadow-lg shadow-black/50 ${compactTable ? 'min-w-[42px] px-1.5 py-1' : 'px-3 py-1.5'}`}>
                         <span className="text-[10px] font-black text-purple-100 uppercase leading-none">{compactTable ? 'Max' : 'Max all-in'}</span>
-                        <span className="text-[11px] font-black font-mono text-purple-100 leading-none">{money(heroMaxTo)}</span>
+                        <span className={`${compactTable ? 'text-[9px]' : 'text-[11px]'} font-black font-mono text-purple-100 leading-none`}>{compactTable ? bbLabel(heroMaxTo, bbAmt) : money(heroMaxTo)}</span>
                       </motion.button>
                       {presets.map(p => (
                         <motion.button key={p.label} whileTap={{ scale: 0.96 }} onClick={() => heroAction(isOpenBet ? 'BET' : 'RAISE', p.amt)}
-                          className={`min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-[#c9a227]/50 bg-[#1a1408] whitespace-nowrap hover:bg-[#c9a227]/25 transition-all shadow-lg shadow-black/50 ${compactTable ? 'px-2 py-1' : 'px-3 py-1.5'}`}>
-                          <span className="text-[10px] font-black text-[#f6dd85] leading-none">{p.label} · {fmtBB(p.amt)}BB</span>
-                          <span className="text-[11px] font-black font-mono text-[#f6dd85] leading-none">{money(p.amt)}</span>
+                          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-[#c9a227]/50 bg-[#1a1408] whitespace-nowrap hover:bg-[#c9a227]/25 transition-all shadow-lg shadow-black/50 ${compactTable ? 'min-w-[42px] px-1.5 py-1' : 'min-w-[48px] px-3 py-1.5'}`}>
+                          {compactTable ? <>
+                            <span className="text-[12px] font-black text-[#f6dd85] leading-none">{p.label}</span>
+                            <span className="text-[9px] font-black font-mono text-[#f6dd85]/80 leading-none">{fmtBB(p.amt)}BB</span>
+                          </> : <>
+                            <span className="text-[10px] font-black text-[#f6dd85] leading-none">{p.label} · {fmtBB(p.amt)}BB</span>
+                            <span className="text-[11px] font-black font-mono text-[#f6dd85] leading-none">{money(p.amt)}</span>
+                          </>}
                         </motion.button>
                       ))}
                     </div>
@@ -3847,7 +3868,7 @@ export default function GamePage(): JSX.Element {
                 {/* Fold */}
                 <motion.button whileTap={{scale:0.95}}
                   onClick={() => heroAction('FOLD')}
-                  className={`min-h-[44px] ${compactTable ? 'px-4 text-[13px]' : 'px-9 text-sm'} py-2.5 rounded-xl border border-red-700/40 bg-red-900/20 text-red-400 font-bold uppercase tracking-widest hover:bg-red-900/35 transition-all`}>
+                  className={`min-h-[44px] ${compactTable ? 'px-3 text-[13px]' : 'px-9 text-sm'} py-2.5 rounded-xl border border-red-700/40 bg-red-900/20 text-red-400 font-bold uppercase tracking-widest hover:bg-red-900/35 transition-all`}>
                   Fold <kbd className="ml-1 px-1 rounded bg-black/30 text-[9px] font-mono opacity-70 align-middle [@media(pointer:coarse)]:hidden">F</kbd>
                 </motion.button>
 
@@ -3861,7 +3882,7 @@ export default function GamePage(): JSX.Element {
                 ) : (
                   <motion.button whileTap={{scale:0.95}}
                     onClick={() => heroAction('CALL', callAmt)}
-                    className={`min-h-[44px] ${compactTable ? 'px-4 text-[13px]' : 'px-8 text-sm'} py-2.5 rounded-xl border border-emerald-700/40 bg-emerald-900/20 text-emerald-400 font-bold uppercase tracking-widest hover:bg-emerald-900/35 transition-all whitespace-nowrap`}>
+                    className={`min-h-[44px] ${compactTable ? 'px-3 text-[13px]' : 'px-8 text-sm'} py-2.5 rounded-xl border border-emerald-700/40 bg-emerald-900/20 text-emerald-400 font-bold uppercase tracking-widest hover:bg-emerald-900/35 transition-all whitespace-nowrap`}>
                     Call {money(callAmt)} <kbd className="ml-1 px-1 rounded bg-black/30 text-[9px] font-mono opacity-70 align-middle [@media(pointer:coarse)]:hidden">C</kbd>
                   </motion.button>
                 )}
@@ -3892,7 +3913,7 @@ export default function GamePage(): JSX.Element {
                     )}
                     <motion.button whileTap={{scale:0.95}}
                       onClick={() => heroAction(isOpenBet ? 'BET' : 'RAISE', clampRaise(heroBetAmt))}
-                      className={`min-h-[44px] ${compactTable ? 'px-4 text-[13px]' : 'px-6 text-sm'} py-2.5 rounded-xl border border-[#c9a227]/40 bg-[#c9a227]/15 text-[#c9a227] font-bold uppercase tracking-widest hover:bg-[#c9a227]/25 transition-all whitespace-nowrap`}>
+                      className={`min-h-[44px] ${compactTable ? 'px-3 text-[13px]' : 'px-6 text-sm'} py-2.5 rounded-xl border border-[#c9a227]/40 bg-[#c9a227]/15 text-[#c9a227] font-bold uppercase tracking-widest hover:bg-[#c9a227]/25 transition-all whitespace-nowrap`}>
                       {clampRaise(heroBetAmt) >= heroMaxTo ? 'All-in' : isOpenBet ? `Bet ${money(heroBetAmt)}` : `Raise ${money(heroBetAmt)}`}
                     </motion.button>
                   </div>

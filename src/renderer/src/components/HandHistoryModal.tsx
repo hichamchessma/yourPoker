@@ -16,7 +16,6 @@ import { useDevice } from '../lib/useDevice'
 import { money, curSymbol, curIsSuffix } from '../lib/money'
 import { rangeView } from '../lib/rangeEstimator'
 import { handKeyFromCards } from '../lib/preflopRanges'
-import { betOffset } from '../lib/tableGeometry'
 import { computeStepState, reconstructRanges, playerLastMeta, critiqueHeroMove } from '../lib/handCritique'
 import type { Suit, HandHistoryRecord, MoveCritique } from '../lib/handTypes'
 
@@ -39,6 +38,21 @@ function CountUp({ from, to, dur = 800, delay = 450 }: { from: number; to: numbe
   return <>{v.toLocaleString()}</>
 }
 
+// 9-max replay spots (offset from the hero, clockwise): flanks at 28% / 60% so the two
+// side seats never touch, top seats spread apart.
+const REPLAY_9MAX: { x: number; y: number }[] = [
+  { x: 50, y: 82 }, { x: 25, y: 79 }, { x: 10, y: 60 }, { x: 12, y: 28 }, { x: 33, y: 12 },
+  { x: 67, y: 12 }, { x: 88, y: 28 }, { x: 90, y: 60 }, { x: 75, y: 79 },
+]
+// Bet chips: top seats UNDER their badge, side seats in toward the centre, the hero beside
+// his cards (above them they landed on the board on a short phone felt), bottom seats above.
+function replayBetOffset(x: number, y: number): { x: number; y: number } {
+  if (y < 22) return { x: 0, y: 17 }
+  if (y > 70 && Math.abs(x - 50) < 10) return { x: 13, y: -7 }
+  if (y > 70) return { x: x < 40 ? 6 : x > 60 ? -6 : 0, y: -19 }
+  return { x: x < 50 ? 12 : -12, y: 3 }
+}
+
 export default function HandHistoryModal({ records, onClose, onRevive, initialId, initialStep, titleKey }: {
   records: HandHistoryRecord[]
   onClose: () => void
@@ -49,6 +63,8 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
 }) {
   const { t } = useTranslation()
   const { isPhone } = useDevice()
+  // Phone: the table and the action log are two tabs (stacked, the felt had ~190px).
+  const [phoneTab, setPhoneTab] = useState<'table' | 'log'>('table')
   const [selectedId, setSelectedId] = useState<number|null>(initialId ?? (records.length > 0 ? records[records.length-1].id : null))
   const [stepIdx, setStepIdx] = useState<number>(initialStep ?? 0)
   const headerRef = useRef<HTMLDivElement>(null)
@@ -157,12 +173,15 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
   const stepState = computeStepState(record, stepIdx)
 
   // Position players around mini ellipse (hero at bottom)
-  const CX = 50, CY = 46, RX = 38, RY = 30
+  const CX = 50, CY = 47, RX = 39, RY = 34
   const heroIdx = record.players.findIndex(p => p.isHero)
   const n = record.players.length
 
   function getPlayerPos(playerArrayIdx: number): {x:number; y:number} {
-    const offset = heroIdx >= 0 ? playerArrayIdx - heroIdx : playerArrayIdx
+    const offset = ((heroIdx >= 0 ? playerArrayIdx - heroIdx : playerArrayIdx) + n) % n
+    // 9-max: fixed spots — the two seats on each flank sit at 28% / 60% (they used to
+    // touch each other on the plain ellipse); hero bottom-centre.
+    if (n === 9) return REPLAY_9MAX[offset]
     const angle = (offset / n) * 2 * Math.PI + Math.PI / 2
     return {
       x: CX + RX * Math.cos(angle),
@@ -181,11 +200,11 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
         style={{background:'#070d1a'}}>
 
         {/* Header */}
-        <div ref={headerRef} className="flex items-center justify-between px-6 py-4 border-b border-white/8 flex-shrink-0">
+        <div ref={headerRef} className={`flex items-center justify-between border-b border-white/8 flex-shrink-0 ${isPhone ? 'px-3 py-1.5' : 'px-6 py-4'}`}>
           <div className="flex items-center gap-3">
             <span className="text-sm font-bold text-white/70 uppercase tracking-widest">{t(titleKey ?? 'sess.handHistory')}</span>
             <span className="text-sm text-[#c9a227] font-bold">{records.length} main{records.length>1?'s':''}</span>
-            <span className="text-[10px] text-[#c9a227]/70 hidden md:inline">👁 survole un joueur → sa range</span>
+            {!isPhone && <span className="text-[10px] text-[#c9a227]/70 hidden md:inline">👁 survole un joueur → sa range</span>}
             <span className="text-[10px] text-white/30 hidden lg:inline">{t('sess.replayHint')}</span>
           </div>
           <div className="flex items-center gap-2.5">
@@ -194,7 +213,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
             {onRevive && (
               <button onClick={() => onRevive(record, stepIdx)}
                 title={t('sess.reviveTip')}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl font-black uppercase tracking-[0.18em] text-[11px] transition-all hover:scale-[1.03]"
+                className={`flex items-center gap-2 rounded-xl font-black uppercase tracking-[0.18em] transition-all hover:scale-[1.03] ${isPhone ? 'px-2.5 py-1.5 text-[10px]' : 'px-3.5 py-2 text-[11px]'}`}
                 style={{ background: 'linear-gradient(135deg,#a78bff,#6d4ed6,#3c2a72)', color: '#0a0716', boxShadow: '0 0 22px rgba(140,110,255,0.45)' }}>
                 ⚡ Revive situation
               </button>
@@ -206,7 +225,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
           </div>
         </div>
 
-        <div className={`flex-1 min-h-0 ${isPhone?'flex flex-col overflow-y-auto':'flex'}`}>
+        <div className={`flex-1 min-h-0 ${isPhone?'flex flex-col':'flex'}`}>
 
           {/* Hand list — left column on desktop, horizontal scroll strip on phone.
               `relative z-20` keeps it above any player badge that the table area
@@ -219,32 +238,52 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
               return (
                 <button key={r.id} ref={r.id === selectedId ? selectedRowRef : undefined} onClick={() => { stopAuto(); setSelectedId(r.id) }}
                   className={`text-left transition-all ${isPhone
-                    ? `flex-shrink-0 px-3 py-2 border-r border-white/8 ${r.id===selectedId?'bg-[#c9a227]/15 border-b-2 border-b-[#c9a227]':''}`
+                    ? `flex-shrink-0 px-3 py-1 border-r border-white/8 ${r.id===selectedId?'bg-[#c9a227]/15 border-b-2 border-b-[#c9a227]':''}`
                     : `w-full px-4 py-3 border-b border-white/5 ${r.id===selectedId?'bg-[#c9a227]/10 border-l-2 border-l-[#c9a227]':'hover:bg-white/5'}`}`}>
                   <div className="text-[13px] font-bold text-white/80">Main #{r.handNum}</div>
                   <div className={`text-xs font-mono font-bold ${profit>0?'text-emerald-400':profit<0?'text-red-400':'text-white/30'}`}>
                     {profit>0?'+':''}{profit} BB
                   </div>
-                  <div className="text-[10px] text-white/30">{r.date.toLocaleTimeString('fr',{hour:'2-digit',minute:'2-digit'})}</div>
+                  {!isPhone && <div className="text-[10px] text-white/30">{r.date.toLocaleTimeString('fr',{hour:'2-digit',minute:'2-digit'})}</div>}
                 </button>
               )
             })}
           </div>
 
-          {/* Main content — table + action log side-by-side on desktop, stacked on phone */}
+          {/* Main content — table + action log side-by-side on desktop; two tabs on phone */}
           <div className={`flex-1 min-w-0 min-h-0 ${isPhone?'flex flex-col':'flex'}`}>
 
-            {/* Mini table view */}
-            <div className={`relative flex-1 flex flex-col min-w-0 gap-3 ${isPhone?'p-3':'p-5'}`}>
-              <div className="text-xs font-bold text-white/50 uppercase tracking-widest">
-                Main #{record.handNum} — {record.date.toLocaleDateString('fr')} {record.date.toLocaleTimeString('fr',{hour:'2-digit',minute:'2-digit'})}
+            {/* Title row (outside the felt) — on phone it carries the Table / Log tabs */}
+            {isPhone && (
+              <div className="flex items-center gap-2 px-3 pt-1.5 flex-shrink-0">
+                <span className="text-[11px] font-bold text-white/50 uppercase tracking-widest whitespace-nowrap truncate">
+                  Main #{record.handNum} — {record.date.toLocaleDateString('fr')} {record.date.toLocaleTimeString('fr',{hour:'2-digit',minute:'2-digit'})}
+                </span>
+                <div className="ml-auto flex rounded-lg border border-white/10 overflow-hidden flex-shrink-0">
+                  {(['table', 'log'] as const).map(tab => (
+                    <button key={tab} onClick={() => setPhoneTab(tab)}
+                      className={`min-h-[36px] px-3 text-[11px] font-bold uppercase tracking-widest transition-colors ${phoneTab === tab ? 'bg-[#c9a227]/20 text-[#e8c547]' : 'text-white/45'}`}>
+                      {tab === 'table' ? t('sess.tabTable') : t('sess.actionLog')}
+                    </button>
+                  ))}
+                </div>
               </div>
+            )}
+
+            {/* Mini table view */}
+            <div className={`relative flex-1 min-h-0 flex-col min-w-0 ${isPhone ? (phoneTab === 'table' ? 'flex gap-1.5 px-2 pb-1.5 pt-1' : 'hidden') : 'flex gap-3 p-5'}`}>
+              {!isPhone && (
+                <div className="text-xs font-bold text-white/50 uppercase tracking-widest">
+                  Main #{record.handNum} — {record.date.toLocaleDateString('fr')} {record.date.toLocaleTimeString('fr',{hour:'2-digit',minute:'2-digit'})}
+                </div>
+              )}
 
               {/* Table area */}
-              <div className="relative flex-1 min-h-0" style={{minHeight:isPhone?190:360}}>
-                {/* Table SVG bg — decorative, never intercept pointer events */}
+              <div className="relative flex-1 min-h-0" style={{minHeight:isPhone?0:360}}>
+                {/* Table SVG bg — decorative, never intercept pointer events. Fits BOTH
+                    dimensions (it used to overflow a short phone box, under the title). */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div style={{width:'100%',maxWidth:900,opacity:0.78}}>
+                  <div className="w-full h-full [&>svg]:h-full" style={{maxWidth:900,opacity:0.78}}>
                     <TableSVG/>
                   </div>
                 </div>
@@ -267,7 +306,8 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                       style={{
                         left: `${pos.x}%`,
                         top: `${pos.y}%`,
-                        transform: 'translate(-50%, -50%)',
+                        // folded seats shrink a bit so no block touches its neighbour
+                        transform: `translate(-50%, -50%) scale(${(isFolded ? 0.82 : 1) * (isPhone ? 0.78 : 1)})`,
                         zIndex: 10,
                       }}
                       onMouseEnter={!isPhone && inHand ? (e) => { setHoverIdx(pl.idx); setHoverXY({ x: e.clientX, y: e.clientY }) } : undefined}
@@ -324,7 +364,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                   const amt = stepState.streetBets[pl.idx] ?? 0
                   if (amt <= 0) return null
                   const pos = getPlayerPos(i)
-                  const off = betOffset(pos.x, pos.y)
+                  const off = replayBetOffset(pos.x, pos.y)
                   return (
                     <div key={`bet-${pl.idx}`} className="absolute pointer-events-none flex flex-col items-center gap-0.5"
                       style={{ left: `${pos.x + off.x}%`, top: `${pos.y + off.y}%`, transform: 'translate(-50%,-50%)', zIndex: 12 }}>
@@ -335,7 +375,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 })}
 
                 {/* Board cards */}
-                <div className="absolute left-1/2 -translate-x-1/2" style={{top:'41%',transform:'translate(-50%,-50%)'}}>
+                <div className="absolute left-1/2 -translate-x-1/2" style={{top:'47%',transform:'translate(-50%,-50%)'}}>
                   <div className="flex gap-1.5 items-center">
                     {stepState.board.map((card, i) => (
                       <div key={i}>
@@ -348,13 +388,12 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 </div>
 
                 {/* Pot — hidden once the hand ends (the chips sweep to the winner instead).
-                    Tucked right under the board so the hero's bet stack (on the hero→pot
-                    line, ~59%) never lands on the amount. */}
+                    Centred on the felt just ABOVE the board: never on the hero's cards. */}
                 {!isEnd && (
-                  <div className="absolute left-1/2 top-[52.5%] -translate-x-1/2 -translate-y-1/2 z-[13]">
-                    <div className="flex items-center gap-2 bg-black/65 border border-[#c9a227]/30 rounded-lg px-4 py-1.5">
+                  <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-[13] ${isPhone ? 'top-[30%]' : 'top-[32%]'}`}>
+                    <div className={`flex items-center gap-2 bg-black/65 border border-[#c9a227]/30 rounded-lg ${isPhone ? 'px-2.5 py-0.5' : 'px-4 py-1.5'}`}>
                       <span className="text-[11px] text-white/45 uppercase tracking-wide">Pot</span>
-                      <span className="text-base font-bold text-[#c9a227] font-mono">{money(stepState.pot)}</span>
+                      <span className={`${isPhone ? 'text-[13px]' : 'text-base'} font-bold text-[#c9a227] font-mono`}>{money(stepState.pot)}</span>
                     </div>
                   </div>
                 )}
@@ -367,7 +406,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                     const to = getPlayerPos(w.i)
                     return (
                       <motion.div key={`win-${w.pl.idx}`} className="absolute pointer-events-none"
-                        initial={{ left: '50%', top: '59%', opacity: 0, scale: 0.45 }}
+                        initial={{ left: '50%', top: '32%', opacity: 0, scale: 0.45 }}
                         animate={{ left: `${to.x}%`, top: `${to.y}%`, opacity: [0, 1, 1, 0], scale: [0.45, 1.05, 1, 0.7] }}
                         transition={{ duration: 0.95, delay: 0.2, ease: [0.4, 0, 0.2, 1], times: [0, 0.2, 0.8, 1] }}
                         style={{ transform: 'translate(-50%,-50%)', zIndex: 30, filter: 'drop-shadow(0 4px 10px rgba(201,162,39,0.5))' }}>
@@ -401,7 +440,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
               </div>
 
               {/* Step controls */}
-              <div className="flex items-center gap-2 flex-shrink-0">
+              <div className={`flex items-center flex-shrink-0 ${isPhone ? 'gap-1.5' : 'gap-2'}`}>
                 {/* Auto-replay toggle: relance le coup depuis le début / stoppe */}
                 <button onClick={() => { if (autoPlay) setAutoPlay(false); else { setStepIdx(0); setAutoPlay(true) } }}
                   title={autoPlay ? t('sess.replayStop') : t('sess.replayStart')}
@@ -446,7 +485,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                 if (!critique) {
                   return (
                     <button onClick={() => { stopAuto(); setCritique(critiqueHeroMove(record, stepIdx)) }}
-                      className="absolute top-1 right-1 z-30 flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#c9a227]/45 bg-[#070d1a]/90 backdrop-blur text-[#c9a227] font-bold text-[11px] uppercase tracking-widest hover:bg-[#c9a227]/20 transition-all shadow-xl shadow-black/50">
+                      className={`absolute top-1 ${isPhone ? 'left-1' : 'right-1'} z-30 flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#c9a227]/45 bg-[#070d1a]/90 backdrop-blur text-[#c9a227] font-bold text-[11px] uppercase tracking-widest hover:bg-[#c9a227]/20 transition-all shadow-xl shadow-black/50`}>
                       👁 {t('sess.judgeMove')}
                     </button>
                   )
@@ -484,9 +523,9 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
 
             {/* Action log — right column on desktop, full-width block on phone */}
             <div className={isPhone
-              ? 'w-full flex-shrink-0 border-t border-white/8 flex flex-col max-h-[34vh]'
+              ? `w-full flex-1 min-h-0 border-t border-white/8 flex-col ${phoneTab === 'log' ? 'flex' : 'hidden'}`
               : 'w-72 flex-shrink-0 border-l border-white/8 flex flex-col min-h-0'}>
-              <div className="px-4 py-3 border-b border-white/8 flex-shrink-0">
+              <div className={`px-4 py-3 border-b border-white/8 flex-shrink-0 ${isPhone ? 'hidden' : ''}`}>
                 <span className="text-xs font-bold text-white/50 uppercase tracking-widest">{t('sess.actionLog')}</span>
               </div>
               <div ref={logRef} className="flex-1 overflow-y-auto p-3 space-y-1">
