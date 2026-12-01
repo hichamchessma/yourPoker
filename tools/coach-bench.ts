@@ -546,6 +546,35 @@ console.log('P. Arrondi équité/cote + mise river retardée:')
   t(!cxB.delayedBet, 'mise turn + river (deux barils) → PAS une mise retardée')
 }
 
+// ════ Q. TOP PAIR EN MULTIWAY : JAMAIS DE CHECK PASSIF (value & protection) ════
+console.log('Q. Top paire multiway (flop dynamique / river après check-check):')
+{
+  // Main #35 : héros UTG relance A♦9♦, HJ / CO / BB paient (4-way) ; board Q♠A♥2♥ K♠ 8♣ checké.
+  const P = (idx: number, pos: string, isHero: boolean, hole: string) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 10000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop') =>
+    ({ phase, seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  const pre = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(0, 'RAISE', 250, 400), ac(3, 'CALL', 250, 650), ac(4, 'CALL', 250, 900), ac(1, 'FOLD', 0, 900), ac(2, 'CALL', 150, 1050)]
+  const pot = 1050
+  const st = (ph: string, toHero = false) => [ac(-1, ph.toUpperCase(), 0, pot, ph), ac(2, 'CHECK', 0, pot, ph), ...(toHero ? [] : [ac(0, 'CHECK', 0, pot, ph), ac(3, 'CHECK', 0, pot, ph), ac(4, 'CHECK', 0, pot, ph)])]
+  const advAt = (hole: string, board: string, street: 'flop' | 'turn' | 'river') => {
+    const streets = ['flop', 'turn', 'river'] as const
+    const i = streets.indexOf(street)
+    const r: any = { id: 50, handNum: 35, date: new Date(), sb: 50, bb: 100, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1, board: BD(board),
+      players: [P(0, 'UTG', true, hole), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, 'Qc7c'), P(3, 'HJ', false, 'QdJh'), P(4, 'CO', false, 'KcTc')],
+      actions: [...pre, ...streets.slice(0, i).flatMap(p => st(p)), ...st(street, true), ac(0, 'CHECK', 0, pot, street)] }
+    return coachPostflopAdvice(buildSpotContext(snapshotFromRecord(r, r.actions.length - 1)!)!, H(hole))
+  }
+  const B = 'Qs Ah 2h Ks 8c'
+  const flop = advAt('Ad9d', B, 'flop'), river = advAt('Ad9d', B, 'river')
+  console.log(`   A♦9♦ 4-way : flop ${flop.action} ${bf(flop).toFixed(2)} · river (après check-check) ${river.action} ${bf(river).toFixed(2)}`)
+  t(flop.action === 'BET' && bf(flop) >= 0.33 && bf(flop) <= 0.5, 'main #35 : top paire A9 PFR, flop Q♠A♥2♥ à 4 → C-BET value/protection 33-50 % (plus de check)')
+  t(river.action === 'BET' && bf(river) >= 0.4 && bf(river) <= 0.6, '… river brique 8♣ après flop + turn checkés → VALUE BET 40-60 % pot')
+  t(advAt('Qd9c', B, 'flop').action === 'CHECK', '2e paire (Q9) multiway → check passif conservé')
+  t(advAt('Ad3c', B, 'flop').action === 'CHECK', 'top paire kicker faible (A3) → pas de c-bet forcé multiway')
+  t(advAt('Ad9d', 'Qs Ah 2h Ks 8h', 'river').action === 'CHECK', 'river qui complète la couleur (3e cœur) → pas de value bet automatique')
+}
+
 console.log('\n' + '═'.repeat(52))
 console.log(fail.length === 0 ? `✅ ${n} INVARIANTS — TOUS PASSENT` : `⚠️  ${fail.length}/${n} ÉCHEC(S):\n  - ` + fail.join('\n  - '))
 if (fail.length) process.exit(1)

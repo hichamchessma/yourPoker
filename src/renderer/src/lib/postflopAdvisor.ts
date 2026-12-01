@@ -247,6 +247,14 @@ function hasStrongDraw(hole: Card[], board: Card[]): boolean {
 // through. Hands that were already strong on the turn (trips, two pair+) would have bet
 // earlier — they're rare here — while the range gains the river-improved hands (a weak
 // ace hitting an A river) and the missed draws stabbing at a pot nobody wanted.
+// Two-card straights possible on these board cards (3 ranks inside a 5-rank window, ace low too).
+function straightPossible(cards: Card[]): boolean {
+  const v = [...new Set(cards.map(c => RV[c.rank]))]
+  const w = v.includes(14) ? [...v, 1] : v
+  for (let lo = 1; lo <= 10; lo++) if (w.filter(x => x >= lo && x < lo + 5).length >= 3) return true
+  return false
+}
+
 function betFrequency(oppHole: Card[], board: Card[], a: number, donkLead = false, facingRaise = false, delayed = false): number {
   const w = betFrequencyRaw(oppHole, board, a, donkLead, facingRaise)
   if (!delayed || board.length !== 5) return w
@@ -528,6 +536,8 @@ export function getPostflopAdvice(input: {
   aggression?: number; barrels?: number; bb?: number; villainTier?: VillainTier; aggressors?: number; cappedRange?: boolean; callPressure?: number; iters?: number; donkLead?: boolean; facingRaise?: boolean
   /** First postflop bet, on the river, after the flop AND turn checked through (a delayed stab, not a value lead). */
   delayedBet?: boolean
+  /** Every earlier postflop street was checked through (nobody bet the flop / turn). */
+  checkedThrough?: boolean
   notClosing?: boolean   // a LIVE player still acts behind hero (sandwich): can be raised behind + must beat TWO ranges → tighten marginal one-pair calls
   villainLoose?: boolean   // EXPLOIT: the relevant opponent is a loose-passive / calling-station type (tier-1 fish) → value bigger, bluff less
   villainHasInitiative?: boolean  // the last aggressor is an opponent who acts AFTER the hero → check to the raiser
@@ -873,6 +883,27 @@ export function getPostflopAdvice(input: {
     // called by better. Then: low SPR → check-shove his bet; deeper → check-call.
     const checkToRaiser = !!input.villainHasInitiative && (input.villainTier === '3bet' || input.villainTier === '4bet')
       && effCat === 1 && (effPair === 'overpair' || effPair === 'top') && !playsBoard
+    // TOP PAIR never checks passively in a MULTIWAY pot (passive checks are for 2nd/3rd
+    // pair and ace-high). A TRUE top pair (a hole card pairs the top board card) with a
+    // good kicker (A9+ under an ace, KQ+ under a king…):
+    //  · flop / turn on a DYNAMIC board (two of a suit, straight textures) → value +
+    //    protection c-bet ~45% pot: the draws and the weaker Ax/Kx pay, checking hands
+    //    3 players free cards on a connected board;
+    //  · river after the flop AND turn checked through, on a BRICK (no 3rd card of a suit,
+    //    no new straight) → value bet ~½ pot: the capped second pairs (Qx, Kx) call.
+    const topRank = bDesc[0] ?? 0
+    const heroTopCard = hole.find(c => RV[c.rank] === topRank)
+    const kicker = heroTopCard ? Math.max(...hole.filter(c => c !== heroTopCard).map(c => RV[c.rank])) : 0
+    const goodKicker = kicker >= (topRank === 14 ? 9 : topRank - 1)
+    const multiway = Math.max(1, opponents) >= 2
+    const trueTopPair = isOnePair && effPair === 'top' && !!heroTopCard && hole[0].rank !== hole[1].rank
+    const multiTopPairCbet = toCall <= 0 && multiway && trueTopPair && goodKicker && board.length < 5
+      && drawyBoard && !dangerKind && eq >= fairShare
+    const riverSuitCnt = board.length === 5 ? suitCntB[board[4].suit] ?? 0 : 0
+    const riverNewStraight = board.length === 5 && straightPossible(board) && !straightPossible(board.slice(0, 4))
+    const riverBrick = board.length === 5 && riverSuitCnt <= 2 && !riverNewStraight
+    const multiTopPairRiver = toCall <= 0 && multiway && trueTopPair && riverBrick && !!input.checkedThrough
+      && !dangerKind && eq >= fairShare + 0.08
     if (boardFlushNoHero && (isStrongValue || isOnePair)) {
       action = 'CHECK'; sizingText = tt('cadv.szCheckPotControl')
       reasons.push(tt('cadv.flushBoardPotControl', { n: maxSuitB, name: name.toLowerCase() }))
@@ -888,9 +919,15 @@ export function getPostflopAdvice(input: {
       const plan = eq >= 0.45 && spr <= 2.5 ? 'cadv.initiativeCheckShove' : eq >= 0.3 ? 'cadv.initiativeCheckCall' : 'cadv.initiativeCheckFold'
       reasons.push(tt(plan, { spr: spr.toFixed(1), eq: pct(eq) }))
       confidence = 'moyenne'
-    } else if (isStrongValue || (isOnePair && effPair === 'top' && eq >= (input.likelyRecreational ? 0.55 : 0.6)) || thinValueVsCapped || protectionBet || protectVsDraw || multiwayProtect) {
+    } else if (isStrongValue || (isOnePair && effPair === 'top' && eq >= (input.likelyRecreational ? 0.55 : 0.6)) || thinValueVsCapped || protectionBet || protectVsDraw || multiwayProtect || multiTopPairCbet || multiTopPairRiver) {
       action = 'BET'
-      if (multiwayProtect && !isStrongValue) {
+      if (multiTopPairRiver && !isStrongValue) {
+        sizingText = tt('cadv.szValueBet', { frac: fracLabel(0.5), amt: money(round(pot * 0.5)) }); betFrac = 0.5
+        reasons.push(tt('cadv.riverValueChecked', { n: Math.max(1, opponents) }))
+      } else if (multiTopPairCbet && !isStrongValue && !protectVsDraw) {
+        sizingText = tt('cadv.szValueBet', { frac: fracLabel(0.45), amt: money(round(pot * 0.45)) }); betFrac = 0.45
+        reasons.push(tt('cadv.multiTopPairCbet', { n: Math.max(1, opponents) }))
+      } else if (multiwayProtect && !isStrongValue) {
         sizingText = tt('cadv.szProtectionHalf', { amt: money(round(pot * 0.5)) }); betFrac = 0.5
         reasons.push(tt('cadv.multiwayProtect', { n: Math.max(1, opponents) }))
         if (input.likelyRecreational) reasons.push(tt('cadv.vsRecValue'))
