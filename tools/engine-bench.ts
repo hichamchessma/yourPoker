@@ -8,6 +8,7 @@
 //     --log-level=error && node _e.mjs && rm _e.mjs
 //
 import { bestHandScore, evalFive, computeSidePots, distributePayouts, resolveAction, isReopened, type BetTable } from '../src/renderer/src/lib/pokerEngine'
+import { allInEquity, eval7, best7 } from '../src/renderer/src/lib/allInEquity'
 
 const C = (r: string, s: string) => ({ rank: r, suit: s })
 const H = (str: string) => str.trim().split(/\s+/).map(x => C(x[0], x[1])) as any   // "Ah Kd Qc" → cards
@@ -183,6 +184,57 @@ const sum = (o: Record<number, number>) => Object.values(o).reduce((a, b) => a +
   t(even[0] === 50 && even[1] === 50, 'égalité 2-way → 50/50')
   const deadOnly = dp([], 100, [0, 1], { 0: 40, 1: 40 }, 0, 2)
   t(sum(deadOnly) === 100 && deadOnly[0] === 50 && deadOnly[1] === 50, 'dead-money seul → partagé entre égalités (pas de scoop)')
+}
+
+// ════ F. ÉQUITÉ DE LA CINÉMATIQUE ALL-IN (allInEquity / eval7) ════
+console.log('F. Équité all-in (runout exact) :')
+{
+  // l'app joue avec des couleurs en symboles (♠♥♦♣) : l'équité indexe les couleurs
+  const HS = (str: string) => H(str).map((c: any) => C(c.rank, ({ s: '♠', h: '♥', d: '♦', c: '♣' } as any)[c.suit]))
+  // eval7 (rapide, sur entiers) = MÊME score que le meilleur evalFive des 21 sous-mains
+  const SU = { '♠': 0, '♥': 1, '♦': 2, '♣': 3 } as Record<string, number>
+  const RK = { 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, T: 10, J: 11, Q: 12, K: 13, A: 14 } as Record<string, number>
+  const deck = 'shdc'.split('').flatMap(su => '23456789TJQKA'.split('').map(r => C(r, ({ s: '♠', h: '♥', d: '♦', c: '♣' } as any)[su])))
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  let bad = 0
+  for (let k = 0; k < 3000; k++) {
+    const d = [...deck]
+    for (let i = 0; i < 7; i++) { const j = i + Math.floor(rnd() * (d.length - i)); [d[i], d[j]] = [d[j], d[i]] }
+    const seven = d.slice(0, 7) as any
+    if (eval7(seven.map((c: any) => RK[c.rank] * 4 + SU[c.suit])) !== best7(seven).score) bad++
+  }
+  t(bad === 0, `eval7 ≡ evalFive sur 3000 mains de 7 cartes aléatoires (${bad} écart)`)
+  t(best7(HS('Ah Kh Qh Jh Th 2c 3d')).five.every((c: any) => c.suit === '♥'), 'best7 rend les 5 cartes de la combinaison (quinte flush royale)')
+
+  // Référence indépendante (énumération via best7/evalFive) → l'équité exacte doit coïncider.
+  const ref = (holes: any[], board: any[]) => {
+    const used = new Set([...holes.flat(), ...board].map((c: any) => c.rank + c.suit))
+    const rest = deck.filter(c => !used.has(c.rank + c.suit))
+    const acc = holes.map(() => 0); let tot = 0
+    const go = (b: any[]) => {
+      const scs = holes.map(h => best7([...h, ...b]).score); const m = Math.max(...scs); const w = scs.filter(x => x === m).length
+      scs.forEach((x, i) => { if (x === m) acc[i] += 1 / w }); tot++
+    }
+    if (board.length === 4) rest.forEach(c => go([...board, c]))
+    else for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) go([...board, rest[i], rest[j]])
+    return acc.map(a => a / tot)
+  }
+  const close = (a: number[], b: number[]) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9)
+  const flop = [HS('Ah Ad'), HS('Ks Kc'), HS('9h 8h')], fb = HS('Kh 7h 2d')
+  t(close(allInEquity(flop, fb), ref(flop, fb)), 'flop 3-way (AA / set de K / tirage couleur) : équité EXACTE = énumération de référence')
+  const tb = HS('Kh 7h 2d 3c')
+  t(close(allInEquity(flop, tb), ref(flop, tb)), 'turn 3-way : équité EXACTE = énumération de référence')
+  const dead = allInEquity([HS('Ac Kc'), HS('8h 8c')], HS('8s 8d 2h 3h'))
+  t(dead[0] === 0 && dead[1] === 1, 'carré au turn → l’adversaire est drawing dead (0 % / 100 %)')
+  const chop = allInEquity([HS('Ac Kd'), HS('As Kh')], HS('Qh Jd Tc 2s'))
+  t(Math.abs(chop[0] - 0.5) < 1e-9 && Math.abs(chop[1] - 0.5) < 1e-9, 'même quinte servie → pot partagé 50/50')
+  const pf = allInEquity([HS('Ah As'), HS('Kh Ks')], [], 3000, rnd)
+  console.log(`   AA vs KK préflop (Monte-Carlo 3000) : ${(pf[0] * 100).toFixed(1)} %`)
+  t(pf[0] > 0.78 && pf[0] < 0.86 && Math.abs(pf[0] + pf[1] - 1) < 1e-9, 'AA vs KK préflop ≈ 82 % (somme des parts = 100 %)')
+  const t0 = performance.now(); allInEquity([HS('Ah Kd'), HS('Qs Qc'), HS('Jh Th'), HS('7c 7d'), HS('As 5s'), HS('9d 8d')], HS('Qh 9h 2c'))
+  const ms = performance.now() - t0
+  console.log(`   flop 6-way exact : ${ms.toFixed(1)} ms`)
+  t(ms < 60, 'runout exact au flop à 6 joueurs en quelques ms (borne large : < 60 ms)')
 }
 
 console.log('\n' + '═'.repeat(52))

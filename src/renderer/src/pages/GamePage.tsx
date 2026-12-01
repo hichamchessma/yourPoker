@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X } from 'lucide-react'
+import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, RotateCw, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame } from 'lucide-react'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
@@ -37,6 +37,8 @@ import { computeStepState, reconstructRanges, evaluateSessionAsync } from '../li
 import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, coachPreflopSize, coachPostflopSize } from '../lib/spotContext'
 import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
+import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
+import { useFxStore } from '../store/fxStore'
 import { loadPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
@@ -57,6 +59,8 @@ interface Seat {
   handStrength?: string; handScore?: number; isWinner?: boolean
   isEliminated: boolean; isSittingOut: boolean
   seatType: 'bot' | 'human'
+  /** All-in cinematic aura: 'agg' = first all-in of the hand, 'call' = paid / re-shoved over it. */
+  fire?: 'agg' | 'call'
 }
 interface GState {
   phase: Phase; deck: Card[]; seats: Seat[]; community: (Card | null)[]
@@ -240,6 +244,16 @@ function DockButton({ icon, label, onClick, side, tone, active = false, badge, t
   )
 }
 
+// A jagged lightning path between two points (percent coords) for the all-in energy arc.
+function boltPoints(x1: number, y1: number, x2: number, y2: number): string {
+  const n = 9, dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1
+  const px = -dy / len, py = dx / len
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n, j = i === 0 || i === n ? 0 : (i % 2 ? 1 : -1) * (1 + Math.random() * 2)
+    return `${(x1 + dx * t + px * j).toFixed(2)},${(y1 + dy * t + py * j).toFixed(2)}`
+  }).join(' ')
+}
+
 // The pure engine labels a sized action "RAISE $300" (it knows nothing of currencies) —
 // show it in the table's currency ("RAISE 300 DH").
 function actionLabel(label: string): string {
@@ -247,7 +261,7 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
@@ -255,6 +269,8 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
   hideLevel?:boolean
   /** The hero's note on this player (ring colour) + tapping the avatar cycles it. */
   tagColor?:string; tagTitle?:string; onTag?:()=>void
+  /** All-in fire aura (orange = first all-in, blue = who paid it). */
+  fire?:'agg'|'call'
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -321,7 +337,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
       </div>
 
       {/* Info panel — hovering here (name / stack) shows the BET panel in manual mode */}
-      <div className={`relative rounded-2xl border backdrop-blur-md overflow-hidden transition-all duration-500 ${compact?'min-w-[86px]':'min-w-[115px]'}
+      <div className={`relative rounded-2xl border backdrop-blur-md overflow-hidden transition-all duration-500 ${compact?'min-w-[86px]':'min-w-[115px]'} ${fire ? `fire-${fire}` : ''}
         ${seat.isActive?'border-[#00d4ff]/55 shadow-[0_0_20px_rgba(0,212,255,0.28)]'
         :isWinner?'border-[#c9a227]/80 shadow-[0_0_30px_rgba(201,162,39,0.65)]'
         :isLoser?'border-white/5':'border-white/10'}`}
@@ -343,7 +359,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
           </div>
         )}
         <div className={`flex items-center ${compact?'gap-1.5 px-1.5 pt-1 pb-1':'gap-2 px-2.5 pt-1.5 pb-1'}`}>
-          <div className={`relative shrink-0 rounded-full ${onTag ? 'cursor-pointer' : ''}`}
+          <div className={`relative shrink-0 rounded-full ${onTag ? 'cursor-pointer' : ''} ${fire ? `fire-${fire}` : ''}`}
             title={onTag ? tagTitle : undefined}
             onClick={onTag ? (e) => { e.stopPropagation(); onTag() } : undefined}
             style={{boxShadow: tagColor
@@ -624,6 +640,14 @@ export default function GamePage(): JSX.Element {
   // context bails instead of mutating the wrong game state. Pause does NOT bump
   // it — paused transitions must still resolve, exactly as before.
   const flowGenRef = useRef(0)
+  // All-in cinematic in progress: the board is pre-drawn from the real deck; the hand
+  // resolves (showdown + chip transfer) ONCE, when the overlay ends or is skipped.
+  interface Cine { gen: number; players: CinePlayer[]; deck: Card[]; community: Card[]; known: number; dealt: Phase[] }
+  const [cine, setCine] = useState<Cine | null>(null)
+  const cineRef = useRef<Cine | null>(null)
+  const allInCinematic = useFxStore(s => s.allInCinematic)
+  const toggleAllInCinematic = useFxStore(s => s.toggleAllInCinematic)
+  const cineAllowedRef = useRef(false)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const nextHandTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dealTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([])
@@ -1039,7 +1063,7 @@ export default function GamePage(): JSX.Element {
       holeCards: [null, null],
       bet: 0, totalBet: 0, actedLevel: -1,   // fresh hand → nobody has acted yet (else a stale
       // raise level from the previous hand blocks re-raising — "RAISE button missing" bug)
-      isFolded: s.isSittingOut, isAllIn: false,
+      isFolded: s.isSittingOut, isAllIn: false, fire: undefined,
       isActive: false, lastAction: null,
       cardsFaceUp: s.isHero && !s.isSittingOut,
       handStrength: undefined, handScore: undefined, isWinner: undefined,
@@ -1278,6 +1302,13 @@ export default function GamePage(): JSX.Element {
     seat.lastAction = r.lastAction
     seat.isActive = false
     action = r.action                       // effective base action (after any demotion) — drives sound + range tracking
+    // All-in cinematic: the first all-in catches fire (orange); whoever pays it — or shoves
+    // over it — lights up blue. Only an all-in made on THIS street counts as "to pay".
+    if (!seat.fire && !seat.isFolded) {
+      const lit = seats.some(s => s.idx !== seatIdx && !s.isFolded && s.fire)
+      if (seat.isAllIn) seat.fire = lit ? 'call' : 'agg'
+      else if (action === 'CALL' && seats.some(s => s.idx !== seatIdx && !s.isFolded && s.isAllIn && s.bet > 0)) seat.fire = 'call'
+    }
     const lastAction = r.lastAction
     const actualAmount = r.amount
     const newPot = currentGs.pot + r.committed
@@ -1442,6 +1473,7 @@ export default function GamePage(): JSX.Element {
       // Tournament all-in showdown → flip cards FACE UP and pause before the board
       // runs out (so you see the cards turn over first). Otherwise deal straight away.
       const revealed = revealAllInCards(newState)
+      if (startCinematic(revealed, collectMs)) return
       if (revealed !== newState) {
         setGs(revealed); gsRef.current = revealed
         scheduleFlow(flowGenRef.current, fastFwdRef.current ? 80 : 900, () => dealCommunity(gsRef.current, nextPhase))
@@ -1449,6 +1481,56 @@ export default function GamePage(): JSX.Element {
         dealCommunity(newState, nextPhase)
       }
     }
+  }
+
+  // ── All-in cinematic (cash + tournament) ──
+  // Betting closed with an all-in and 2+ hands live → instead of dealing the board on the
+  // felt, pre-draw it from the REAL deck (same order as dealCommunity) and let the overlay
+  // play the runout. Returns false (normal flow) when the cinematic doesn't apply.
+  function startCinematic(state: GState, collectMs: number): boolean {
+    if (!cineAllowedRef.current || fastFwdRef.current || simModeRef.current || manualModeRef.current) return false
+    const live = state.seats.filter(s => !s.isFolded && !s.isEliminated && s.holeCards[0] && s.holeCards[1])
+    if (live.length < 2 || !live.some(s => s.isAllIn)) return false
+    if (live.filter(s => !s.isAllIn && s.stack > 0).length > 1) return false   // betting still open
+    const deck = [...state.deck], community = [...state.community]
+    const known = community.filter(Boolean).length
+    const dealt: Phase[] = []
+    if (!community[0]) { community[0] = deck.pop() ?? null; community[1] = deck.pop() ?? null; community[2] = deck.pop() ?? null; dealt.push('flop') }
+    if (!community[3]) { community[3] = deck.pop() ?? null; dealt.push('turn') }
+    if (!community[4]) { community[4] = deck.pop() ?? null; dealt.push('river') }
+    if (!dealt.length || community.some(c => !c)) return false
+    const hasAgg = live.some(s => s.fire === 'agg')
+    const firstAllIn = live.find(s => s.isAllIn)?.idx
+    const players: CinePlayer[] = live.map(s => ({
+      idx: s.idx, name: s.name, position: s.position, isHero: s.isHero,
+      hole: [s.holeCards[0]!, s.holeCards[1]!],
+      fire: s.fire ?? (!hasAgg && s.idx === firstAllIn ? 'agg' : 'call'),
+      avatar: avatarForSeat(cfg.hideProfiles ? 2 : s.level, s.idx, s.isHero, s.seatType === 'human'),
+      photo: s.isHero ? '/assets/player-avatar.webp' : undefined,
+    }))
+    // Heads-up: the hero (else the first all-in) on the left.
+    if (players.length === 2 && (players[1].isHero || (!players[0].isHero && players[1].fire === 'agg'))) players.reverse()
+    setGs(state); gsRef.current = state
+    const gen = flowGenRef.current
+    scheduleFlow(gen, Math.max(450, collectMs + 120), () => {
+      const c: Cine = { gen, players, deck, community: community as Card[], known, dealt }
+      cineRef.current = c; setCine(c)
+    })
+    return true
+  }
+
+  // End of the cinematic (or "Skip"): commit the pre-drawn board ONCE, then the normal
+  // showdown pays the pot (chips fly to the winner as usual).
+  function finishCinematic() {
+    const c = cineRef.current
+    cineRef.current = null; setCine(null)
+    if (!c || flowGenRef.current !== c.gen) return
+    const cur = gsRef.current
+    c.dealt.forEach(ph => recordAction({ phase: ph, seatIdx: -1, name: '', isHero: false, actionType: PHASE_LABEL[ph], amount: 0 }, cur.pot))
+    const st: GState = { ...cur, deck: c.deck, community: c.community, phase: 'river', currentBet: 0, minRaise: bbAmt, raiseLevel: 0,
+      seats: cur.seats.map(s => ({ ...s, actedLevel: -1 })) }
+    setGs(st); gsRef.current = st
+    scheduleFlow(c.gen, 380, () => showdown(gsRef.current))
   }
 
   function dealCommunity(state: GState, phase: Phase) {
@@ -1745,7 +1827,7 @@ export default function GamePage(): JSX.Element {
   }
 
   function advanceToNextHand() {
-    flowGenRef.current++
+    flowGenRef.current++; cineRef.current = null; setCine(null)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     if (nextHandTimeoutRef.current) clearTimeout(nextHandTimeoutRef.current)
     dealTimeoutsRef.current.forEach(t => clearTimeout(t)); dealTimeoutsRef.current = []
@@ -2043,7 +2125,7 @@ export default function GamePage(): JSX.Element {
   // keeps their real cards; the board replays identically. Then play continues.
   function reviveSituation(record: HandHistoryRecord, stepIdx: number) {
     // Invalidate any deferred street-transition timer from the current context.
-    flowGenRef.current++
+    flowGenRef.current++; cineRef.current = null; setCine(null)
     // Stop any pending real-game timers so they don't fire under the sim.
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     if (nextHandTimeoutRef.current) clearTimeout(nextHandTimeoutRef.current)
@@ -2198,7 +2280,7 @@ export default function GamePage(): JSX.Element {
 
   // Leave the sandbox: restore the real game exactly as it was, reopen history.
   function exitSim() {
-    flowGenRef.current++
+    flowGenRef.current++; cineRef.current = null; setCine(null)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     if (nextHandTimeoutRef.current) clearTimeout(nextHandTimeoutRef.current)
     dealTimeoutsRef.current.forEach(t => clearTimeout(t)); dealTimeoutsRef.current = []
@@ -2311,7 +2393,7 @@ export default function GamePage(): JSX.Element {
   }
 
   function stopGame() {
-    flowGenRef.current++
+    flowGenRef.current++; cineRef.current = null; setCine(null)
     manualModeRef.current = false; setManualMode(false); setManualPanel(null)
     manualUndoRef.current = []; setManualUndoDepth(0)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
@@ -2380,7 +2462,7 @@ export default function GamePage(): JSX.Element {
   // result and deal a fresh hand 1, without going back through the setup page.
   function restartTournament() {
     if (!tournament) return
-    flowGenRef.current++
+    flowGenRef.current++; cineRef.current = null; setCine(null)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     if (nextHandTimeoutRef.current) clearTimeout(nextHandTimeoutRef.current)
     dealTimeoutsRef.current.forEach(t => clearTimeout(t)); dealTimeoutsRef.current = []
@@ -2597,7 +2679,7 @@ export default function GamePage(): JSX.Element {
     const snap = manualUndoRef.current.pop()
     setManualUndoDepth(manualUndoRef.current.length)
     if (!snap) return
-    flowGenRef.current++  // cancel any pending street-transition timer
+    flowGenRef.current++; cineRef.current = null; setCine(null)  // cancel any pending street-transition timer
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     dealTimeoutsRef.current.forEach(t => clearTimeout(t)); dealTimeoutsRef.current = []
     setManualPanel(null); setManualBet('')
@@ -2640,6 +2722,9 @@ export default function GamePage(): JSX.Element {
   const heroOut = !!hero && hero.isSittingOut          // actually dealt out this hand
   const sitOutPending = sitOut && !heroOut             // queued for the next hand
   const isShowdown = gs.phase === 'showdown'
+  // All-in cinematic: cash games + tournaments only (not scenarios / the Revive sandbox).
+  const cineOn = allInCinematic && !isScenario && !simMode
+  cineAllowedRef.current = cineOn
   // Hero is live in the current hand (has cards, not folded/out) — used to show
   // the pre-action check boxes while waiting for other players.
   const heroInHand = !!hero && !hero.isFolded && !hero.isSittingOut && !heroBusted && !hero.isAllIn
@@ -2940,6 +3025,31 @@ export default function GamePage(): JSX.Element {
   // A new hand clears any queued pre-action.
   useEffect(() => { setPreAction('none') }, [gs.handNum])
 
+  // ─── All-in fire: impact (table shake) on the first all-in, an energy arc to each
+  // player who pays it, and an arcade "ignite" sound — once per newly lit seat.
+  const [tableShake, setTableShake] = useState(false)
+  const [fireArcs, setFireArcs] = useState<{ id: string; from: number; to: number }[]>([])
+  const fireSeenRef = useRef<Record<number, string>>({})
+  const fireSig = gs.seats.map(s => (!s.isFolded && s.fire ? `${s.idx}${s.fire}` : '')).join(',')
+  useEffect(() => {
+    const seen = fireSeenRef.current
+    const cur: Record<number, string> = {}
+    gs.seats.forEach(s => { if (!s.isFolded && s.fire) cur[s.idx] = s.fire })
+    fireSeenRef.current = cur
+    if (!cineOn) return
+    const fresh = Object.keys(cur).map(Number).filter(i => !seen[i])
+    if (!fresh.length) return
+    playSound('ignite')
+    if (fresh.some(i => cur[i] === 'agg')) { setTableShake(true); setTimeout(() => setTableShake(false), 260) }
+    const agg = Object.keys(cur).map(Number).find(i => cur[i] === 'agg')
+    if (agg === undefined) return
+    const arcs = fresh.filter(i => cur[i] === 'call').map(i => ({ id: `${gs.handNum}-${agg}-${i}`, from: agg, to: i }))
+    if (!arcs.length) return
+    setFireArcs(a => [...a, ...arcs])
+    setTimeout(() => setFireArcs(a => a.filter(x => !arcs.some(y => y.id === x.id))), 420)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fireSig])
+
   // ─── Flow watchdog ─────────────────────────────────────────────────────────
   // The hand flow is driven by setTimeout chains. A BACKGROUNDED TAB throttles and can
   // drop them, so a hand could finish with the next one never dealt — the player had to
@@ -3155,6 +3265,12 @@ export default function GamePage(): JSX.Element {
               <DockButton side="right" icon={<RefreshCw size={18}/>} label="Restart" onClick={restartSim}
                 active tone={{ border: 'rgba(167,139,255,0.5)', bg: 'rgba(120,90,230,0.18)', fg: '#c8b6ff' }}/>
             )}
+            {!simMode && !isScenario && (
+              <DockButton side="right" icon={<Flame size={18}/>}
+                label={t('allin.toggle', { state: allInCinematic ? 'ON' : 'OFF' })}
+                active={allInCinematic} tone={{ border: 'rgba(251,146,60,0.7)', bg: 'rgba(234,88,12,0.22)', fg: '#fdba74' }}
+                onClick={toggleAllInCinematic}/>
+            )}
             <DockButton side="right" icon={<Coffee size={18}/>} label={sitOut ? 'Sit In' : 'Sit Out'} onClick={toggleSitOut}
               active={sitOut} tone={{ border: 'rgba(16,185,129,0.55)', bg: 'rgba(16,185,129,0.2)', fg: '#6ee7b7' }}/>
             <DockButton side="right" icon={gs.paused ? <Play size={18}/> : <Pause size={18}/>}
@@ -3314,7 +3430,7 @@ export default function GamePage(): JSX.Element {
             heroPanelHoverRef.current = false; setHeroPanelHover(false)
             oppPanelHoverRef.current = false; setOppPanelHover(false)
           }}>
-          <div className="relative w-full h-full" style={{maxWidth:1240,maxHeight:700}}>
+          <div className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700}}>
 
             {/* Table SVG */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none"
@@ -3378,6 +3494,7 @@ export default function GamePage(): JSX.Element {
                   tagColor={playerTags[seat.idx] ? TAG_COLOR[playerTags[seat.idx]] : undefined}
                   tagTitle={`${t('game.tagHint')} · ${t(TAG_LABEL_KEY[playerTags[seat.idx] ?? 'none'])}`}
                   onTag={cfg.hideProfiles && !seat.isHero ? () => cycleTag(seat.idx) : undefined}
+                  fire={cineOn && !seat.isFolded ? seat.fire : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)` : pos.transform }}
                   isWinner={isWinner}
@@ -3415,6 +3532,22 @@ export default function GamePage(): JSX.Element {
                 />
               )
             })}
+
+            {/* All-in energy arcs: a 400ms lightning bolt from the first all-in to each caller. */}
+            {fireArcs.length > 0 && (
+              <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none" style={{ zIndex: 25 }}>
+                {fireArcs.map(a => {
+                  const p = getSeatPosPct(a.from, gs.seats.length), q = getSeatPosPct(a.to, gs.seats.length)
+                  const pts = boltPoints(parseFloat(p.left), parseFloat(p.top), parseFloat(q.left), parseFloat(q.top))
+                  return (
+                    <g key={a.id} className="fire-arc">
+                      <polyline points={pts} fill="none" stroke="#60a5fa" strokeWidth={6} strokeLinejoin="round" vectorEffect="non-scaling-stroke" opacity={0.45} />
+                      <polyline points={pts} fill="none" stroke="#e0f2ff" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    </g>
+                  )
+                })}
+              </svg>
+            )}
 
             {/* Manual authoring: a stylish arrow marks whose turn it is. Hovering the
                 seat (like for the range) reveals the action panel — no click needed. */}
@@ -3847,6 +3980,14 @@ export default function GamePage(): JSX.Element {
         )}
         {perfOpen && perfEval && (
           <PerfReportModal ev={perfEval} trend={perfTrend} onClose={() => setPerfOpen(false)} onReviewHand={reviewPerfHand}/>
+        )}
+      </AnimatePresence>
+
+      {/* ── All-in showdown cinematic ── */}
+      <AnimatePresence>
+        {cine && (
+          <AllInShowdownOverlay key={`cine-${cine.gen}-${gs.handNum}`} players={cine.players} board={cine.community}
+            known={cine.known} compact={compactTable || isPhone} onDone={finishCinematic}/>
         )}
       </AnimatePresence>
 

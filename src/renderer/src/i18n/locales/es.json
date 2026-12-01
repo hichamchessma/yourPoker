@@ -1437,5 +1437,22 @@
     "fieldSuffix": "field = {{n}} jugadores",
     "startBB": "Ciega inicial (BB)",
     "bbSuffix": "SB = BB/2, luego sube"
+  },
+  "allin": {
+    "title": "All-in — showdown",
+    "you": "Tú",
+    "pair": "Pareja {{r}}",
+    "trips": "Trío {{r}}",
+    "quads": "Póker {{r}}",
+    "rk_A": "de Ases",
+    "rk_K": "de Reyes",
+    "rk_Q": "de Damas",
+    "rk_J": "de Jotas",
+    "rk_num": "de {{n}}",
+    "suited": " del mismo palo",
+    "split": "Bote dividido",
+    "wins": "{{name}} gana — {{hand}}",
+    "skip": "Saltar",
+    "toggle": "Animaciones all-in cinemáticas: {{state}}"
   }
 }

@@ -32,7 +32,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
 | **Coach** (134) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables | `npm run bench:coach` |
-| **Moteur** (57) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture** | `npm run bench:engine` |
+| **Moteur** (65) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`) | `npm run bench:engine` |
 
 Un banc échoué **sort en code 1** et liste les invariants cassés. Les assertions utilisent des mains
 franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Monte-Carlo.
@@ -66,6 +66,10 @@ franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Mon
 - **`src/renderer/src/components/HandHistoryModal.tsx`** — l'UI de replay, partagée par la table live,
   la page Historique et le rapport de simulation.
 - **`src/renderer/src/lib/tableGeometry.ts`** — `betOffset`/`POT_POS`, partagés table live ⇄ replay.
+- **`src/renderer/src/components/AllInShowdownOverlay.tsx`** + **`lib/allInEquity.ts`** — la cinématique all-in
+  (cash + MTT, jamais scénario / Revive) : `GamePage.startCinematic` PRÉ-TIRE le board du vrai deck quand les mises
+  sont closes, l'overlay joue le runout (équité exacte flop/turn, Monte-Carlo préflop), puis `finishCinematic` commit
+  le board et appelle `showdown` **une seule fois** (fin OU « Passer »). Réglage : `store/fxStore.ts` (dock droit 🔥).
 - **`src/renderer/src/lib/postflopAdvisor.ts`** — coach postflop (`getPostflopAdvice`), narration
   « Dans la tête d'un pro » (`buildPostflopStory`/`buildPreflopStory`), équité Monte-Carlo. Source de
   `Card`, `handCatLabel`.

@@ -13,6 +13,8 @@ import { useSoundStore } from '../store/soundStore'
 export type SoundName =
   | 'deal' | 'flip' | 'check' | 'call' | 'bet' | 'raise' | 'fold'
   | 'allin' | 'chips' | 'win' | 'lose' | 'click' | 'turn'
+  // all-in cinematic: fire ignition, a card slapped face-up, the turn "BOM", the river "BOOOM"
+  | 'ignite' | 'slap' | 'bom' | 'booom'
 
 let ctx: AudioContext | null = null
 let master: GainNode | null = null
@@ -187,6 +189,32 @@ const SYNTH: Record<SoundName, (c: AudioContext, t0: number) => void> = {
   click: (c, t0) => tone(c, t0, 1300, 0.025, 'square', 0.1),
   // your turn — gentle two-tone chime
   turn: (c, t0) => { partial(c, t0, 880, 0.14, 0.18, 'sine'); partial(c, t0 + 0.12, 1175, 0.18, 0.16, 'sine') },
+  // arcade "power-up": square-wave sweep + a quick rising arpeggio + an energy crackle
+  ignite: (c, t0) => {
+    tone(c, t0, 140, 0.22, 'square', 0.09, 900)
+    ;[392, 523, 784].forEach((f, i) => tone(c, t0 + 0.05 + i * 0.045, f, 0.12, 'square', 0.06))
+    noise(c, t0, 0.3, 'bandpass', 900, 0.12, 2, 5200)
+    partial(c, t0, 82, 0.25, 0.32, 'sine')
+  },
+  // a card slapped face-up on the felt: dry crack + short body
+  slap: (c, t0) => {
+    noise(c, t0, 0.035, 'highpass', 2400, 0.34, 0.9)
+    noise(c, t0, 0.06, 'bandpass', 1300, 0.2, 1.1, 600)
+    partial(c, t0, 170, 0.05, 0.16, 'sine')
+  },
+  // turn: a low, punchy BOM
+  bom: (c, t0) => {
+    tone(c, t0, 120, 0.42, 'sine', 0.55, 46)
+    noise(c, t0, 0.09, 'lowpass', 700, 0.3, 0.7)
+    partial(c, t0, 240, 0.12, 0.12, 'triangle')
+  },
+  // river: a longer BOOOM — sub drop + shockwave rumble + bright crack
+  booom: (c, t0) => {
+    tone(c, t0, 110, 1.1, 'sine', 0.62, 32)
+    tone(c, t0, 220, 0.5, 'triangle', 0.14, 70)
+    noise(c, t0, 0.9, 'lowpass', 1400, 0.3, 0.6, 90)
+    noise(c, t0, 0.05, 'highpass', 3000, 0.22, 0.8)
+  },
 }
 
 export function playSound(name: SoundName): void {

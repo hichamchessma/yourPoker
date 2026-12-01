@@ -1437,5 +1437,22 @@
     "fieldSuffix": "field = {{n}} players",
     "startBB": "Starting blind (BB)",
     "bbSuffix": "SB = BB/2, then escalates"
+  },
+  "allin": {
+    "title": "All-in — showdown",
+    "you": "You",
+    "pair": "Pair of {{r}}",
+    "trips": "Three {{r}}",
+    "quads": "Four {{r}}",
+    "rk_A": "Aces",
+    "rk_K": "Kings",
+    "rk_Q": "Queens",
+    "rk_J": "Jacks",
+    "rk_num": "{{n}}s",
+    "suited": " suited",
+    "split": "Split pot",
+    "wins": "{{name}} wins — {{hand}}",
+    "skip": "Skip",
+    "toggle": "Cinematic all-in animations: {{state}}"
   }
 }

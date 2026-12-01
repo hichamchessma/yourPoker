@@ -1437,5 +1437,22 @@
     "fieldSuffix": "field = {{n}} joueurs",
     "startBB": "Blinde de départ (BB)",
     "bbSuffix": "SB = BB/2, puis ça monte"
+  },
+  "allin": {
+    "title": "All-in — showdown",
+    "you": "Vous",
+    "pair": "Paire {{r}}",
+    "trips": "Brelan {{r}}",
+    "quads": "Carré {{r}}",
+    "rk_A": "d'As",
+    "rk_K": "de Rois",
+    "rk_Q": "de Dames",
+    "rk_J": "de Valets",
+    "rk_num": "de {{n}}",
+    "suited": " assortis",
+    "split": "Pot partagé",
+    "wins": "{{name}} gagne — {{hand}}",
+    "skip": "Passer",
+    "toggle": "Animations All-In cinématiques : {{state}}"
   }
 }
