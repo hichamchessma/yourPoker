@@ -1505,6 +1505,25 @@
     "riverMissed": "3rd barrel (~95% overbet): every draw missed and we don't block his missed draws — his range is full of hands that can't call.",
     "riverBlocker": "3rd barrel on the scary {{card}} with the max blocker: we hold the top card of the suit, he can't have the nuts — we tell the flush story.",
     "riverOverfold": "Disciplined over-fold: a passive player raising / betting big on the river almost always has it — the population under-bluffs this spot, even top pair / two pair folds.",
-    "szBet": "bet ~{{pct}} pot"
+    "szBet": "bet ~{{pct}} pot",
+    "rngOpenDeep": "PRO EXPLOIT — wider open ({{bb}} BB, {{pos}})",
+    "rngOpenLate": "PRO EXPLOIT — wide range ({{bb}} BB, blinds {{tags}})",
+    "rngOpenShort": "PRO EXPLOIT — blocker opens ({{bb}} BB)",
+    "rngShove3b": "PRO EXPLOIT — 3-bet shove vs a late open ({{bb}} BB)",
+    "rngIso": "PRO EXPLOIT — wide iso-raise vs {{n}} limper(s), 4–5.5 BB",
+    "rngMergedStation": "PRO EXPLOIT — merged 3-bet vs {{tag}}",
+    "rngTightVsNit": "PRO EXPLOIT — tight defence vs {{tag}}",
+    "rngLight3b": "PRO EXPLOIT — light 3-bet vs {{tag}} opening wide",
+    "rngImplied": "PRO EXPLOIT — wide defence in position (implied odds)",
+    "rngFold3b": "PRO EXPLOIT — over-fold vs {{tag}} 3-bet (QQ+/AK)",
+    "rng4bet": "PRO EXPLOIT — wider 4-bets vs {{tag}}",
+    "whyOpenDeep": "Deep accumulation: open wider (every pair for set-mining, playable suited hands) — passive players call without raising, so we play more pots in position with the initiative.",
+    "whyOpenShort": "15–30 BB: open wider with blocker hands (aces, kings) — passive tables let the steals through, and our blockers cut their 3-bet shoves.",
+    "whyShove3b": "15–30 BB vs a (wide) late open: 3-bet shove straight away — fold equity is maximal and there is no postflop play at this depth.",
+    "whyMergedStation": "Vs a station: he calls our 3-bets with too many hands → linear value 3-bets (99+, AJs+, AQo+, KQs, ATs, KJs), no bluffs; in position we defend wider with hands that play well over 3 streets.",
+    "whyTightVsNit": "Vs a nit: his open is tight — 3-bet only QQ+/AK, set-mine cheaply in position, and fold AJo, KQo, KJs, 77–99 out of position (dominated).",
+    "whyLight3b": "He opens wide late and over-folds to 3-bets → light 3-bets with blockers (A2s–A5s, K9s–KTs, QTs, J9s, T9s) to punish his open-folds.",
+    "whyFold3b": "A passive / tight player's 3-bet is QQ+/AK: out of position we fold AQs, AJo, KQs, TT and JJ — disciplined over-fold.",
+    "why4bet": "He 3-bets very often → wider 4-bets (QQ+, AK + A5s/A4s/KQs as blocker bluffs) and a wider defence in position."
   }
 }

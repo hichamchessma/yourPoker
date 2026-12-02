@@ -6,8 +6,7 @@ import {
   ACTION_LABEL, SCENARIO_LABEL, type Scenario, type RangeAction,
 } from '../lib/preflopRanges'
 import { buildEquityReasoning, buildPreflopStory, EXPLOIT_TAG_KEY, type AdviceAction, type FacePlanRow, type ProPlan, type OutCard, type EquityReasoning } from '../lib/postflopAdvisor'
-import { PRO_PRE_KEY } from '../lib/proExploitCoach'
-import { coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, type SpotContext, type CoachSize, type ExploitPreKind } from '../lib/spotContext'
+import { coachPreflopMap, coachPreflopPro, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, type SpotContext, type CoachSize, type ExploitPreKind } from '../lib/spotContext'
 import { useIsPro } from '../lib/entitlements'
 import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
@@ -90,6 +89,9 @@ export default function RangeAssistant({
   // Facing an all-in jam (one or more) → call-off range, not the normal flat range.
   const vsJam = isPreflop && numAllIn >= 1
   const rangeMap = !isPreflop ? null : coachPreflopMap(spot)
+  // PRO EXPLOIT: how the chart was adapted here (subtitle under the grid title).
+  const proLabel = isPreflop ? coachPreflopPro(spot)?.label : undefined
+  const proSub = proLabel && <p className="text-[9px] font-black uppercase tracking-wider text-center text-amber-300 mb-1.5">{proLabel}</p>
   // vs a 4-bet, the "4bet" cell is a 5-bet ALL-IN (label + sizing say so).
   const fiveBet = scenario === 'vs4bet' && !vsJam
   const heroChartAction: RangeAction | null = rangeMap && heroKey ? rangeMap.get(heroKey) ?? 'fold' : null
@@ -172,7 +174,8 @@ export default function RangeAssistant({
       const exploit = ex ? { tag: t(EXPLOIT_TAG_KEY[ex.tag]), name: ex.name, note: t(EXPLOIT_PRE_KEY[ex.kind], { name: ex.name, tag: t(EXPLOIT_TAG_KEY[ex.tag]) }) } : undefined
       if (exploit) reasons.unshift(exploit.note)
       // PRO EXPLOIT accumulation spots (iso limpers / resteal / implied odds) lead the WHY.
-      const proNotes = (spot.proPre ?? []).map(k => t(PRO_PRE_KEY[k]))
+      const proPf = coachPreflopPro(spot)
+      const proNotes = proPf ? [...(proPf.label ? [proPf.label] : []), ...proPf.notes] : []
       reasons.unshift(...proNotes)
       const baseStory = heroKey ? buildPreflopStory({
         position, scenario: vsJam ? 'vsJam' : (scenario as string), heroKey, chart, eq: equity,
@@ -435,6 +438,7 @@ export default function RangeAssistant({
                   <p className="text-[10px] text-white/40 uppercase tracking-widest mb-1.5 text-center">
                     <span className="text-[#c9a227] font-bold">{position}</span> — {vsJam ? t('coach.vsJam', { n: numAllIn }) : t(SCENARIO_LABEL[scenario as Scenario])}
                   </p>
+                  {proSub}
                   {icmPressure > 0.3 && (
                     <p className="text-[9px] font-bold uppercase tracking-widest mb-2 px-2 py-1 rounded-md text-center"
                       style={{ color: '#f0c060', background: 'rgba(200,120,40,0.16)', border: '1px solid rgba(240,192,96,0.4)' }}>
@@ -491,6 +495,7 @@ export default function RangeAssistant({
               ? <>{position} — {vsJam ? t('coach.vsJam', { n: numAllIn }) : t(SCENARIO_LABEL[scenario as Scenario])}</>
               : t('coach.representedRange')}
           </p>
+          {isPreflop && proSub}
           {isPreflop && rangeMap
             ? <RangeGrid rangeMap={rangeMap} heroKey={heroKey} legend={preLegend} isReshove={isReshove} fiveBet={fiveBet} compact />
             : representedView && (

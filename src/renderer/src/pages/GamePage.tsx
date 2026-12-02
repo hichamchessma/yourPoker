@@ -2821,6 +2821,9 @@ export default function GamePage(): JSX.Element {
   const heroOut = !!hero && hero.isSittingOut          // actually dealt out this hand
   const sitOutPending = sitOut && !heroOut             // queued for the next hand
   const isShowdown = gs.phase === 'showdown'
+  // The coach cards sit under the top bar — and under the tournament HUD (its "« collapse"
+  // pill used to cover the level timer).
+  const coachTop = compactTable ? (tournament ? 66 : 44) : (tournament ? 116 : 60)
   // All-in cinematic: cash games + tournaments only (not scenarios / the Revive sandbox).
   const cineOn = allInCinematic && !isScenario && !simMode
   cineAllowedRef.current = cineOn
@@ -2907,6 +2910,14 @@ export default function GamePage(): JSX.Element {
   const heroReopened = isOpenBet || gs.currentBet <= heroBet || (gs.raiseLevel ?? 0) > (hero?.actedLevel ?? -1)
   const canRaise = isHeroTurn && heroStack > callAmt && heroReopened
   const clampRaise = (v: number) => Math.max(Math.min(minRaiseTo, heroMaxTo), Math.min(v, heroMaxTo))
+  // Preflop quick sizes: pot fractions mean nothing before the flop → 2.2 / 2.5 / 3 / 4 BB
+  // to open (or over limpers), 2.2× … 4× the raise when facing one.
+  const preflopPresets = gs.phase === 'preflop'
+    ? [2.2, 2.5, 3, 4].map(x => {
+        const unopened = gs.currentBet <= bbAmt
+        return { label: unopened ? `${x} BB` : `${x}x`, amt: clampRaise(Math.round((unopened ? bbAmt : gs.currentBet) * x)) }
+      })
+    : null
   // Pot shown in the center = everything committed minus the live bets that are
   // still sitting in front of players (those are drawn as separate stacks).
   const collectedPot = gs.pot - gs.seats.reduce((a, s) => a + s.bet, 0)
@@ -3826,10 +3837,12 @@ export default function GamePage(): JSX.Element {
                   const minTo = Math.min(minRaiseTo, heroMaxTo)
                   const amt = clampRaise(heroBetAmt)
                   const presets = [
-                    { label: isOpenBet ? 'Min' : '2x', amt: isOpenBet ? minTo : clampRaise(gs.currentBet * 2) },
-                    { label: '½ Pot', amt: sizeTo(1 / 2) },
-                    { label: '¾ Pot', amt: sizeTo(3 / 4) },
-                    { label: 'Pot', amt: sizeTo(1) },
+                    ...(preflopPresets ?? [
+                      { label: isOpenBet ? 'Min' : '2x', amt: isOpenBet ? minTo : clampRaise(gs.currentBet * 2) },
+                      { label: '½ Pot', amt: sizeTo(1 / 2) },
+                      { label: '¾ Pot', amt: sizeTo(3 / 4) },
+                      { label: 'Pot', amt: sizeTo(1) },
+                    ]),
                     { label: 'All-in', amt: heroMaxTo },
                   ]
                   return (
@@ -3899,12 +3912,12 @@ export default function GamePage(): JSX.Element {
                   const sizeTo = (frac: number) => clampRaise(gs.currentBet + Math.round((gs.pot + callAmt) * frac / bbAmt) * bbAmt)
                   const fmtBB = (amt: number) => { const b = amt / bbAmt; return b >= 10 ? `${Math.round(b)}` : `${Math.round(b * 10) / 10}` }
                   const seen = new Set<number>()
-                  const presets = [
+                  const presets = (preflopPresets ?? [
                     { label: '⅓', amt: sizeTo(1 / 3) },
                     { label: '½', amt: sizeTo(1 / 2) },
                     { label: '¾', amt: sizeTo(3 / 4) },
                     { label: 'Pot', amt: sizeTo(1) },
-                  ].filter(p => { if (p.amt >= heroMaxTo || seen.has(p.amt)) return false; seen.add(p.amt); return true })
+                  ]).filter(p => { if (p.amt >= heroMaxTo || seen.has(p.amt)) return false; seen.add(p.amt); return true })
                   return (
                     <div className={`order-last flex flex-row ${compactTable ? 'gap-1' : 'gap-1.5'}`}>
                       {/* All-in sits on top */}
@@ -3918,9 +3931,9 @@ export default function GamePage(): JSX.Element {
                           className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-[#c9a227]/50 bg-[#1a1408] whitespace-nowrap hover:bg-[#c9a227]/25 transition-all shadow-lg shadow-black/50 ${compactTable ? 'min-w-[42px] px-1.5 py-1' : 'min-w-[48px] px-3 py-1.5'}`}>
                           {compactTable ? <>
                             <span className="text-[12px] font-black text-[#f6dd85] leading-none">{p.label}</span>
-                            <span className="text-[9px] font-black font-mono text-[#f6dd85]/80 leading-none">{fmtBB(p.amt)}BB</span>
+                            <span className="text-[9px] font-black font-mono text-[#f6dd85]/80 leading-none">{preflopPresets ? money(p.amt) : `${fmtBB(p.amt)}BB`}</span>
                           </> : <>
-                            <span className="text-[10px] font-black text-[#f6dd85] leading-none">{p.label} · {fmtBB(p.amt)}BB</span>
+                            <span className="text-[10px] font-black text-[#f6dd85] leading-none">{preflopPresets && p.label.endsWith('BB') ? p.label : `${p.label} · ${fmtBB(p.amt)}BB`}</span>
                             <span className="text-[11px] font-black font-mono text-[#f6dd85] leading-none">{money(p.amt)}</span>
                           </>}
                         </motion.button>
@@ -4282,14 +4295,14 @@ export default function GamePage(): JSX.Element {
         {coachOpen && hero && coachMin && (
           <motion.button key="coach-pill" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
             onClick={() => setCoachMinimized(false)}
-            className={`fixed z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full ${compactTable ? 'left-[54px]' : 'left-[80px]'} border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a] ${compactTable ? 'top-[46px]' : 'top-[60px]'}`}>
+            className={`fixed z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full ${compactTable ? 'left-[54px]' : 'left-[80px]'} border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a]`} style={{ top: coachTop + 2 }}>
             🧠 {t('coach.expand')} <ChevronRight size={13}/>
           </motion.button>
         )}
         {coachOpen && hero && spot && !coachMin && (
           // Click-through row under the top bar: the coach sits on the left edge and the
           // range card on the right edge, clear of the board, the pot and the header.
-          <div key="coach-cards" className={`fixed inset-x-0 z-[70] pointer-events-none ${compactTable ? 'top-[44px] px-[54px]' : 'top-[60px] px-[80px]'}`}
+          <div key="coach-cards" className={`fixed inset-x-0 z-[70] pointer-events-none ${compactTable ? 'px-[54px]' : 'px-[80px]'}`} style={{ top: coachTop }}
             onMouseEnter={() => { if (coachTimerRef.current) clearTimeout(coachTimerRef.current); heroPanelHoverRef.current = true; setHeroPanelHover(true) }}
             onMouseLeave={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false) }}>
               <RangeAssistant

@@ -14,7 +14,7 @@ import { type Scenario, type RangeAction, type JamContext, buildRangeMap, buildJ
 import { getPostflopAdvice, monteCarloEquity, equityVsCombos, type Advice, type VillainTier, type Card, type PreRanges } from './postflopAdvisor'
 import { applyAction, initRange, handCombos, preflopStrength, POS_BONUS, type RangeWeights, type ActCat } from './rangeEstimator'
 import type { Archetype, ExploitRead } from './playerProfiler'
-import { applyProExploit, proPreflopMap, proIsoBB, type ProPreKind } from './proExploitCoach'
+import { applyProExploit, getExploitPreflopRange, proIsoBB, type ProPreIn, type ProPreOut } from './proExploitCoach'
 
 /** Monte-Carlo iterations for EVERY coach equity (live, auto-play, verdict, report). The
  *  equity is seeded by the spot INCLUDING this count, so one shared value = one answer. */
@@ -202,8 +202,8 @@ export interface SpotContext {
   exploitPost?: { tag: Archetype; name: string }
   /** PRO EXPLOIT coach on (the table's EXPLOIT mode): accumulation rules on top. */
   proMode?: boolean
-  /** PRO EXPLOIT preflop deviations in play (iso limpers / resteal / implied odds). */
-  proPre?: ProPreKind[]
+  /** PRO EXPLOIT preflop inputs (spot, depth, opener / blinds profiles) for getExploitPreflopRange. */
+  proPreIn?: ProPreIn
   /** Postflop streets where the hero bet / raised and was only called (he keeps the lead). */
   heroBarrels?: Phase[]
 }
@@ -391,14 +391,18 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     }
   }
   // PRO EXPLOIT: preflop accumulation spots, and the streets the hero has barrelled.
-  const proPre: ProPreKind[] = []
+  let proPreIn: ProPreIn | undefined
   let heroBarrels: Phase[] = []
   if (s.exploit) {
     if (phase === 'preflop') {
-      if (scenario === 'iso' && ['HJ', 'CO', 'BTN', 'SB'].includes(hero.position)) proPre.push('isoLimpers')
-      if (scenario === 'vsopen' && lastRaiserSeat >= 0 && post(hero.idx) > post(lastRaiserSeat)) {
-        if (['CO', 'BTN', 'HJ'].includes(seat(lastRaiserSeat)?.position ?? '') && effBB >= 20 && effBB <= 60) proPre.push('resteal')
-        if (effBB >= 40) proPre.push('impliedCall')
+      const ex = s.exploit
+      proPreIn = {
+        scenario, position: hero.position, effBB,
+        heroIP: lastRaiserSeat >= 0 ? post(hero.idx) > post(lastRaiserSeat) : true,
+        raiserPos: lastRaiserSeat >= 0 ? seat(lastRaiserSeat)?.position : undefined,
+        raiserTag: lastRaiserSeat >= 0 ? ex[lastRaiserSeat]?.tag : undefined,
+        blindTags: villains.filter(v => ['SB', 'BB', 'BTN/SB'].includes(v.position) && pre(v.idx) > pre(hero.idx)).map(v => ex[v.idx]?.tag),
+        limpers,
       }
     }
     heroBarrels = (['flop', 'turn'] as Phase[]).filter(st => {
@@ -422,7 +426,7 @@ export function buildSpotContext(s: SpotSnapshot): SpotContext | null {
     villainLoose, likelyRecreational: recSeats.length > 0, recSeats, villainHasInitiative, villainLevel: focus?.level, raiserLevel: raiser?.level, raiserPos: raiser?.position,
     villainRanges, oppOrder, iters: COACH_ITERS,
     ...(exploitPre ? { exploitPre } : {}), ...(exploitPost ? { exploitPost } : {}),
-    ...(s.exploit ? { proMode: true, proPre, heroBarrels } : {}),
+    ...(s.exploit ? { proMode: true, heroBarrels, ...(proPreIn ? { proPreIn } : {}) } : {}),
   }
 }
 
@@ -486,7 +490,17 @@ export function coachPreflopMap(c: SpotContext): Map<string, RangeAction> {
     heroIP: c.heroIPvsRaiser, raiserLevel: c.raiserLevel, icmTighten: c.icmTighten, closingAction: c.closingAction, potOdds: c.potOdds,
   })
   const ex = c.exploitPre ? exploitPreflop(base, c.exploitPre.kind) : base
-  return c.proPre?.length ? proPreflopMap(ex, c.proPre) : ex
+  return c.proPreIn ? getExploitPreflopRange(ex, c.proPreIn).map : ex
+}
+/** PRO EXPLOIT preflop adaptation of this spot (grid subtitle, whys, iso / shove sizing). */
+export function coachPreflopPro(c: SpotContext): ProPreOut | null {
+  if (!c.proPreIn || c.numAllIn >= 1) return null
+  const base = buildRangeMap(c.scenario as Scenario, c.position, c.playersBehind, {
+    effBB: c.effBB, raiseToBB: c.raiseToBB, multiway: c.multiway, numCallers: c.numCallers,
+    vsOpenerPos: c.vsOpenerPos, reRaiseRatio: c.reRaiseRatio, threeBettorIP: c.threeBettorIP,
+    heroIP: c.heroIPvsRaiser, raiserLevel: c.raiserLevel, icmTighten: c.icmTighten, closingAction: c.closingAction, potOdds: c.potOdds,
+  })
+  return getExploitPreflopRange(c.exploitPre ? exploitPreflop(base, c.exploitPre.kind) : base, c.proPreIn)
 }
 
 // EXPLOIT preflop deviations (on top of the GTO chart):
@@ -572,10 +586,11 @@ export function coachPreflopSize(c: SpotContext, chart: RangeAction): CoachSize 
   if (chart === 'fold') return c.toCall > 0 ? { move: 'fold', to: 0 } : { move: 'check', to: 0 }
   if (chart === 'call') return c.toCall > 0 ? { move: 'call', to: c.currentBet } : { move: 'check', to: 0 }
   const reshove = chart === 'raise' && (c.scenario === 'vsopen' || c.scenario === 'squeeze')
-  if (c.effBB <= 13 || c.numAllIn >= 1 || isFiveBetJam(c, chart) || reshove) return { move: 'allin', to: allInTo }
+  const pro = coachPreflopPro(c)
+  if (c.effBB <= 13 || c.numAllIn >= 1 || isFiveBetJam(c, chart) || reshove || (pro?.shove && chart === '3bet')) return { move: 'allin', to: allInTo }
   const to = chart === '3bet' ? c.currentBet * (3 + c.callersAfterRaise)
     : chart === '4bet' ? c.currentBet * 2.3
-    : c.scenario === 'iso' && c.proPre?.includes('isoLimpers') ? Math.max(proIsoBB(c.limpers), c.exploitPre?.kind === 'isoStation' ? 4.5 + c.limpers : 0) * c.bb
+    : c.scenario === 'iso' && pro?.iso ? Math.max(proIsoBB(c.limpers), c.exploitPre?.kind === 'isoStation' ? 4.5 + c.limpers : 0) * c.bb
     : (c.scenario === 'iso' ? (c.exploitPre?.kind === 'isoStation' ? 4.5 : 3.5) : 2.5) * c.bb + c.limpers * c.bb
   if (to > c.effStack * 0.5) return { move: 'allin', to: allInTo }
   return sized(c, c.currentBet > c.bb || c.toCall > 0 ? 'raise' : 'bet', to)

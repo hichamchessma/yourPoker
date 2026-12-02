@@ -9,9 +9,11 @@
 // flake them. A failing line prints "❌ <reason>". Green = no behavioural regression.
 import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity, pctVs } from '../src/renderer/src/lib/postflopAdvisor'
 import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
+import { coachPreflopPro } from '../src/renderer/src/lib/spotContext'
 import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
+import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
@@ -711,6 +713,55 @@ console.log('S. Coach PRO EXPLOIT:')
   const judgeRec = hu('Qd9c', 'Kh 8c 3d', st('flop', 550, ck(2, 550, 'flop'), ac(0, 'BET', 200, 750, 'flop')), false)
   const asPro = { ...judgeRec, coachMode: 'exploit', exploitProfiles: {} }
   t(critiqueHeroMove(asPro, judgeRec.actions.length - 1)?.verdict === 'good', '« Juge mon coup » en 🔥 PRO : la c-bet sur flop sec est validée (main jouée en GTO, rejugée)')
+}
+
+// ════ T. RANGES PRÉFLOP PRO EXPLOIT (open / iso / défense vs open / vs 3-bet) ════
+console.log('T. Ranges préflop PRO EXPLOIT:')
+{
+  t(expandHands('A2s-A8s').length === 7 && expandHands('22-66').join() === '22,33,44,55,66' && expandHands('K7s+').length === 6 && expandHands('97s+').join() === '97s,98s',
+    'notations : A2s-A8s, 22-66, K7s+, 97s+ correctement développées')
+  const G = (sc: string, pos: string, o: any = {}) => buildRangeMap(sc as any, pos, o.behind ?? 5, { effBB: o.bb ?? 100, raiseToBB: o.raiseTo ?? 2.5, vsOpenerPos: o.opener, threeBettorIP: o.tbIP, closingAction: o.closing })
+  const X = (sc: string, pos: string, o: any = {}) => getExploitPreflopRange(G(sc, pos, o), { scenario: sc, position: pos, effBB: o.bb ?? 100, heroIP: o.ip ?? true,
+    raiserPos: o.opener, raiserTag: o.tag, blindTags: o.blinds ?? [], limpers: o.limpers ?? 0 })
+  const utg1 = X('rfi', 'UTG+1', { bb: 102, behind: 7 })
+  console.log(`   UTG+1 à 102 BB : GTO 66 = ${G('rfi', 'UTG+1', { bb: 102, behind: 7 }).get('66')} → PRO ${utg1.map.get('66')} · « ${utg1.label} »`)
+  t(G('rfi', 'UTG+1', { bb: 102, behind: 7 }).get('66') === 'fold' && ['22', '66', 'A9s', 'ATo', 'KTs', 'QTs', 'JTs', 'T9s'].every(k => utg1.map.get(k) === 'raise'),
+    'open UTG+1 ≥ 35 BB : 22-66, A9s+, ATo+, KTs+, QTs+, JTs, T9s (GTO folde 66)')
+  t(['A2s', 'K9s', 'Q9s', '87s', 'KJo'].every(k => X('rfi', 'HJ', { behind: 3 }).map.get(k) === 'raise'), 'open MP/HJ : + A2s-A8s, K9s+, Q9s+, J9s+, 98s, 87s, KJo+')
+  const coReg = X('rfi', 'CO', { behind: 3, blinds: ['nit', 'reg'] })
+  t(['A2o', 'K7s', 'K9o', 'QTo', '54s', '86s'].every(k => coReg.map.get(k) === 'raise') && /rngOpenLate/.test(coReg.label ?? ''), 'open CO vs blindes NIT / REG : très large (A2o+, K7s+, K9o+, QTo+, 54s…)')
+  t(X('rfi', 'CO', { behind: 3, blinds: ['station'] }).map.get('A2o') !== 'raise', '… pas si une STATION est en blinde (elle paie)')
+  t(['A2s', 'K8s', 'KTo'].every(k => X('rfi', 'HJ', { bb: 22, behind: 3 }).map.get(k) === 'raise'), '15-30 BB : opens élargis avec bloqueurs (A2s+, K8s+, KTo+)')
+  const iso = X('iso', 'BTN', { limpers: 2 })
+  t(['22', 'A5o', 'KTo', 'QJo', 'T8s', '87s'].every(k => iso.map.get(k) === 'raise') && iso.iso, 'iso-raise large en position vs limpers (22+, A5o+, KTo+, QJo, T8s+, 87s…)')
+  const vsSt = X('vsopen', 'BTN', { opener: 'CO', tag: 'station', ip: true })
+  t(['99', 'AJs', 'AQo', 'KQs', 'ATs', 'KJs'].every(k => vsSt.map.get(k) === '3bet' || vsSt.map.get(k) === '4bet') && vsSt.map.get('A5s') !== '3bet' && vsSt.map.get('22') === 'call',
+    'vs open d’une STATION : 3-bet mergé (99+, AJs+, AQo+, KQs, ATs, KJs), plus de bluff A5s, défense IP (22) en call')
+  const vsNit = X('vsopen', 'BB', { opener: 'UTG', tag: 'nit', ip: false, closing: true })
+  t(['AJo', 'KQo', 'KJs', '99', '77'].every(k => vsNit.map.get(k) === 'fold') && vsNit.map.get('QQ') === '3bet' && [...vsNit.map.values()].filter(a => a === '3bet').length <= 5,
+    'vs open d’un NIT hors de position : fold AJo / KQo / KJs / 77-99, 3-bet QQ+/AK seulement')
+  const vsReg = X('vsopen', 'BB', { opener: 'BTN', tag: 'reg', ip: false, closing: true })
+  t(['A3s', 'K9s', 'QTs', 'J9s', 'T9s'].every(k => vsReg.map.get(k) === '3bet'), 'vs REG qui ouvre BTN : 3-bet light depuis la BB (A2s-A5s, K9s-KTs, QTs, J9s, T9s)')
+  const shove = X('vsopen', 'BB', { bb: 25, opener: 'BTN', tag: 'reg', ip: false })
+  t(shove.shove && shove.map.get('66') === '3bet' && shove.map.get('ATo') === '3bet', '25 BB vs open tardif : 3-bet SHOVE (66+, A8s+, ATo+, KJs+, KQo)')
+  const f3 = X('vs3bet', 'UTG', { tag: 'nit', ip: false, tbIP: true })
+  t(['AQs', 'AJo', 'KQs', 'TT', 'JJ'].every(k => f3.map.get(k) === 'fold'), 'vs 3-bet d’un NIT / STATION hors de position : over-fold AQs, AJo, KQs, TT, JJ')
+  const m4 = X('vs3bet', 'CO', { tag: 'maniac', ip: true, tbIP: false })
+  t(['A5s', 'A4s', 'KQs', 'QQ', 'AKo'].every(k => m4.map.get(k) === '4bet'), 'vs 3-bet d’un MANIAC : 4-bets élargis (QQ+, AK, A5s, A4s, KQs)')
+
+  // Intégration : le coach ET la grille lisent la même range ; GTO inchangé.
+  const P = (idx: number, pos: string, isHero: boolean, hole: string) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 10200, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number) => ({ phase: 'preflop', seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  // seats in table order: hero UTG+1 = 0, then MP … CO, BTN = 5, SB = 6, BB = 7, UTG = 8
+  const players = [P(0, 'UTG+1', true, '6s6d'), P(1, 'MP', false, '6c5d'), P(2, 'MP+1', false, 'Ad4d'), P(3, 'HJ', false, 'QsQd'), P(4, 'CO', false, 'Jc6d'),
+    P(5, 'BTN', false, '7d2s'), P(6, 'SB', false, '8c3d'), P(7, 'BB', false, '9c4h'), P(8, 'UTG', false, 'KhJd')]
+  const rec = (pro: boolean) => ({ id: 80, handNum: 1, date: new Date(), sb: 50, bb: 100, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1, board: [null, null, null, null, null],
+    players, actions: [ac(6, 'SB', 50, 50), ac(7, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(8, 'FOLD', 0, 150), ac(0, 'RAISE', 250, 400)],
+    coachMode: pro ? 'exploit' : 'gto', exploitProfiles: pro ? {} : undefined }) as any
+  const cG = buildSpotContext(snapshotFromRecord(rec(false), 4)!)!, cP = buildSpotContext(snapshotFromRecord(rec(true), 4)!)!
+  t(coachPreflopMap(cG).get('66') === 'fold' && coachPreflopMap(cP).get('66') === 'raise' && /rngOpenDeep/.test(coachPreflopPro(cP)?.label ?? '') && !coachPreflopPro(cG),
+    'UTG+1 102 BB : 66 fold en GTO → OPEN en PRO EXPLOIT (coach + grille), avec le sous-titre de l’adaptation')
 }
 
 console.log('\n' + '═'.repeat(52))

@@ -1505,6 +1505,25 @@
     "riverMissed": "3er barrel (overbet ~95 %): todos los proyectos fallaron y no bloqueamos sus proyectos fallidos — su rango está lleno de manos que no pueden pagar.",
     "riverBlocker": "3er barrel en el {{card}} que asusta con el bloqueador máximo: tenemos la carta más alta del palo, no puede tener las nuts — contamos la historia del color.",
     "riverOverfold": "Over-fold disciplinado: un jugador pasivo que sube / apuesta fuerte en el river casi siempre la tiene — la población farolea poco aquí, incluso top pair / doble pareja se tira.",
-    "szBet": "apuesta ~{{pct}} del bote"
+    "szBet": "apuesta ~{{pct}} del bote",
+    "rngOpenDeep": "PRO EXPLOIT — open más amplio ({{bb}} BB, {{pos}})",
+    "rngOpenLate": "PRO EXPLOIT — rango amplio ({{bb}} BB, ciegas {{tags}})",
+    "rngOpenShort": "PRO EXPLOIT — opens con bloqueadores ({{bb}} BB)",
+    "rngShove3b": "PRO EXPLOIT — 3-bet shove vs subida tardía ({{bb}} BB)",
+    "rngIso": "PRO EXPLOIT — iso-raise amplio vs {{n}} limper(s), 4–5,5 BB",
+    "rngMergedStation": "PRO EXPLOIT — 3-bet mergeado vs {{tag}}",
+    "rngTightVsNit": "PRO EXPLOIT — defensa cerrada vs {{tag}}",
+    "rngLight3b": "PRO EXPLOIT — 3-bet light vs {{tag}} que abre amplio",
+    "rngImplied": "PRO EXPLOIT — defensa amplia en posición (implied odds)",
+    "rngFold3b": "PRO EXPLOIT — over-fold vs 3-bet {{tag}} (QQ+/AK)",
+    "rng4bet": "PRO EXPLOIT — 4-bets ampliados vs {{tag}}",
+    "whyOpenDeep": "Acumulación en profundidad: abrimos más amplio (todas las parejas para set-mining, manos del mismo palo jugables) — los jugadores pasivos pagan sin subir, jugamos más botes en posición con la iniciativa.",
+    "whyOpenShort": "15–30 BB: abrimos más amplio con manos bloqueadoras (ases, reyes) — las mesas pasivas dejan pasar los robos y nuestros bloqueadores reducen sus 3-bets shove.",
+    "whyShove3b": "15–30 BB frente a una subida tardía (amplia): 3-bet shove directo — la fold equity es máxima y no hay juego postflop a esta profundidad.",
+    "whyMergedStation": "Vs station: paga nuestros 3-bets con demasiadas manos → 3-bet lineal de valor (99+, AJs+, AQo+, KQs, ATs, KJs), sin faroles; en posición defendemos más amplio con manos que juegan bien en 3 calles.",
+    "whyTightVsNit": "Vs nit: su open es cerrado — solo 3-bet con QQ+/AK, set-mining barato en posición y fuera de posición tiramos AJo, KQo, KJs, 77–99 (dominadas).",
+    "whyLight3b": "Abre amplio al final y foldea demasiado a los 3-bets → 3-bets light con bloqueadores (A2s–A5s, K9s–KTs, QTs, J9s, T9s) para castigar sus open-folds.",
+    "whyFold3b": "El 3-bet de un jugador pasivo / cerrado es QQ+/AK: fuera de posición tiramos AQs, AJo, KQs, TT y JJ — over-fold disciplinado.",
+    "why4bet": "Hace 3-bet muy a menudo → 4-bets ampliados (QQ+, AK + A5s/A4s/KQs de farol con bloqueadores) y defensa más amplia en posición."
   }
 }
