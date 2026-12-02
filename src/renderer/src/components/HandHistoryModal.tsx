@@ -80,6 +80,11 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
   const [stepIdx, setStepIdx] = useState<number>(initialStep ?? 0)
   const headerRef = useRef<HTMLDivElement>(null)
   const [critique, setCritique] = useState<MoveCritique | null>(null)
+  // Judge as GTO or as the 🔥 PRO EXPLOIT coach — follows how each hand was played.
+  const [judgeMode, setJudgeMode] = useState<'gto' | 'pro'>('gto')
+  useEffect(() => {
+    setJudgeMode(records.find(r => r.id === selectedId)?.coachMode === 'exploit' ? 'pro' : 'gto')
+  }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
   // Pin a specific opening step (a flagged spot to review): honoured once, then normal.
   const initStepRef = useRef<number | undefined>(initialStep)
   // Auto-replay: on open, the last hand plays from the start (0.5s/step); at the end
@@ -148,7 +153,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
         stopAuto()
         const a = record.actions[stepIdx]
         if (a && a.seatIdx >= 0 && a.isHero && a.actionType !== 'SB' && a.actionType !== 'BB')
-          setCritique(c => (c ? null : critiqueHeroMove(record, stepIdx)))
+          setCritique(c => (c ? null : critiqueHeroMove(judgeRecord(judgeMode), stepIdx)))
       }
     }
     window.addEventListener('keydown', onKey)
@@ -206,6 +211,13 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
     }
   }
 
+  // Judge my move — as GTO or as the 🔥 PRO EXPLOIT coach (defaults to how the hand was
+  // played; switching re-judges the same move). PRO on a GTO-played hand: no profiles
+  // were recorded, the accumulation rules still apply.
+  const judgeRecord = (m: 'gto' | 'pro') => m === 'pro'
+    ? { ...record, coachMode: 'exploit' as const, exploitProfiles: record.exploitProfiles ?? {} }
+    : { ...record, coachMode: 'gto' as const }
+
   // "Judge my move" targets a hero decision: the current step if it is one, else the next
   // one (else the last before) — so the button is usable at any point of the replay.
   const isHeroDecision = (i: number) => { const a = record.actions[i]; return !!a && a.seatIdx >= 0 && a.isHero && a.actionType !== 'SB' && a.actionType !== 'BB' }
@@ -219,7 +231,7 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
     if (judgeIdx < 0) return
     stopAuto(); setPhoneTab('table')
     if (judgeIdx !== stepIdx) { judgedStepRef.current = judgeIdx; setStepIdx(judgeIdx) }
-    setCritique(critiqueHeroMove(record, judgeIdx))
+    setCritique(critiqueHeroMove(judgeRecord(judgeMode), judgeIdx))
   }
 
   // Action log entries up to stepIdx
@@ -539,8 +551,22 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                       className="relative w-full max-w-[560px] max-h-full overflow-y-auto rounded-2xl border p-4 shadow-2xl shadow-black/60"
                       style={{
                         background: critique.verdict === 'good' ? 'rgba(8,22,15,0.98)' : critique.verdict === 'mistake' ? 'rgba(26,10,10,0.98)' : 'rgba(22,18,8,0.98)',
-                        borderColor: critique.verdict === 'good' ? 'rgba(31,157,94,0.55)' : critique.verdict === 'mistake' ? 'rgba(192,57,49,0.55)' : 'rgba(201,162,39,0.45)',
+                        borderColor: judgeMode === 'pro' ? 'rgba(245,197,66,0.7)' : critique.verdict === 'good' ? 'rgba(31,157,94,0.55)' : critique.verdict === 'mistake' ? 'rgba(192,57,49,0.55)' : 'rgba(201,162,39,0.45)',
+                        boxShadow: judgeMode === 'pro' ? '0 0 28px rgba(245,158,11,0.25)' : undefined,
                       }}>
+                      {/* Judge as GTO / 🔥 PRO EXPLOIT — switching re-judges the same move */}
+                      <div className="flex items-center gap-2 mb-2.5">
+                        <span className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('sess.judgeAs')}</span>
+                        <div className="flex rounded-full border border-white/12 bg-black/40 p-0.5 text-[10px] font-black tracking-widest">
+                          {(['gto', 'pro'] as const).map(m => (
+                            <button key={m} onClick={() => { setJudgeMode(m); setCritique(critiqueHeroMove(judgeRecord(m), stepIdx)) }}
+                              className={`min-h-[28px] px-2.5 rounded-full transition-colors ${judgeMode === m ? (m === 'pro' ? 'bg-amber-500/30 text-amber-200' : 'bg-[#a78bff]/30 text-[#e4dcff]') : 'text-white/40'}`}>
+                              {m === 'pro' ? t('sess.judgePro') : 'GTO'}
+                            </button>
+                          ))}
+                        </div>
+                        {judgeMode === 'pro' && <span className="ml-auto px-1.5 py-px rounded-full border border-amber-400/60 bg-amber-500/20 text-amber-200 text-[9px] font-black tracking-[0.1em]">{t('exploit.badge')}</span>}
+                      </div>
                       <div className="flex items-center justify-between mb-2.5">
                         <div className="flex items-center gap-2">
                           <span className="text-lg">{critique.verdict === 'good' ? '✅' : critique.verdict === 'mistake' ? '❌' : '⚠️'}</span>

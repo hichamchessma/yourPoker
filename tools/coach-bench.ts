@@ -640,6 +640,79 @@ console.log('R. Mode EXPLOIT (profiler + déviations):')
   t(JSON.stringify(liveE) === JSON.stringify(cE), 'PARITÉ exploit : contexte live = contexte rejoué (« Juge mon coup » lit les profils de la main)')
 }
 
+// ════ S. COACH 🔥 PRO EXPLOIT (accumulation : préflop, SPR, c-bet, lecture turn, 3-barrel) ════
+console.log('S. Coach PRO EXPLOIT:')
+{
+  const P = (idx: number, pos: string, isHero: boolean, hole: string, stack = 10000) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: stack, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop') =>
+    ({ phase, seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  const rec = (players: any[], board: string, actions: any[], pro: boolean, ex: any = {}) => ({ id: 70, handNum: 1, date: new Date(), sb: 50, bb: 100, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: [...(board ? BD(board) : []), null, null, null, null, null].slice(0, 5), players, actions, coachMode: pro ? 'exploit' : 'gto', exploitProfiles: pro ? ex : undefined }) as any
+  const ctx = (r: any) => buildSpotContext(snapshotFromRecord(r, r.actions.length - 1)!)!   // the LAST action = the hero's decision
+  // Heads-up: héros BTN relance 250, BB paie (pot 550). Chaque spot se termine par l'action du héros.
+  const hu = (hole: string, board: string, streets: any[], pro: boolean, ex: any = {}) =>
+    rec([P(0, 'BTN', true, hole), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, 'QsJs')], board,
+      [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(0, 'RAISE', 250, 400), ac(1, 'FOLD', 0, 400), ac(2, 'CALL', 250, 550), ...streets], pro, ex)
+  const adv = (mk: (pro: boolean) => any, hole: string, pro: boolean) => coachPostflopAdvice(ctx(mk(pro)), H(hole))
+  const both = (mk: (pro: boolean) => any, hole: string) => [adv(mk, hole, false), adv(mk, hole, true)]
+  const st = (ph: string, pot: number, ...xs: any[]) => [ac(-1, ph.toUpperCase(), 0, pot, ph), ...xs]
+  const ck = (i: number, pot: number, ph: string) => ac(i, 'CHECK', 0, pot, ph)
+  const cbetCalled = [...st('flop', 550, ck(2, 550, 'flop'), ac(0, 'BET', 200, 750, 'flop'), ac(2, 'CALL', 200, 950, 'flop'))]
+  const turnBarrel = [...st('turn', 950, ck(2, 950, 'turn'), ac(0, 'BET', 600, 1550, 'turn'), ac(2, 'CALL', 600, 2150, 'turn'))]
+
+  const [g1, p1] = both(p => hu('Qd9c', 'Kh 8c 3d', st('flop', 550, ck(2, 550, 'flop'), ck(0, 550, 'flop')), p), 'Qd9c')
+  console.log(`   flop sec K♥8♣3♦, air : GTO ${g1.action} → PRO ${p1.action} ${bf(p1).toFixed(2)} · « ${(p1.pro?.notes[0] ?? '').slice(0, 40)}… »`)
+  t(g1.action === 'CHECK' && p1.action === 'BET' && bf(p1) >= 0.3 && bf(p1) <= 0.35, 'flop SEC en PFR : c-bet ~33 % même sans rien (GTO checke)')
+  t(!!p1.pro?.notes.some(n => n.startsWith('pro.spr')) && p1.reasons[0] === p1.pro?.notes[0] && !g1.pro, 'le plan SPR est annoncé au flop, en tête des raisons ; rien en GTO')
+  {
+    const mk = (pro: boolean) => rec([P(0, 'BTN', true, 'Qd9c'), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, '5s4s'), P(3, 'CO', false, 'AsKs')], 'Kh 8c 3d',
+      [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(3, 'RAISE', 250, 400), ac(0, 'CALL', 250, 650), ac(1, 'FOLD', 0, 650), ac(2, 'FOLD', 0, 650),
+        ...st('flop', 650, ck(3, 650, 'flop'), ck(0, 650, 'flop'))], pro)
+    const [g, p] = both(mk, 'Qd9c')
+    t(g.action === 'CHECK' && p.action === 'BET' && bf(p) === 0.5, 'checké jusqu’au héros EN POSITION (pas PFR) : stab ½ pot avec de l’air')
+  }
+  const turnSpot = (hole: string, board: string) => (p: boolean) => hu(hole, board, [...cbetCalled, ...st('turn', 950, ck(2, 950, 'turn'), ck(0, 950, 'turn'))], p)
+  const pT = (hole: string, board: string) => adv(turnSpot(hole, board), hole, true)
+  t(pT('Jd9c', '8h 6c 3d Ks').action === 'BET' && bf(pT('Jd9c', '8h 6c 3d Ks')) === 0.7, 'turn OVERCARD (K) après c-bet payé : 2e barrel 70 %')
+  t(pT('QdJs', '8h 6h 3c 2h').action === 'CHECK', 'turn qui COMPLÈTE la couleur, sans toucher : stop bluff (check)')
+  t(bf(pT('QdJs', '8h 6c 3d 8s')) === 0.6, 'turn PAIRÉE : 2e barrel ~60 %')
+  t(pT('JcTc', '9h 8d 3s 2c').action === 'BET' && bf(pT('JcTc', '9h 8d 3s 2c')) === 0.65, 'turn qui donne un tirage (OESD) : 2e barrel semi-bluff 65 %')
+  const riverSpot = (hole: string, board: string) => (p: boolean) => hu(hole, board, [...cbetCalled, ...turnBarrel, ...st('river', 2150, ck(2, 2150, 'river'), ck(0, 2150, 'river'))], p)
+  const [gR, pR] = both(riverSpot('QdJc', '8h 6h 3c Kd 2s'), 'QdJc')
+  t(gR.action === 'CHECK' && pR.action === 'BET' && bf(pR) >= 0.85 && bf(pR) <= 1.1, 'river : tirages ratés, on ne les bloque pas → 3e barrel ~95 % (GTO abandonne)')
+  t(adv(riverSpot('QhJc', '8h 6h 3c Kd 2s'), 'QhJc', true).action === 'CHECK', '… mais pas si on BLOQUE le tirage couleur raté (Q♥)')
+  t(adv(riverSpot('AhJc', '8h 6h 3c Kd 2h'), 'AhJc', true).action === 'BET', 'river qui complète la couleur + bloqueur MAX (A♥) → 3e barrel')
+  const nitRiver = (tag: string) => (p: boolean) => hu('Kd8c', 'Kh 8d 3s 2c 5h', [...st('flop', 550, ck(2, 550, 'flop'), ck(0, 550, 'flop')), ...st('turn', 550, ck(2, 550, 'turn'), ck(0, 550, 'turn')),
+    ...st('river', 550, ac(2, 'BET', 500, 1050, 'river'), ac(0, 'FOLD', 0, 1050, 'river'))], p, { 2: { tag, name: 'Nina', vpip: 0.12, pfr: 0.1 } })
+  const [gN, pN] = both(nitRiver('nit'), 'Kd8c')
+  t(gN.action !== 'FOLD' && pN.action === 'FOLD', 'grosse mise river d’un NIT : over-fold même avec deux paires (GTO continue)')
+  t(adv(nitRiver('station'), 'Kd8c', true).action === 'FOLD', '… idem face à une STATION passive qui mise gros')
+  t(adv(nitRiver('maniac'), 'Kd8c', true).action !== 'FOLD', 'pas d’over-fold face à un MANIAC')
+
+  // ── préflop ──
+  const pf = (pl: any[], acts: any[], pro: boolean) => ctx(rec(pl, '', acts, pro))
+  const isoPl = [P(0, 'CO', true, 'Ks9s'), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, '5s4s'), P(3, 'UTG', false, 'AsKs'), P(4, 'BTN', false, '6c6d')]
+  const isoAc = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(3, 'CALL', 100, 250), ac(0, 'RAISE', 500, 750)]
+  const mG = coachPreflopMap(pf(isoPl, isoAc, false)), cP = pf(isoPl, isoAc, true), mP = coachPreflopMap(cP)
+  const isoTo = coachPreflopSize(cP, 'raise').to
+  t(['K9s', 'A5o', '87s', '22'].every(k => mG.get(k) === 'fold' && mP.get(k) === 'raise') && mP.get('K8s') === 'fold',
+    'iso des limpers en position : A5o+, K9s+, 87s+, 22+ relancent (GTO folde), K8s reste fold')
+  t(isoTo >= 400 && isoTo <= 600, `iso à 4-5,5 BB (+ arrondi à la BB) : ${isoTo / 100} BB`)
+  const rsPl = [P(0, 'BTN', true, 'As4s', 4000), P(1, 'SB', false, '7d2s', 4000), P(2, 'BB', false, '5s4s', 4000), P(3, 'CO', false, 'AsKs', 4000)]
+  const rsAc = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(3, 'RAISE', 250, 400), ac(0, 'RAISE', 800, 1200)]
+  const rG = coachPreflopMap(pf(rsPl, rsAc, false)), rP = coachPreflopMap(pf(rsPl, rsAc, true))
+  t(['A9s', 'KTs', 'QJs', 'JTs'].every(k => rG.get(k) === 'call' && rP.get(k) === '3bet'), '40 BB, open du CO, héros BTN : resteal 3-bet light A2s-A9s / KTs+ / QJs / JTs (GTO flat)')
+  const imPl = [P(0, 'BTN', true, '6s5s', 4500), P(1, 'SB', false, '7d2s', 4500), P(2, 'BB', false, '5s4s', 4500), P(3, 'CO', false, 'AsKs', 4500)]
+  const imAc = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(3, 'RAISE', 250, 400), ac(0, 'CALL', 250, 650)]
+  const iP = coachPreflopMap(pf(imPl, imAc, true))
+  t(['54s', '65s', '98s', '22', '66'].every(k => iP.get(k) === 'call' || iP.get(k) === '3bet'), '45 BB en position : connecteurs assortis et petites paires continuent (implied odds)')
+  // « Juge mon coup » en PRO sur une main jouée en GTO : la c-bet de 33 % sur flop sec est jugée bonne.
+  const judgeRec = hu('Qd9c', 'Kh 8c 3d', st('flop', 550, ck(2, 550, 'flop'), ac(0, 'BET', 200, 750, 'flop')), false)
+  const asPro = { ...judgeRec, coachMode: 'exploit', exploitProfiles: {} }
+  t(critiqueHeroMove(asPro, judgeRec.actions.length - 1)?.verdict === 'good', '« Juge mon coup » en 🔥 PRO : la c-bet sur flop sec est validée (main jouée en GTO, rejugée)')
+}
+
 console.log('\n' + '═'.repeat(52))
 console.log(fail.length === 0 ? `✅ ${n} INVARIANTS — TOUS PASSENT` : `⚠️  ${fail.length}/${n} ÉCHEC(S):\n  - ` + fail.join('\n  - '))
 if (fail.length) process.exit(1)

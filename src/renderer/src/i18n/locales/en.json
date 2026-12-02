@@ -1304,7 +1304,9 @@
     "undoBtn": "Undo",
     "reviveTip": "Re-create this exact spot as a playable sandbox — opponents keep their range, their cards are drawn at random within it",
     "betSizeTip": "{{label}} pot — press « {{key}} »",
-    "youShort": "You"
+    "youShort": "You",
+    "judgeAs": "Judge as",
+    "judgePro": "🔥 PRO"
   },
   "htr": {
     "settings": "Exercise settings",
@@ -1464,12 +1466,12 @@
     "toggle": "Cinematic all-in animations: {{state}}"
   },
   "exploit": {
-    "exploit": "EXPLOIT",
-    "switchTip": "Coach strategy: GTO (theory) or EXPLOIT (adapts to each opponent's real profile)",
-    "tag_station": "STATION",
-    "tag_nit": "NIT",
-    "tag_reg": "REG",
-    "tag_maniac": "MANIAC",
+    "exploit": "🔥 PRO EXPLOIT",
+    "switchTip": "Coach strategy: GTO (theory) or 🔥 PRO EXPLOIT (aggressive accumulation, adapted to each opponent's real profile)",
+    "tag_station": "🐟 STATION",
+    "tag_nit": "🪨 NIT",
+    "tag_reg": "🎯 REG",
+    "tag_maniac": "🔥 MANIAC",
     "stationValue": "Exploit vs {{name}} [{{tag}}]: he calls too much → I value bet bigger ({{pct}} pot) with top pair / good second pair.",
     "stationNoBluff": "Exploit vs {{name}} [{{tag}}]: he calls everything → no pure bluffs, I check and keep my chips for value.",
     "nitCbet": "Exploit vs {{name}} [{{tag}}]: fit-or-fold → c-bet 30% pot with nearly my whole range on this dry flop.",
@@ -1483,6 +1485,26 @@
     "preStealNit": "Exploit vs {{name}} [{{tag}}]: tight blinds → I steal wider (A2s–A9s, K9s+, QTs+, suited connectors).",
     "preThreeBetNit": "Exploit vs {{name}} [{{tag}}]: he opens tight and over-folds to 3-bets → 3-bet light in position (A2s–A9s, K9s+, QTs+, suited connectors).",
     "preFoldVsNit3bet": "Exploit vs {{name}} [{{tag}}]: a nit's 3-bet is QQ+/AK → I fold AJo, KQo and TT out of position.",
-    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}]: he 3-bets a ton behind → I tighten my open (no weak offsuit or small gappers)."
+    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}]: he 3-bets a ton behind → I tighten my open (no weak offsuit or small gappers).",
+    "badge": "🔥 COACH PRO EXPLOIT"
+  },
+  "pro": {
+    "isoLimpers": "Isolation: limpers are passive and fold 2 times out of 3 on the flop — isolate (4 to 5.5 BB) to play the pot in position with the initiative.",
+    "resteal": "Resteal in position: his steal open is wide; a light 3-bet with a blocker (suited ace / king) often wins right away (fold equity) and keeps the initiative if he calls.",
+    "impliedCall": "Deep implied odds: these small pairs / suited connectors call in position — when they hit (set, flush, straight), players who never let go of top pair pay us off.",
+    "spr2": "SPR {{spr}} (≤ 3) → 2-street plan: a flop bet + a turn bet are enough to get the stacks in.",
+    "spr3": "SPR {{spr}} (> 4) → 3-street plan, geometric bets (flop, turn, river) to build the pot smoothly.",
+    "sprMid": "SPR {{spr}} (3–4) → 2- to 3-street plan depending on the turn.",
+    "cbetDry": "Small (~33%) high-frequency c-bet: this dry board favours our opening range and passive opponents play fit-or-fold — they give up now, even when we missed.",
+    "stabIP": "Checked-pot stab: nobody showed strength and we act last → a ½-pot bet often takes it down right away.",
+    "turnOvercard": "Big 2nd barrel on the {{card}}: this high card hits our aggressor range and devalues his flop middle pairs (77–TT), which must now fold.",
+    "turnDraw": "Semi-bluff 2nd barrel: the turn gives us {{outs}} outs ({{eq}}% equity); the bet's fold equity plus our outs when called make it profitable.",
+    "turnPaired": "2nd barrel on the paired board ({{card}}): the card changes nothing for him but makes our bets credible — tight / regular profiles let go of middle pairs.",
+    "turnCompletes": "STOP bluffing: the {{card}} completes the draws he called on the flop; without hitting, we stop here to save our chips.",
+    "turnBrickStation": "Give up: a station never folds his pair on a brick — with no equity, we check and let go.",
+    "riverMissed": "3rd barrel (~95% overbet): every draw missed and we don't block his missed draws — his range is full of hands that can't call.",
+    "riverBlocker": "3rd barrel on the scary {{card}} with the max blocker: we hold the top card of the suit, he can't have the nuts — we tell the flush story.",
+    "riverOverfold": "Disciplined over-fold: a passive player raising / betting big on the river almost always has it — the population under-bluffs this spot, even top pair / two pair folds.",
+    "szBet": "bet ~{{pct}} pot"
   }
 }

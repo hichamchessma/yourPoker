@@ -80,6 +80,8 @@ export interface Advice {
   jam?: boolean            // recommended size is all-in
   /** EXPLOIT mode: who is exploited and how (the note leads the reasons). */
   exploit?: { tag: string; name: string; note: string; deviated: boolean }
+  /** PRO EXPLOIT coach: the accumulation notes (SPR plan, c-bet / barrel / bluff whys). */
+  pro?: { notes: string[]; deviated: boolean }
 }
 
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A']
@@ -1024,7 +1026,7 @@ export function getPostflopAdvice(input: {
       if (toCall <= 0 && action === 'BET' && pureBluff) {
         action = 'CHECK'; sizingText = tt('cadv.szCheck'); betFrac = 0; jam = false; say('exploit.stationNoBluff')
       } else if (toCall <= 0 && valueHand && !dangerKind && !flushOnBoard) {
-        const f = isStrongValue ? 1 : effPair === 'second' ? 0.75 : 0.8
+        const f = isStrongValue ? 0.9 : effPair === 'second' ? 0.75 : 0.8
         action = 'BET'; betFrac = f; jam = false
         sizingText = tt('cadv.szValueBet', { frac: fracLabel(f), amt: money(round(pot * f)) })
         say('exploit.stationValue', { pct: `${Math.round(f * 100)}%` })

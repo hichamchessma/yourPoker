@@ -1304,7 +1304,9 @@
     "undoBtn": "Annuler",
     "reviveTip": "Recrée cette situation exacte en simulation jouable — les adversaires gardent leur range, leurs cartes sont retirées au hasard dedans",
     "betSizeTip": "{{label}} pot — touche « {{key}} »",
-    "youShort": "Vous"
+    "youShort": "Vous",
+    "judgeAs": "Juger en",
+    "judgePro": "🔥 PRO"
   },
   "htr": {
     "settings": "Réglages de l'exercice",
@@ -1464,12 +1466,12 @@
     "toggle": "Animations All-In cinématiques : {{state}}"
   },
   "exploit": {
-    "exploit": "EXPLOIT",
-    "switchTip": "Stratégie du coach : GTO (théorique) ou EXPLOIT (s'adapte au profil réel de chaque adversaire)",
-    "tag_station": "STATION",
-    "tag_nit": "NIT",
-    "tag_reg": "REG",
-    "tag_maniac": "MANIAC",
+    "exploit": "🔥 PRO EXPLOIT",
+    "switchTip": "Stratégie du coach : GTO (théorique) ou 🔥 PRO EXPLOIT (accumulation agressive, adaptée au profil réel de chaque adversaire)",
+    "tag_station": "🐟 STATION",
+    "tag_nit": "🪨 NIT",
+    "tag_reg": "🎯 REG",
+    "tag_maniac": "🔥 MANIAC",
     "stationValue": "Exploit vs {{name}} [{{tag}}] : il paie trop → je value plus gros ({{pct}} du pot) avec ma top paire / bonne 2e paire.",
     "stationNoBluff": "Exploit vs {{name}} [{{tag}}] : il paie tout → zéro bluff pur, je checke et je garde mes jetons pour la value.",
     "nitCbet": "Exploit vs {{name}} [{{tag}}] : fit-or-fold → c-bet 30 % du pot avec quasi toute ma range sur ce flop sec.",
@@ -1483,6 +1485,26 @@
     "preStealNit": "Exploit vs {{name}} [{{tag}}] : blindes serrées → je vole plus large (A2s–A9s, K9s+, QTs+, connecteurs assortis).",
     "preThreeBetNit": "Exploit vs {{name}} [{{tag}}] : il ouvre serré et folde trop aux 3-bets → 3-bet light en position (A2s–A9s, K9s+, QTs+, connecteurs assortis).",
     "preFoldVsNit3bet": "Exploit vs {{name}} [{{tag}}] : le 3-bet d'un nit, c'est QQ+/AK → je folde AJo, KQo et TT hors de position.",
-    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}] : il 3-bet énormément derrière → je resserre mon open (pas d'offsuit faibles ni de petits gappers)."
+    "preTightVsManiac": "Exploit vs {{name}} [{{tag}}] : il 3-bet énormément derrière → je resserre mon open (pas d'offsuit faibles ni de petits gappers).",
+    "badge": "🔥 COACH PRO EXPLOIT"
+  },
+  "pro": {
+    "isoLimpers": "Isolation : les limpers sont passifs et vont folder 2 fois sur 3 au flop — on isole (4 à 5,5 BB) pour jouer le pot en position avec l'initiative.",
+    "resteal": "Resteal en position : son open de vol est large ; un 3-bet light avec bloqueur (As / Roi assorti) gagne souvent tout de suite (fold equity) et garde l'initiative s'il paie.",
+    "impliedCall": "Implied odds en profondeur : ces petites paires / connecteurs assortis paient en position — quand ils touchent (brelan, couleur, quinte), les joueurs qui ne lâchent pas leur top paire nous paient tout.",
+    "spr2": "SPR {{spr}} (≤ 3) → plan sur 2 streets : une mise flop + une mise turn suffisent pour mettre le tapis au milieu.",
+    "spr3": "SPR {{spr}} (> 4) → plan sur 3 streets, mises géométriques (flop, turn, river) pour construire le pot sans à-coups.",
+    "sprMid": "SPR {{spr}} (3–4) → plan sur 2 à 3 streets selon la turn.",
+    "cbetDry": "C-bet petit (~33 %) à haute fréquence : ce board sec favorise notre range d'ouverture, et les adversaires passifs jouent fit-or-fold — ils abandonnent dès maintenant, même si on n'a rien touché.",
+    "stabIP": "Vol de pot checké : personne n'a montré de force et on parle en dernier → une mise ½ pot remporte souvent le pot tout de suite.",
+    "turnOvercard": "2e barrel cher sur le {{card}} : cette carte haute frappe notre range d'agresseur et dévalorise ses paires moyennes du flop (77–TT), qui doivent maintenant folder.",
+    "turnDraw": "2e barrel semi-bluff : la turn nous donne {{outs}} outs ({{eq}} % d'équité) ; la fold equity de la mise + nos outs si payés rendent la mise rentable.",
+    "turnPaired": "2e barrel sur le board pairé ({{card}}) : la carte ne change rien pour lui mais rend nos mises crédibles — les profils serrés / réguliers lâchent leurs paires moyennes.",
+    "turnCompletes": "STOP bluff : le {{card}} complète les tirages qu'il a payés au flop ; sans toucher, on arrête ici pour économiser nos jetons.",
+    "turnBrickStation": "Give up : une station ne folde pas sa paire sur une brique — sans équité, on checke et on lâche.",
+    "riverMissed": "3e barrel (overbet ~95 %) : tous les tirages ont raté et nous ne bloquons pas ses tirages manqués — sa range est pleine de mains qui ne peuvent pas payer.",
+    "riverBlocker": "3e barrel sur le {{card}} effrayant avec le bloqueur max : nous tenons la plus haute carte de la couleur, il ne peut pas avoir les nuts — on raconte l'histoire de la couleur.",
+    "riverOverfold": "Over-fold discipliné : un joueur passif qui relance / mise gros à la river a presque toujours la main — la population sous-bluffe ce spot, même une top paire / deux paires se couche.",
+    "szBet": "mise ~{{pct}} du pot"
   }
 }
