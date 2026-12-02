@@ -575,7 +575,9 @@ export interface CoachSize { move: CoachMove; to: number }   // `to` = total bet
 const roundTo = (x: number, bb: number) => Math.max(bb, Math.round(x / bb) * bb)
 function sized(c: SpotContext, move: 'bet' | 'raise', to: number): CoachSize {
   const allInTo = c.heroBet + c.heroStack
-  const t = Math.min(allInTo, Math.max(move === 'raise' ? c.currentBet + c.minRaise : c.bb, roundTo(to, c.bb)))
+  // Preflop sizes live in half-BB steps (a 2.5 BB open stays 2.5 BB, not 3); postflop, whole BB.
+  const unit = c.phase === 'preflop' ? c.bb / 2 : c.bb
+  const t = Math.min(allInTo, Math.max(move === 'raise' ? c.currentBet + c.minRaise : c.bb, roundTo(to, unit)))
   return t >= allInTo ? { move: 'allin', to: allInTo } : { move, to: t }
 }
 /** Preflop: open 2.5 BB (+1 per limper; iso 3.5 BB), 3-bet 3× (+1× per caller = SQUEEZE),
@@ -590,7 +592,7 @@ export function coachPreflopSize(c: SpotContext, chart: RangeAction): CoachSize 
   if (c.effBB <= 13 || c.numAllIn >= 1 || isFiveBetJam(c, chart) || reshove || (pro?.shove && chart === '3bet')) return { move: 'allin', to: allInTo }
   const to = chart === '3bet' ? c.currentBet * (3 + c.callersAfterRaise)
     : chart === '4bet' ? c.currentBet * 2.3
-    : c.scenario === 'iso' && pro?.iso ? Math.max(proIsoBB(c.limpers), c.exploitPre?.kind === 'isoStation' ? 4.5 + c.limpers : 0) * c.bb
+    : c.scenario === 'iso' && pro?.iso ? proIsoBB(c.limpers) * c.bb
     : (c.scenario === 'iso' ? (c.exploitPre?.kind === 'isoStation' ? 4.5 : 3.5) : 2.5) * c.bb + c.limpers * c.bb
   if (to > c.effStack * 0.5) return { move: 'allin', to: allInTo }
   return sized(c, c.currentBet > c.bb || c.toCall > 0 ? 'raise' : 'bet', to)

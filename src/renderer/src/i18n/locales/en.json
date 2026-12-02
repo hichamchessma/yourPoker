@@ -1503,7 +1503,7 @@
     "turnCompletes": "STOP bluffing: the {{card}} completes the draws he called on the flop; without hitting, we stop here to save our chips.",
     "turnBrickStation": "Give up: a station never folds his pair on a brick — with no equity, we check and let go.",
     "riverMissed": "3rd barrel (~95% overbet): every draw missed and we don't block his missed draws — his range is full of hands that can't call.",
-    "riverBlocker": "3rd barrel on the scary {{card}} with the max blocker: we hold the top card of the suit, he can't have the nuts — we tell the flush story.",
+    "riverBlocker": "3rd barrel on the scary {{card}} with the max blocker {{blocker}}: we hold the top card of the suit, he can't have the nuts — we tell the flush story.",
     "riverOverfold": "Disciplined over-fold: a passive player raising / betting big on the river almost always has it — the population under-bluffs this spot, even top pair / two pair folds.",
     "szBet": "bet ~{{pct}} pot",
     "rngOpenDeep": "PRO EXPLOIT — wider open ({{bb}} BB, {{pos}})",

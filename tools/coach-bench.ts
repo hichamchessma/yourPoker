@@ -8,7 +8,7 @@
 // Assertions use clear-cut hands (not razor-edge equities) so Monte-Carlo noise can't
 // flake them. A failing line prints "❌ <reason>". Green = no behavioural regression.
 import { getPostflopAdvice, buildEquityReasoning, monteCarloEquity, pctVs } from '../src/renderer/src/lib/postflopAdvisor'
-import { buildRangeMap, buildJamCallMap } from '../src/renderer/src/lib/preflopRanges'
+import { buildRangeMap, buildJamCallMap, handKeyFromCards } from '../src/renderer/src/lib/preflopRanges'
 import { coachPreflopPro } from '../src/renderer/src/lib/spotContext'
 import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, coachPostflopAdvice, coachPreflopEquity, coachPreflopSize, coachPostflopSize, isFiveBetJam } from '../src/renderer/src/lib/spotContext'
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
@@ -441,7 +441,7 @@ console.log('N. Sizing exact (squeeze, all-in, iso, postflop) + pastilles:')
   t(coachPreflopSize({ ...c, effStack: 1400, heroStack: 1400 }, chart).move === 'allin', 'sizing > 50% du stack effectif → ALL-IN')
   // iso derrière des limpers, et sizing postflop depuis la fraction de pot
   const iso = coachPreflopSize({ ...c, scenario: 'iso', currentBet: 50, toCall: 50, heroBet: 0, limpers: 2, callersAfterRaise: 0 } as any, 'raise')
-  t(iso.move === 'raise' && iso.to === 300, 'iso-raise = 3,5 BB + 1 BB par limper (2 limpers → 5,5 BB, arrondi à 6 BB = 300)')
+  t(iso.move === 'raise' && iso.to === 275, 'iso-raise = 3,5 BB + 1 BB par limper (2 limpers → 5,5 BB = 275, au demi-BB près)')
   const post = coachPostflopSize({ ...c, phase: 'flop', pot: 1000, toCall: 0, currentBet: 0, heroBet: 0, heroStack: 1850 } as any, { action: 'BET', betFrac: 0.66 } as any)
   t(post.move === 'bet' && post.to === 650, 'postflop : ⅔ pot de 1000 = 650 (arrondi à la BB)')
   t(coachPostflopSize({ ...c, phase: 'flop', pot: 4000, toCall: 0, currentBet: 0, heroBet: 0, heroStack: 1850 } as any, { action: 'BET', betFrac: 0.66 } as any).move === 'allin',
@@ -627,7 +627,9 @@ console.log('R. Mode EXPLOIT (profiler + déviations):')
   const isoA = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(3, 'CALL', 100, 250), ac(0, 'RAISE', 600, 850)]
   const isoEx = { 1: R('reg'), 2: R('reg'), 3: R('station') }
   const cG = buildSpotContext(snapshotFromRecord(rec(isoP, isoA), 4)!)!, cE = buildSpotContext(snapshotFromRecord(rec(isoP, isoA, isoEx), 4)!)!
-  t(cE.exploitPre?.kind === 'isoStation' && coachPreflopSize(cE, 'raise').to > coachPreflopSize(cG, 'raise').to, 'iso vs limper STATION : plus cher (4,5 BB + 1/limper) et range mergée')
+  { const to = coachPreflopSize(cE, 'raise').to
+    t(cE.exploitPre?.kind === 'isoStation' && coachPreflopMap(cE).get('ATo') === 'raise' && to >= 400 && to <= 600 && coachPreflopSize(cG, 'raise').to <= to,
+      'iso vs limper STATION : range mergée, taille PRO 4-5,5 BB (≥ GTO)') }
   const f3P = [P(0, 'UTG', true, 'TsTd'), P(1, 'BTN', false, '7d2s'), P(2, 'SB', false, '9h8h'), P(3, 'BB', false, 'QhTd')]
   const f3A = [ac(2, 'SB', 50, 50), ac(3, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(0, 'RAISE', 250, 400), ac(1, 'RAISE', 800, 1200), ac(2, 'FOLD', 0, 1200), ac(3, 'FOLD', 0, 1200), ac(0, 'CALL', 800, 1750)]
   const m3G = coachPreflopMap(buildSpotContext(snapshotFromRecord(rec(f3P, f3A), 7)!)!), m3E = coachPreflopMap(buildSpotContext(snapshotFromRecord(rec(f3P, f3A, { 1: R('nit'), 2: R('reg'), 3: R('reg') }), 7)!)!)
@@ -762,6 +764,110 @@ console.log('T. Ranges préflop PRO EXPLOIT:')
   const cG = buildSpotContext(snapshotFromRecord(rec(false), 4)!)!, cP = buildSpotContext(snapshotFromRecord(rec(true), 4)!)!
   t(coachPreflopMap(cG).get('66') === 'fold' && coachPreflopMap(cP).get('66') === 'raise' && /rngOpenDeep/.test(coachPreflopPro(cP)?.label ?? '') && !coachPreflopPro(cG),
     'UTG+1 102 BB : 66 fold en GTO → OPEN en PRO EXPLOIT (coach + grille), avec le sous-titre de l’adaptation')
+}
+
+// ════ U. LES 12 SCÉNARIOS « PRO EXPLOIT » (action + sizing + grille, contraste GTO) ════
+console.log('U. 12 scénarios PRO EXPLOIT:')
+{
+  // Table builder: seats in TABLE order (BTN, SB, BB, UTG, …); the pot is accumulated
+  // from the actions, so the snapshot sees real pots / stacks. The last action is the hero's.
+  const ORDER9 = ['BTN', 'SB', 'BB', 'UTG', 'UTG+1', 'MP', 'MP+1', 'HJ', 'CO']
+  const hand = (o: { hero: string; hole: string; stackBB?: number; board?: string; tags?: Record<string, string>; acts: [string, string, number, string?][]; pro: boolean }) => {
+    const bb = 100, start = (o.stackBB ?? 100) * bb
+    const idx = (pos: string) => ORDER9.indexOf(pos)
+    const players = ORDER9.map((pos, i) => ({ idx: i, name: pos, isHero: pos === o.hero, position: pos, startStack: start, endStack: 0,
+      holeCards: pos === o.hero ? H(o.hole) : H('2c3d'), isFolded: false, isWinner: false, level: 2, seatType: pos === o.hero ? 'human' : 'bot' }))
+    let pot = 0, street = 'preflop'
+    const bets: Record<number, number> = {}
+    const actions: any[] = []
+    for (const [pos, type, amt, ph] of [['SB', 'SB', 50], ['BB', 'BB', 100], ['-', 'PREFLOP', 0, 'preflop'], ...o.acts] as any[]) {
+      const phase = ph ?? street
+      if (pos === '-') { street = phase; for (const k in bets) bets[k] = 0; actions.push({ phase, seatIdx: -1, name: '', isHero: false, actionType: type, amount: 0, potAfter: pot }); continue }
+      const i = idx(pos)
+      if (type !== 'FOLD' && type !== 'CHECK') { pot += Math.max(0, amt - (bets[i] ?? 0)); bets[i] = amt }
+      actions.push({ phase: street, seatIdx: i, name: pos, isHero: pos === o.hero, actionType: type, amount: amt, potAfter: pot })
+    }
+    const ex: Record<number, any> = {}
+    for (const pos of ORDER9) if (pos !== o.hero) ex[idx(pos)] = { tag: o.tags?.[pos] ?? 'reg', name: pos, vpip: 0.25, pfr: 0.18 }
+    const rec: any = { id: 90, handNum: 1, date: new Date(), sb: 50, bb, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+      board: [...(o.board ? BD(o.board) : []), null, null, null, null, null].slice(0, 5), players, actions, coachMode: o.pro ? 'exploit' : 'gto', exploitProfiles: o.pro ? ex : undefined }
+    return buildSpotContext(snapshotFromRecord(rec, actions.length - 1)!)!
+  }
+  const pre = (o: any, hole: string) => {
+    const c = hand({ ...o, hole }), key = handKeyFromCards(H(hole)[0], H(hole)[1])
+    const chart = coachPreflopMap(c).get(key) ?? 'fold'
+    return { chart, size: coachPreflopSize(c, chart), grid: coachPreflopMap(c).get(key), c }
+  }
+  const both = (o: any, hole: string) => [pre({ ...o, pro: false }, hole), pre({ ...o, pro: true }, hole)]
+  const fold = (pos: string): [string, string, number] => [pos, 'FOLD', 0]
+
+  // 1. Open profond UTG+1 (100 BB), table de REG : 66 et T9s
+  const s1 = { hero: 'UTG+1', acts: [fold('UTG'), ['UTG+1', 'RAISE', 250]] }
+  for (const h of ['6s6d', 'Th9h']) {
+    const [g, p] = both(s1, h)
+    // (GTO already opens T9s UTG+1 — the contrast is on 66)
+    t((h === 'Th9h' || g.chart === 'fold') && p.chart === 'raise' && p.grid === 'raise' && p.size.to >= 220 && p.size.to <= 250,
+      `1. UTG+1 100 BB ${h} : GTO ${g.chart} → PRO OPEN 2,2-2,5 BB (${p.size.to / 100} BB), allumé dans la grille`)
+  }
+  // 2. Iso de 2 limpers STATION au BTN (80 BB) : K9s et A7o
+  const s2 = { hero: 'BTN', stackBB: 80, tags: { UTG: 'station', HJ: 'station' }, acts: [['UTG', 'CALL', 100], fold('UTG+1'), fold('MP'), fold('MP+1'), ['HJ', 'CALL', 100], fold('CO'), ['BTN', 'RAISE', 500]] }
+  for (const h of ['Ks9s', 'As7d']) {
+    const [g, p] = both(s2, h)
+    t(g.chart !== 'raise' && p.chart === 'raise' && p.size.to === 500, `2. iso BTN vs 2 limpers STATION ${h} : GTO ${g.chart} → PRO ISO-RAISE 5 BB`)
+  }
+  // 3. 3-bet mergé vs STATION qui ouvre CO : AJo, KJs → 3-bet ; 74s jamais
+  const s3 = { hero: 'BTN', tags: { CO: 'station' }, acts: [fold('UTG'), fold('UTG+1'), fold('MP'), fold('MP+1'), fold('HJ'), ['CO', 'RAISE', 250], ['BTN', 'RAISE', 750]] }
+  for (const h of ['AsJd', 'KsJs']) t(pre({ ...s3, pro: true }, h).chart === '3bet', `3. vs open CO d’une STATION, ${h} : PRO 3-BET value (mergé)`)
+  t(pre({ ...s3, pro: true }, '7s4s').chart !== '3bet', '3. … 74s n’est jamais 3-bet en bluff')
+  // 4. Discipline vs NIT qui ouvre UTG, héros SB : AJo / KQo → fold
+  const s4 = { hero: 'SB', tags: { UTG: 'nit' }, acts: [['UTG', 'RAISE', 250], fold('UTG+1'), fold('MP'), fold('MP+1'), fold('HJ'), fold('CO'), fold('BTN'), ['SB', 'CALL', 250]] }
+  const g4 = ['AsJd', 'KsQd'].map(h => pre({ ...s4, pro: false }, h).chart), p4 = ['AsJd', 'KsQd'].map(h => pre({ ...s4, pro: true }, h).chart)
+  t(p4.every(a => a === 'fold'), `4. vs open UTG d’un NIT, SB AJo / KQo : PRO FOLD (GTO : ${g4.join(' / ')})`)
+  // 5. Over-fold vs 3-bet de NIT (90 BB) : héros CO open AQs / TT, BB 3-bet
+  const s5 = { hero: 'CO', stackBB: 90, tags: { BB: 'nit' }, acts: [fold('UTG'), fold('UTG+1'), fold('MP'), fold('MP+1'), fold('HJ'), ['CO', 'RAISE', 250], fold('BTN'), fold('SB'), ['BB', 'RAISE', 1000], ['CO', 'CALL', 1000]] }
+  for (const h of ['AsQs', 'TsTd']) {
+    const p = pre({ ...s5, pro: true }, h)
+    t(p.chart === 'fold' && !!coachPreflopPro(p.c)?.notes.includes('pro.whyFold3b'), `5. vs 3-bet BB d’un NIT, CO ${h} : PRO FOLD (« sa range c’est QQ+/AK »)`)
+  }
+  // 6. 4-bet élargi vs MANIAC : héros BTN open A5s / KQs, SB 3-bet
+  const s6 = { hero: 'BTN', tags: { SB: 'maniac' }, acts: [fold('UTG'), fold('UTG+1'), fold('MP'), fold('MP+1'), fold('HJ'), fold('CO'), ['BTN', 'RAISE', 250], ['SB', 'RAISE', 1000], fold('BB'), ['BTN', 'RAISE', 2300]] }
+  for (const h of ['As5s', 'KsQs']) t(pre({ ...s6, pro: true }, h).chart === '4bet', `6. vs 3-bet SB d’un MANIAC, BTN ${h} : PRO 4-BET`)
+  // 7. 3-bet shove (22 BB) : REG ouvre CO 2,2 BB, héros BB A5s / 88
+  const s7 = { hero: 'BB', stackBB: 22, acts: [fold('UTG'), fold('UTG+1'), fold('MP'), fold('MP+1'), fold('HJ'), ['CO', 'RAISE', 220], fold('BTN'), fold('SB'), ['BB', 'ALL-IN', 2200]] }
+  for (const h of ['As5s', '8s8d']) { const p = pre({ ...s7, pro: true }, h); t(p.size.move === 'allin' && p.grid === '3bet', `7. 22 BB vs open CO, BB ${h} : PRO ALL-IN (3-bet shove)`) }
+
+  // Postflop : héros BTN ouvre 250, la BB paie (SB folde) → pot 550.
+  const post = (o: { hole: string; board: string; tag: string; stackBB?: number; streets: [string, string, number, string?][] }, pro: boolean) => {
+    const c = hand({ hero: 'BTN', hole: o.hole, board: o.board, stackBB: o.stackBB, pro, tags: { BB: o.tag },
+      acts: [fold('UTG'), fold('UTG+1'), fold('MP'), fold('MP+1'), fold('HJ'), fold('CO'), ['BTN', 'RAISE', 250], fold('SB'), ['BB', 'CALL', 250], ...o.streets] as any })
+    return coachPostflopAdvice(c, H(o.hole))
+  }
+  const F = (...xs: [string, string, number][]) => [['-', 'FLOP', 0, 'flop'], ...xs] as [string, string, number, string?][]
+  const T = (...xs: [string, string, number][]) => [['-', 'TURN', 0, 'turn'], ...xs] as [string, string, number, string?][]
+  const R = (...xs: [string, string, number][]) => [['-', 'RIVER', 0, 'river'], ...xs] as [string, string, number, string?][]
+  // 8. C-bet sec vs NIT (SPR ~6) : 86s sur K♠7♦2♣
+  const o8 = { hole: '8h6h', board: 'Ks 7d 2c', tag: 'nit', stackBB: 35.5, streets: F(['BB', 'CHECK', 0], ['BTN', 'BET', 180]) }
+  const g8 = post(o8, false), p8 = post(o8, true)
+  console.log(`   8. 86s sur K♠7♦2♣ vs NIT : GTO ${g8.action} → PRO ${p8.action} ${bf(p8).toFixed(2)} · ${p8.pro?.notes.join(' + ')}`)
+  t(p8.action === 'BET' && bf(p8) >= 0.28 && bf(p8) <= 0.36 && g8.action !== 'BET' && !!p8.pro?.notes.includes('pro.spr3'),
+    '8. c-bet sec ~30 % avec de l’air vs NIT (GTO checke), plan SPR annoncé')
+  // 9. 2-barrel sur A♥ turn
+  const p9 = post({ ...o8, board: 'Ks 7d 2c Ah', streets: [...F(['BB', 'CHECK', 0], ['BTN', 'BET', 180], ['BB', 'CALL', 180]), ...T(['BB', 'CHECK', 0], ['BTN', 'BET', 600])] }, true)
+  t(p9.action === 'BET' && bf(p9) >= 0.65 && bf(p9) <= 0.75 && !!p9.pro?.notes.includes('pro.turnOvercard'), '9. turn A♥ après c-bet payée : 2-BARREL 65-75 % (l’As dévalorise ses 77-TT)')
+  // 10. Stop bluff : A♠K♦, 9♥8♥4♣ puis 7♥
+  const p10 = post({ hole: 'AsKd', board: '9h 8h 4c 7h', tag: 'reg', streets: [...F(['BB', 'CHECK', 0], ['BTN', 'BET', 180], ['BB', 'CALL', 180]), ...T(['BB', 'CHECK', 0], ['BTN', 'CHECK', 0])] }, true)
+  t(p10.action === 'CHECK' && !!p10.pro?.notes.includes('pro.turnCompletes'), '10. turn 7♥ (couleur + quinte rentrées), AK sans rien : CHECK / abandon')
+  // 11. Value max vs STATION sur 3 streets : A♠J♦ sur A♣8♦3♠ (5♥, 2♦)
+  const v11 = (board: string, streets: any[]) => post({ hole: 'AsJd', board, tag: 'station', streets }, true)
+  const fl11 = v11('Ac 8d 3s', F(['BB', 'CHECK', 0], ['BTN', 'BET', 440]))
+  const tu11 = v11('Ac 8d 3s 5h', [...F(['BB', 'CHECK', 0], ['BTN', 'BET', 440], ['BB', 'CALL', 440]), ...T(['BB', 'CHECK', 0], ['BTN', 'BET', 1100])])
+  const ri11 = v11('Ac 8d 3s 5h 2d', [...F(['BB', 'CHECK', 0], ['BTN', 'BET', 440], ['BB', 'CALL', 440]), ...T(['BB', 'CHECK', 0], ['BTN', 'BET', 1100], ['BB', 'CALL', 1100]), ...R(['BB', 'CHECK', 0], ['BTN', 'BET', 3000])])
+  const big = (a: any) => a.action === 'BET' && bf(a) >= 0.75 && bf(a) <= 0.9
+  t(big(fl11) && big(tu11) && big(ri11), `11. top paire vs STATION : value 75-90 % sur 3 streets (${[fl11, tu11, ri11].map(a => bf(a).toFixed(2)).join(' / ')})`)
+  // 12. 3-barrel river avec le bloqueur max : A♠Q♦ sur K♠9♠4♦2♣6♠
+  const p12 = post({ hole: 'AsQd', board: 'Ks 9s 4d 2c 6s', tag: 'reg', streets: [...F(['BB', 'CHECK', 0], ['BTN', 'BET', 180], ['BB', 'CALL', 180]),
+    ...T(['BB', 'CHECK', 0], ['BTN', 'BET', 600], ['BB', 'CALL', 600]), ...R(['BB', 'CHECK', 0], ['BTN', 'BET', 2000])] }, true)
+  t(p12.action === 'BET' && bf(p12) >= 0.85 && !!p12.pro?.notes.includes('pro.riverBlocker'), '12. river 6♠ (couleur rentrée) avec A♠ : 3-BARREL / overbet (bloqueur max)')
 }
 
 console.log('\n' + '═'.repeat(52))

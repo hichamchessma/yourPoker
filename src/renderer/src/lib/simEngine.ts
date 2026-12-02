@@ -16,6 +16,8 @@ export interface SimSeat {
   stack: number
   kind: 'coach' | 'bot'
   tier: number              // 1 amateur · 2 pro · 3 expert (bots); coach ignores it
+  /** Bot play style on top of the tier (benchmarks: a pool of stations / nits / regs / maniacs). */
+  style?: 'station' | 'nit' | 'reg' | 'maniac'
   // per-hand state (engine-managed)
   hole: [Card, Card] | null
   bet: number               // chips in front THIS street
@@ -280,7 +282,17 @@ export interface MTTConfig {
   botTier: number
   maxHands?: number
   fieldShrink: (field: number, levelFloat: number) => number
+  /** Bot styles drawn at random for each fresh table (default: plain tier play). */
+  botStyles?: ('station' | 'nit' | 'reg' | 'maniac')[]
+  /** Called after every hand at the coach's table (benchmark instrumentation). */
+  probe?: (e: { hands: number; bb: number; before: number; after: number; showdown: boolean }) => void
 }
+// A showdown = 2+ players still holding cards when the hand ended.
+function probeHand(cfg: MTTConfig, seats: SimSeat[], hands: number, bb: number, before: number, after: number): void {
+  if (!cfg.probe) return
+  cfg.probe({ hands, bb, before, after, showdown: seats.filter(s => s.inHand && s.hole && !s.folded).length >= 2 })
+}
+
 export function playMTT(cfg: MTTConfig, makeDecider: (seats: SimSeat[]) => Decider): { place: number; field: number; hands: number } {
   const field = cfg.tableSize * cfg.numTables
   const maxHands = cfg.maxHands ?? 20000
@@ -299,7 +311,10 @@ export function playMTT(cfg: MTTConfig, makeDecider: (seats: SimSeat[]) => Decid
     const median = (field * cfg.startStack / fieldAlive) * 0.5
     for (const s of seats) {
       s.hole = null; s.bet = 0; s.totalBet = 0; s.folded = false; s.allIn = false; s.inHand = true
-      if (s.id !== coach.id) { s.stack = Math.max(cfg.startStack * 0.15, Math.round(median * (0.35 + Math.random() * 1.3))); s.tier = cfg.botTier }
+      if (s.id !== coach.id) {
+        s.stack = Math.max(cfg.startStack * 0.15, Math.round(median * (0.35 + Math.random() * 1.3))); s.tier = cfg.botTier
+        s.style = cfg.botStyles?.length ? cfg.botStyles[Math.floor(Math.random() * cfg.botStyles.length)] : undefined
+      }
     }
   }
 
@@ -316,8 +331,10 @@ export function playMTT(cfg: MTTConfig, makeDecider: (seats: SimSeat[]) => Decid
       while (seats.filter(s => s.inHand).length > 1 && hands < maxHands) {
         const L = cfg.levels[Math.min(cfg.levels.length - 1, Math.floor(hands / cfg.handsPerLevel))]
         do { buttonIdx = (buttonIdx + 1) % seats.length } while (!seats[buttonIdx].inHand)
+        const before = coach.stack
         playHand(seats, buttonIdx, L.sb, L.bb, L.ante, decider)
         hands++
+        probeHand(cfg, seats, hands, L.bb, before, coach.stack)
         for (const s of seats) if (s.inHand && s.stack <= 0) { s.inHand = false; finish.push(s.id) }
       }
       finish.push(...seats.filter(s => s.inHand).map(s => s.id))
@@ -335,8 +352,10 @@ export function playMTT(cfg: MTTConfig, makeDecider: (seats: SimSeat[]) => Decid
       if (fieldAlive <= cfg.tableSize) break
       const L = cfg.levels[Math.min(cfg.levels.length - 1, Math.floor(hands / cfg.handsPerLevel))]
       do { buttonIdx = (buttonIdx + 1) % seats.length } while (!seats[buttonIdx].inHand || seats[buttonIdx].stack <= 0)
+      const before = coach.stack
       playHand(seats, buttonIdx, L.sb, L.bb, L.ante, decider)
       hands++
+      probeHand(cfg, seats, hands, L.bb, before, coach.stack)
       for (const s of seats) if (s.inHand && s.stack <= 0) s.inHand = false
     }
     if (coach.stack <= 0) return { place: Math.round(fieldAlive), field, hands } // busted → place = players still alive

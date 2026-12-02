@@ -1503,7 +1503,7 @@
     "turnCompletes": "STOP farol: el {{card}} completa los proyectos que pagó en el flop; sin ligar, paramos aquí para ahorrar fichas.",
     "turnBrickStation": "Abandonar: una station no foldea su pareja en un ladrillo — sin equity, pasamos y soltamos.",
     "riverMissed": "3er barrel (overbet ~95 %): todos los proyectos fallaron y no bloqueamos sus proyectos fallidos — su rango está lleno de manos que no pueden pagar.",
-    "riverBlocker": "3er barrel en el {{card}} que asusta con el bloqueador máximo: tenemos la carta más alta del palo, no puede tener las nuts — contamos la historia del color.",
+    "riverBlocker": "3er barrel en el {{card}} que asusta con el bloqueador máximo {{blocker}}: tenemos la carta más alta del palo, no puede tener las nuts — contamos la historia del color.",
     "riverOverfold": "Over-fold disciplinado: un jugador pasivo que sube / apuesta fuerte en el river casi siempre la tiene — la población farolea poco aquí, incluso top pair / doble pareja se tira.",
     "szBet": "apuesta ~{{pct}} del bote",
     "rngOpenDeep": "PRO EXPLOIT — open más amplio ({{bb}} BB, {{pos}})",

@@ -1503,7 +1503,7 @@
     "turnCompletes": "STOP bluff : le {{card}} complète les tirages qu'il a payés au flop ; sans toucher, on arrête ici pour économiser nos jetons.",
     "turnBrickStation": "Give up : une station ne folde pas sa paire sur une brique — sans équité, on checke et on lâche.",
     "riverMissed": "3e barrel (overbet ~95 %) : tous les tirages ont raté et nous ne bloquons pas ses tirages manqués — sa range est pleine de mains qui ne peuvent pas payer.",
-    "riverBlocker": "3e barrel sur le {{card}} effrayant avec le bloqueur max : nous tenons la plus haute carte de la couleur, il ne peut pas avoir les nuts — on raconte l'histoire de la couleur.",
+    "riverBlocker": "3e barrel sur le {{card}} effrayant avec le bloqueur max {{blocker}} : nous tenons la plus haute carte de la couleur, il ne peut pas avoir les nuts — on raconte l'histoire de la couleur.",
     "riverOverfold": "Over-fold discipliné : un joueur passif qui relance / mise gros à la river a presque toujours la main — la population sous-bluffe ce spot, même une top paire / deux paires se couche.",
     "szBet": "mise ~{{pct}} du pot",
     "rngOpenDeep": "PRO EXPLOIT — open élargi ({{bb}} BB, {{pos}})",

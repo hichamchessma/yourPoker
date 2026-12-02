@@ -21,7 +21,10 @@ function preflopRaises(hs: HandState): number {
 // ── BOT ──────────────────────────────────────────────────────────────────────
 function botDecision(seat: SimSeat, hs: HandState): SimDecision {
   const c1 = seat.hole![0], c2 = seat.hole![1]
-  const tier = Math.max(1, Math.min(3, seat.tier))
+  // A STYLE (benchmark pools) reshapes the tier play: station = loose-passive amateur,
+  // nit = tight fit-or-fold, maniac = loose and hyper-aggressive, reg = the pro baseline.
+  const style = seat.style
+  const tier = style ? (style === 'station' ? 1 : style === 'maniac' ? 3 : 2) : Math.max(1, Math.min(3, seat.tier))
   const posBonus = POS_BONUS[seat.position] ?? 0.75
   const toCall = hs.currentBet - seat.bet
   const pot = totalPot(hs)
@@ -31,7 +34,10 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
   const strength = onBoard ? madeStrength([c1, c2], board) : (preflopStrength(c1, c2) * posBonus) / 10
   const draw = onBoard ? hasStrongDraw([c1, c2], board) : false
   const rand = Math.random()
-  const p = policyFor(tier, false)
+  const p = { ...policyFor(tier, false) }
+  if (style === 'nit') { p.callEdge += 0.08; p.bluff = 0; p.semiBluff *= 0.5 }
+  else if (style === 'maniac') { p.bluff = Math.min(0.4, p.bluff * 3); p.semiBluff = 0.9; p.raiseValue -= 0.08; p.callEdge -= 0.04 }
+  else if (style === 'station') { p.callEdge -= 0.1; p.bluff = 0.02 }
   const bb = hs.bb
   const allInTo = seat.bet + seat.stack
   const minTo = hs.currentBet + hs.minRaise
@@ -39,7 +45,7 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
   const betTo = (frac: number) => Math.min(allInTo, roundBB(pot * frac))
   const raiseTo = (frac: number) => Math.min(allInTo, Math.max(minTo, hs.currentBet + roundBB((pot + toCall) * frac)))
   if (!onBoard) {
-    const psv = preflopStrength(c1, c2)
+    const psv = preflopStrength(c1, c2) + (style === 'nit' ? -2 : style === 'maniac' ? 2 : 0)
     const effCall = Math.min(toCall, seat.stack)
     const oppDeep = Math.max(0, ...hs.seats.filter(s => s !== seat && s.inHand && !s.folded).map(s => s.stack + s.bet))
     const pp = preflopProbs(psv, posBonus, preflopRaises(hs), tier, toCall, bb > 0 ? toCall / bb : 0, {
@@ -47,6 +53,7 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
       potOdds: effCall > 0 ? effCall / (pot + effCall) : 0,
       effBB: bb > 0 ? Math.min(seat.stack + seat.bet, oppDeep) / bb : 0,
     })
+    if (style === 'maniac') { const shift = pp.call * 0.5; pp.call -= shift; pp.aggr += shift }
     let acc = pp.aggr
     if (rand < acc) { const size = preflopRaises(hs) === 0 ? 0.8 : 0.9; return toCall === 0 ? { action: 'bet', to: raiseTo(size) } : { action: 'raise', to: raiseTo(size) } }
     acc += pp.call; if (rand < acc) return toCall > 0 ? { action: 'call' } : { action: 'check' }
@@ -71,7 +78,7 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
 // ── COACH (the real brain) ─────────────────────────────────────────────────────
 // The sim's table → the SAME spot snapshot the live table and the replay build, so the
 // coach decides here exactly as it does in a real game (one context, lib/spotContext).
-function simSnapshot(seat: SimSeat, hs: HandState): SpotSnapshot {
+function simSnapshot(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto'): SpotSnapshot {
   const idxOf = (id: number) => hs.seats.findIndex(s => s.id === id)
   const name = (id: number) => 'S' + id
   // Blinds aren't logged by the sim → re-create them so the raise accounting starts right.
@@ -91,16 +98,19 @@ function simSnapshot(seat: SimSeat, hs: HandState): SpotSnapshot {
     })),
     dealerIdx: hs.buttonIdx, phase: hs.street, board: hs.board, pot: totalPot(hs), currentBet: hs.currentBet, bb: hs.bb,
     actions: [...blinds, ...acts], icmTighten: 1,
+    // PRO EXPLOIT: the profiler's read of each bot (assumed converged on its true style).
+    exploit: mode === 'pro' ? Object.fromEntries(hs.seats.map((s, i) => [i, s]).filter(([, s]) => (s as SimSeat).id !== seat.id)
+      .map(([i, s]) => { const x = s as SimSeat; return [i, { tag: x.style ?? (x.tier <= 1 ? 'station' : 'reg'), name: 'S' + x.id, vpip: 0.25, pfr: 0.18 }] })) : undefined,
   }
 }
 
-function coachDecision(seat: SimSeat, hs: HandState): SimDecision {
+function coachDecision(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto', iters = 400): SimDecision {
   const c1 = seat.hole![0], c2 = seat.hole![1]
   const toCall = hs.currentBet - seat.bet
-  const ctx0 = buildSpotContext(simSnapshot(seat, hs))
+  const ctx0 = buildSpotContext(simSnapshot(seat, hs, mode))
   if (!ctx0) return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
   // Lighter Monte-Carlo: thousands of simulated tournaments; the stats stay stable.
-  const ctx = { ...ctx0, iters: 400 }
+  const ctx = { ...ctx0, iters }
   // Same decision AND same exact size as the live coach (lib/spotContext).
   const size = hs.board.length < 3
     ? coachPreflopSize(ctx, coachPreflopMap(ctx).get(handKeyFromCards(c1, c2)) ?? 'fold')
@@ -112,10 +122,11 @@ function coachDecision(seat: SimSeat, hs: HandState): SimDecision {
   return { action: toCall <= 0 ? 'bet' : 'raise', to: size.to }
 }
 
-export function makeSimDecider(seats: SimSeat[]): Decider {
+/** `mode`: the coach plays GTO, or the 🔥 PRO EXPLOIT strategy; `iters`: its Monte-Carlo budget. */
+export function makeSimDecider(seats: SimSeat[], mode: 'gto' | 'pro' = 'gto', iters = 400): Decider {
   return (id, hs) => {
     const seat = seats.find(s => s.id === id)!
     if (!seat.hole) return { action: 'fold' }
-    return seat.kind === 'coach' ? coachDecision(seat, hs) : botDecision(seat, hs)
+    return seat.kind === 'coach' ? coachDecision(seat, hs, mode, iters) : botDecision(seat, hs)
   }
 }
