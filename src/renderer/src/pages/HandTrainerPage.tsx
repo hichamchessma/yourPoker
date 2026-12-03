@@ -1,11 +1,16 @@
 import { useState, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Target, Sliders, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock } from 'lucide-react'
+import { Target, Sliders, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route } from 'lucide-react'
 import WindowControls from '../components/layout/WindowControls'
 import { GRID_RANKS, cellKey, handKeyFromCards, buildRangeMap } from '../lib/preflopRanges'
 import SpotReadTrainer from '../components/SpotReadTrainer'
 import DecisionTrainer from '../components/DecisionTrainer'
+import TurnProjectionTrainer from '../components/TurnProjectionTrainer'
+import DecisionMap from '../components/DecisionMap'
+import { getExploitPreflopRange } from '../lib/proExploitCoach'
+import { EXPLOIT_TAG_KEY } from '../lib/postflopAdvisor'
+import { borderlineCells, TRAP_HANDS, whyFamily } from '../lib/borderline'
 import { useDevice } from '../lib/useDevice'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -45,16 +50,36 @@ function standardMap(scenario: TScenario, position: string): RangeMap {
 }
 
 interface Card { rank: string; suit: string }
-interface Question { scenario: TScenario; position: string; openerPos: string; c1: Card; c2: Card; key: string; correct: TAction }
+type Tag = 'station' | 'nit' | 'reg' | 'maniac'
+interface Question {
+  scenario: TScenario; position: string; openerPos: string; c1: Card; c2: Card; key: string; correct: TAction
+  /** Effective stack (BB) and, in PRO EXPLOIT, the opener's profile + the chart adaptation. */
+  depth: number; tag?: Tag; map: RangeMap; proLabel?: string; trap?: boolean
+}
+const DEPTHS = [100, 40, 22]
+const WHY_FAMILY_KEY: Record<ReturnType<typeof whyFamily>, string> = {
+  smallPair: 'htr.whySmallPair', bigPair: 'htr.whyBigPair', axs: 'htr.whyAxs', broadwayOff: 'htr.whyBroadwayOff',
+  suitedConn: 'htr.whySuitedConn', suitedBroadway: 'htr.whySuitedBroadway', other: 'htr.whyOther',
+}
+// Two cards that make a given hand key (pair: two suits, suited: one, offsuit: two).
+function cardsForKey(key: string): [Card, Card] {
+  const s1 = SUITS[Math.floor(Math.random() * 4)]
+  const s2 = key.endsWith('s') ? s1 : SUITS.filter(x => x !== s1)[Math.floor(Math.random() * 3)]
+  return [{ rank: key[0], suit: s1 }, { rank: key[1], suit: s2 }]
+}
 
 export default function HandTrainerPage() {
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
-  const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision'>('landing')
+  const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision' | 'turnproj'>('landing')
   const [mode, setMode] = useState<'standard' | 'custom'>('standard')
   const [numHands, setNumHands] = useState(20)
   const [scenFilter, setScenFilter] = useState<'open' | 'vsopen' | 'mixed'>('mixed')
   const [custom, setCustom] = useState<Custom | null>(null)
+  // Pro challenge: borderline hands only (default), GTO / PRO EXPLOIT charts, stack depth.
+  const [difficulty, setDifficulty] = useState<'borderline' | 'all'>('borderline')
+  const [strategy, setStrategy] = useState<'gto' | 'pro'>('gto')
+  const [depthSel, setDepthSel] = useState<'mixed' | number>('mixed')
   const [previewIdx, setPreviewIdx] = useState<number | null>(null) // hovered landing choice → preview the matching quadrant
 
   // quiz state
@@ -69,10 +94,48 @@ export default function HandTrainerPage() {
     return standardAction(scenario, position, key, openerPos)
   }
 
+  // The 13×13 chart of a spot: the custom ranges, else the reference chart at that depth —
+  // rewritten by getExploitPreflopRange in PRO EXPLOIT (the same generator as the coach).
+  function spotMapFor(scenario: TScenario, position: string, openerPos: string, depth: number, tag?: Tag): { map: RangeMap; proLabel?: string } {
+    const m: RangeMap = {}
+    if (mode === 'custom' && custom) {
+      const cm = custom[scenario]?.[position]
+      for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) { const k = cellKey(i, j); m[k] = cm?.[k] ?? standardAction(scenario, position, k, openerPos) }
+      return { map: m }
+    }
+    let full = scenario === 'open'
+      ? buildRangeMap('rfi', position, undefined, { effBB: depth })
+      : buildRangeMap('vsopen', position, undefined, { vsOpenerPos: openerPos, raiseToBB: 2.5, effBB: depth })
+    let proLabel: string | undefined
+    if (strategy === 'pro') {
+      const out = getExploitPreflopRange(full, { scenario: scenario === 'open' ? 'rfi' : 'vsopen', position, effBB: depth,
+        heroIP: !['SB', 'BB'].includes(position), raiserPos: scenario === 'vsopen' ? openerPos : undefined, raiserTag: tag, blindTags: [], limpers: 0 })
+      full = out.map; proLabel = out.label
+    }
+    for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+      const k = cellKey(i, j); const a = full.get(k)
+      m[k] = scenario === 'open' ? (a === 'raise' ? 'open' : 'fold') : (a === '3bet' || a === '4bet' ? '3bet' : a === 'call' ? 'call' : 'fold')
+    }
+    return { map: m, proLabel }
+  }
+
   function buildQuestions(): Question[] {
     const qs: Question[] = []
     const oi = (p: string) => POSITIONS.indexOf(p) // preflop action order (UTG=0 … BB=6)
+    const TAGS: Tag[] = ['station', 'nit', 'reg', 'maniac']
     for (let n = 0; n < numHands; n++) {
+      const depth = depthSel === 'mixed' ? DEPTHS[Math.floor(Math.random() * DEPTHS.length)] : depthSel
+      // 15% classic traps (AJo / KQo vs an early open — a NIT in PRO EXPLOIT)
+      if (difficulty === 'borderline' && Math.random() < 0.15) {
+        const opener = 'UTG', later = POSITIONS.filter(p => oi(p) > oi(opener))
+        const position = later[Math.floor(Math.random() * later.length)]
+        const tag: Tag | undefined = strategy === 'pro' ? 'nit' : undefined
+        const { map, proLabel } = spotMapFor('vsopen', position, opener, depth, tag)
+        const key = TRAP_HANDS[Math.floor(Math.random() * TRAP_HANDS.length)]
+        const [c1, c2] = cardsForKey(key)
+        qs.push({ scenario: 'vsopen', position, openerPos: opener, c1, c2, key, correct: map[key], depth, tag, map, proLabel, trap: true })
+        continue
+      }
       const scenario: TScenario = scenFilter === 'mixed' ? (Math.random() < 0.5 ? 'open' : 'vsopen') : scenFilter
       let position: string, openerPos: string
       if (scenario === 'vsopen') {
@@ -86,12 +149,21 @@ export default function HandTrainerPage() {
         position = POSITIONS[Math.floor(Math.random() * POSITIONS.length)]
         openerPos = OPENERS[Math.floor(Math.random() * OPENERS.length)]
       }
-      // random distinct cards
-      const a = { rank: RANKS[Math.floor(Math.random() * 13)], suit: SUITS[Math.floor(Math.random() * 4)] }
-      let b: Card
-      do { b = { rank: RANKS[Math.floor(Math.random() * 13)], suit: SUITS[Math.floor(Math.random() * 4)] } } while (b.rank === a.rank && b.suit === a.suit)
+      const tag: Tag | undefined = strategy === 'pro' && scenario === 'vsopen' ? TAGS[Math.floor(Math.random() * TAGS.length)] : undefined
+      const { map, proLabel } = spotMapFor(scenario, position, openerPos, depth, tag)
+      // BORDERLINE: a hand at distance 1-2 of the range's frontier on the 13×13 grid
+      const grid = Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, (__, j) => map[cellKey(i, j)]))
+      const near = difficulty === 'borderline' ? borderlineCells(grid, 2) : []
+      let a: Card, b: Card
+      if (near.length) {
+        const [i, j] = near[Math.floor(Math.random() * near.length)];
+        [a, b] = cardsForKey(cellKey(i, j))
+      } else {
+        a = { rank: RANKS[Math.floor(Math.random() * 13)], suit: SUITS[Math.floor(Math.random() * 4)] }
+        do { b = { rank: RANKS[Math.floor(Math.random() * 13)], suit: SUITS[Math.floor(Math.random() * 4)] } } while (b.rank === a.rank && b.suit === a.suit)
+      }
       const key = handKeyFromCards(a, b)
-      qs.push({ scenario, position, openerPos, c1: a, c2: b, key, correct: actionFor(scenario, position, key, openerPos) })
+      qs.push({ scenario, position, openerPos, c1: a, c2: b, key, correct: map[key] ?? actionFor(scenario, position, key, openerPos), depth, tag, map, proLabel })
     }
     return qs
   }
@@ -117,6 +189,7 @@ export default function HandTrainerPage() {
 
   // Full action map (13×13) for the current spot — built ONCE (not 169 chart lookups).
   function buildSpotMap(q: Question): Record<string, TAction> {
+    if (q.map) return q.map
     const m: Record<string, TAction> = {}
     if (mode === 'custom' && custom) {
       const cm = custom[q.scenario]?.[q.position]
@@ -191,7 +264,7 @@ export default function HandTrainerPage() {
             <motion.div key="landing" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               className="w-full max-w-6xl mt-4">
               <p className="text-center text-white/50 mb-6 text-sm">{t('trainer.howTrain')}</p>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-5">
                 <OptionCard idx={0} onHover={setPreviewIdx} icon={<Target size={28} />} title={t('trainer.standard')}
                   desc={t('trainer.standardD')}
                   onClick={() => { setMode('standard'); setScreen('setup') }} accent="#00d4ff" />
@@ -204,6 +277,9 @@ export default function HandTrainerPage() {
                 <OptionCard idx={3} onHover={setPreviewIdx} icon={<Zap size={28} />} title={t('trainer.decision')}
                   desc={t('trainer.decisionD')}
                   onClick={() => setScreen('decision')} accent="#f0a830" />
+                <OptionCard icon={<Route size={28} />} title={t('trainer.turnProj')}
+                  desc={t('trainer.turnProjD')}
+                  onClick={() => setScreen('turnproj')} accent="#a78bfa" />
               </div>
 
               {/* Hover preview — the matching 1/4 of the split photo pops in the centre */}
@@ -219,6 +295,11 @@ export default function HandTrainerPage() {
           {/* ── DECISION trainer ("Le bon coup") ── */}
           {screen === 'decision' && (
             <DecisionTrainer key="decision" onBack={() => setScreen('landing')} />
+          )}
+
+          {/* ── TURN PROJECTION & SPR ── */}
+          {screen === 'turnproj' && (
+            <TurnProjectionTrainer key="turnproj" onBack={() => setScreen('landing')} />
           )}
 
           {/* ── SETUP ── */}
@@ -241,6 +322,30 @@ export default function HandTrainerPage() {
                     className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${scenFilter === id ? 'bg-[#00d4ff] text-black border-[#00d4ff]' : 'bg-white/5 text-white/50 border-white/10 hover:bg-white/10'}`}>{lbl}</button>
                 ))}
               </div>
+
+              <label className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('htr.difficulty')}</label>
+              <div className="flex gap-1.5 mt-2 mb-5">
+                {([['borderline', t('htr.diffBorderline')], ['all', t('htr.diffAll')]] as const).map(([id, lbl]) => (
+                  <button key={id} onClick={() => setDifficulty(id)}
+                    className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${difficulty === id ? 'bg-[#00d4ff] text-black border-[#00d4ff]' : 'bg-white/5 text-white/50 border-white/10 hover:bg-white/10'}`}>{lbl}</button>
+                ))}
+              </div>
+              {mode !== 'custom' && (<>
+                <label className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('htr.strategy')}</label>
+                <div className="flex gap-1.5 mt-2 mb-5">
+                  {([['gto', 'GTO'], ['pro', t('exploit.exploit')]] as const).map(([id, lbl]) => (
+                    <button key={id} onClick={() => setStrategy(id)}
+                      className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${strategy === id ? (id === 'pro' ? 'bg-amber-500 text-black border-amber-500' : 'bg-[#00d4ff] text-black border-[#00d4ff]') : 'bg-white/5 text-white/50 border-white/10 hover:bg-white/10'}`}>{lbl}</button>
+                  ))}
+                </div>
+                <label className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('htr.depth')}</label>
+                <div className="flex gap-1.5 mt-2 mb-5">
+                  {(['mixed', 100, 40, 22] as const).map(d => (
+                    <button key={d} onClick={() => setDepthSel(d)}
+                      className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${depthSel === d ? 'bg-[#00d4ff] text-black border-[#00d4ff]' : 'bg-white/5 text-white/50 border-white/10 hover:bg-white/10'}`}>{d === 'mixed' ? t('htr.depthMixed') : `${d} BB`}</button>
+                  ))}
+                </div>
+              </>)}
 
               <button onClick={startQuiz}
                 className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-black uppercase tracking-[0.2em] text-sm transition-all hover:scale-[1.02]"
@@ -341,6 +446,8 @@ function QuizScreen({ q, qi, total, score, picked, onAnswer, onNext, buildSpotMa
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-sm p-6 text-center mb-5">
             <p className="text-[10px] uppercase tracking-widest text-white/40 mb-1">
               {t('htr.posLabel')} <span className="text-[#c9a227] font-bold">{q.position}</span> — {q.scenario === 'open' ? t('htr.noOpen') : t('htr.vsOpenFrom', { pos: q.openerPos })}
+              {q.tag && <span className="ml-1 text-amber-300 font-bold">[{t(EXPLOIT_TAG_KEY[q.tag])}]</span>}
+              <span className="ml-2 text-white/60 font-bold">· {q.depth} BB</span>
             </p>
             <div className="flex items-center justify-center gap-3 my-4">
               {[q.c1, q.c2].map((c, i) => (
@@ -366,6 +473,24 @@ function QuizScreen({ q, qi, total, score, picked, onAnswer, onNext, buildSpotMa
                 {picked !== q.correct && (
                   <p className="text-center text-[11px] text-white/50 mb-3">{t('htr.correctAnswer')} <span className="font-bold" style={{ color: ACT[q.correct].color }}>{ACT[q.correct].label}</span></p>
                 )}
+                {/* WHY it is just inside / just outside the range */}
+                <div className="rounded-xl border border-white/10 bg-black/30 p-3 mb-1 text-left">
+                  <p className="text-[12px] text-white/85 leading-relaxed">
+                    <b style={{ color: q.correct === 'fold' ? '#cbd5e1' : ACT[q.correct].color }}>{q.key}</b> — {t(q.correct === 'fold' ? 'htr.whyOut' : 'htr.whyIn')} {t(WHY_FAMILY_KEY[whyFamily(q.key)])}
+                    {q.depth <= 25 ? ' ' + t('htr.whyShort', { bb: q.depth }) : ''}
+                    {q.trap ? ' ' + t('htr.whyTrap') : ''}
+                  </p>
+                  {q.proLabel && <p className="text-[10px] font-black uppercase tracking-wider text-amber-300 mt-1">{q.proLabel}</p>}
+                </div>
+                <DecisionMap nodes={[
+                  { title: t('htr.mapPos'), value: `${q.position} · ${q.depth} BB` },
+                  { title: t('htr.mapVillain'), value: q.scenario === 'open' ? t('htr.noOpen') : `${t('htr.vsOpenFrom', { pos: q.openerPos })}${q.tag ? ` [${t(EXPLOIT_TAG_KEY[q.tag])}]` : ''}`, tone: q.tag ? 'gold' : 'neutral' },
+                  { title: t('htr.mapVerdict'), value: ACT[q.correct].label, tone: q.correct === 'fold' ? 'bad' : q.correct === 'call' ? 'good' : 'gold' },
+                  { title: t('htr.mapPlan'), value: q.correct === 'fold' ? t('htr.planFold')
+                      : t(q.correct === 'call' ? 'htr.planCall' : q.correct === '3bet' ? 'htr.plan3bet' : 'htr.planOpen',
+                        { spr: (q.correct === '3bet' ? (q.depth - 8) / 17.5 : (q.depth - 2.5) / 5.5).toFixed(1) }), tone: 'neutral' },
+                ]} />
+                <div className="h-3" />
                 <button onClick={onNext}
                   className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-black uppercase tracking-[0.18em] text-sm transition-all hover:scale-[1.02]"
                   style={{ background: 'linear-gradient(135deg,#22d3ee,#0891b2)', color: '#04121a' }}>

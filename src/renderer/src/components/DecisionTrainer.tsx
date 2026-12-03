@@ -5,6 +5,7 @@ import { Play, ChevronLeft, Trophy, Check, Timer } from 'lucide-react'
 import { generateDecisionSpot, decisionReveal, DECISION_LABEL, type SpotContext, type DecisionSpot } from '../lib/spotTrainer'
 import type { AdviceAction } from '../lib/postflopAdvisor'
 import SpotTable from './SpotTable'
+import DecisionMap, { postflopMapNodes } from './DecisionMap'
 
 const ACCENT = '#f0a830' // amber — distinct from the teal "Lecture de spot"
 const ACTION_COLOR: Record<AdviceAction, string> = {
@@ -204,6 +205,7 @@ export default function DecisionTrainer({ onBack }: { onBack: () => void }) {
               {rev.sizingTell && <p className="text-[11px] leading-relaxed rounded-lg px-2.5 py-1.5" style={{ background: 'rgba(240,168,48,0.10)', color: 'rgba(255,255,255,0.8)' }}>{rev.sizingTell}</p>}
               <p className="text-[10px] text-white/45 mt-1.5">{t('decision.equityBucket', { eq: Math.round(rev.equity * 100), bucket: rev.bucket })}</p>
             </div>
+            <DecisionMap accent={ACCENT} nodes={postflopMapNodes(spot, t, `${rev.correctLabel} — ${spot.advice.sizingText}`)} />
             <button onClick={next} className="w-full mt-3 flex items-center justify-center gap-2 py-2.5 rounded-xl font-black uppercase tracking-[0.18em] text-[12px]"
               style={{ background: `linear-gradient(135deg,${ACCENT},#c9781a)`, color: '#2a1604' }}>
               {handNo + 1 < numHands ? <>{t('decision.nextHand')}</> : <><Check size={14} /> {t('decision.seeResult')}</>}

@@ -173,9 +173,9 @@ export type QKind = 'texture' | 'rangehit' | 'equity' | 'bucket'
 export interface QOption { id: string; label: string; correct: boolean }
 export interface SpotQuestion { kind: QKind; title: string; prompt: string; options: QOption[]; explain: string }
 
-const TEXTURE_KEY: Record<TextureKind, string> = { dry: 'spotq.textureDry', semi: 'spotq.textureSemi', wet: 'spotq.textureWet', paired: 'spotq.texturePaired' }
-const FAVOR_KEY: Record<Favor, string> = { hero: 'spotq.favorHero', villain: 'spotq.favorVillain', neutral: 'spotq.favorNeutral' }
-const BUCKET_KEY: Record<HandBucket, string> = { air: 'spotq.bucketAir', value: 'spotq.bucketValue', bluffcatch: 'spotq.bucketBluffcatch', draw: 'spotq.bucketDraw' }
+export const TEXTURE_KEY: Record<TextureKind, string> = { dry: 'spotq.textureDry', semi: 'spotq.textureSemi', wet: 'spotq.textureWet', paired: 'spotq.texturePaired' }
+export const FAVOR_KEY: Record<Favor, string> = { hero: 'spotq.favorHero', villain: 'spotq.favorVillain', neutral: 'spotq.favorNeutral' }
+export const BUCKET_KEY: Record<HandBucket, string> = { air: 'spotq.bucketAir', value: 'spotq.bucketValue', bluffcatch: 'spotq.bucketBluffcatch', draw: 'spotq.bucketDraw' }
 const EQ_DETAIL: Record<HandBucket, string> = { value: 'spotq.equityValue', draw: 'spotq.equityDraw', bluffcatch: 'spotq.equityBluffcatch', air: 'spotq.equityAir' }
 const BUCKET_EXPLAIN: Record<HandBucket, string> = { value: 'spotq.bucketExplainValue', bluffcatch: 'spotq.bucketExplainBluffcatch', draw: 'spotq.bucketExplainDraw', air: 'spotq.bucketExplainAir' }
 

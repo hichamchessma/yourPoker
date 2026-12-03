@@ -2,9 +2,10 @@ import { useRef, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Play, ChevronLeft, Trophy, Check } from 'lucide-react'
-import { generateSpot, buildQuestions, type SpotContext, type TrainerSpot, type SpotQuestion, type QKind } from '../lib/spotTrainer'
+import { generateSpot, buildQuestions, BUCKET_KEY, type SpotContext, type TrainerSpot, type SpotQuestion, type QKind } from '../lib/spotTrainer'
 import type { HandBucket } from '../lib/postflopAdvisor'
 import SpotTable from './SpotTable'
+import DecisionMap, { postflopMapNodes } from './DecisionMap'
 
 const ACCENT = '#2dd4bf'
 const KIND_KEY: Record<QKind, string> = { texture: 'spotread.stepTexture', rangehit: 'spotread.stepRange', equity: 'spotread.stepEquity', bucket: 'spotread.stepBucket' }
@@ -206,6 +207,8 @@ export default function SpotReadTrainer({ onBack }: { onBack: () => void }) {
                 )}
                 <p className="text-[12.5px] text-white/85 leading-relaxed">{q.explain}</p>
               </div>
+              {/* last question of the hand → the whole reasoning path */}
+              {qi + 1 >= questions.length && <DecisionMap accent={ACCENT} nodes={postflopMapNodes(spot, t, t(BUCKET_KEY[spot.diag.bucket]))} />}
               <button onClick={next} className="w-full mt-3 flex items-center justify-center gap-2 py-2.5 rounded-xl font-black uppercase tracking-[0.18em] text-[12px]"
                 style={{ background: `linear-gradient(135deg,${ACCENT},#0d9488)`, color: '#042a25' }}>
                 {qi + 1 < questions.length ? <>{t('spotread.nextQuestion')}</> : handNo + 1 < numHands ? <>{t('spotread.nextHand')}</> : <><Check size={14} /> {t('spotread.seeResult')}</>}

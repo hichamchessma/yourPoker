@@ -14,6 +14,8 @@ import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, co
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
+import { frontierDistance, borderlineCells, whyFamily } from '../src/renderer/src/lib/borderline'
+import { classifyTurn, sprBucket, turnAction, generateTurnSpot } from '../src/renderer/src/lib/turnProjection'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
@@ -908,6 +910,46 @@ console.log('V. Profiler rapide + agression PRO:')
   const jTurn = adv(rec(huPl, '8h 6c 3d Jc', [...huPre, ac(-1, 'FLOP', 0, 550, 'flop'), ac(2, 'CHECK', 0, 550, 'flop'), ac(0, 'BET', 180, 730, 'flop'), ac(2, 'CALL', 180, 910, 'flop'),
     ac(-1, 'TURN', 0, 910, 'turn'), ac(2, 'CHECK', 0, 910, 'turn'), ac(0, 'CHECK', 0, 910, 'turn')], 'nit'), 'Qd9s')
   t(jTurn.action === 'BET' && bf(jTurn) === 0.7, 'turn J (overcard J+) après c-bet payée : 2e barrel 70 %')
+}
+
+// ════ W. HAND TRAINER : tirage borderline + TURN PROJECTION & SPR ════
+console.log('W. Hand Trainer borderline + Turn Projection:')
+{
+  // frontière : distance de Manhattan à la case d'action différente la plus proche
+  const g = [['open', 'open', 'fold'], ['open', 'fold', 'fold'], ['fold', 'fold', 'fold']]
+  const d = frontierDistance(g)
+  t(d[0][0] === 2 && d[0][1] === 1 && d[2][2] === 3 && d[1][1] === 1, 'distance à la frontière (Manhattan) correcte sur une mini-grille')
+  // sur une vraie range (open UTG 100 BB) : les mains tirées sont collées à la frontière, jamais 72o ni AA
+  const R = 'AKQJT98765432'
+  const key = (i: number, j: number) => i === j ? R[i] + R[j] : i < j ? R[i] + R[j] + 's' : R[j] + R[i] + 'o'
+  const utg = buildRangeMap('rfi', 'UTG', undefined, { effBB: 100 })
+  const grid = Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, (__, j) => utg.get(key(i, j)) === 'raise' ? 'open' : 'fold'))
+  const near = borderlineCells(grid, 2).map(([i, j]) => key(i, j))
+  console.log(`   open UTG : ${near.length} mains borderline sur 169 (ex. ${near.slice(0, 6).join(', ')})`)
+  t(near.length > 15 && near.length < 110 && !near.includes('72o') && !near.includes('AA'), 'borderline UTG : ni poubelle (72o) ni évidence (AA) — seulement les mains au bord de la range')
+  t(whyFamily('55') === 'smallPair' && whyFamily('A5s') === 'axs' && whyFamily('AJo') === 'broadwayOff' && whyFamily('87s') === 'suitedConn', 'familles d’explication (petite paire, As assorti, broadway dépareillée, connecteur)')
+
+  // Turn Projection : les exemples de l'énoncé
+  const flopA = BD('Js 7d 3c'), heroA = H('KdQc')
+  t(classifyTurn(heroA, flopA, C('A', 'h')).cat === 'aggro' && classifyTurn(heroA, flopA, C('A', 'h')).why === 'overcard', 'J♠7♦3♣ : A♥ = carte d’agression (overcard)')
+  t(classifyTurn(heroA, flopA, C('2', 'd')).cat === 'neutral', '… 2♦ = brique')
+  t(classifyTurn(heroA, flopA, C('7', 's')).why === 'paired', '… 7♠ = doublette (agression)')
+  const flopB = BD('Th 8h 4c'), heroB = H('AsKd')
+  t(classifyTurn(heroB, flopB, C('9', 'h')).cat === 'stop', 'T♥8♥4♣ : 9♥ complète couleur et quinte → STOP')
+  t(classifyTurn(heroB, flopB, C('3', 'd')).cat === 'neutral' && classifyTurn(heroB, flopB, C('K', 'c')).cat === 'aggro', '… 3♦ brique, K♣ (tu touches) agression')
+  t(classifyTurn(H('9h7h'), flopB, C('2', 'h')).why === 'improve', 'la couleur rentre mais c’est TOI qui l’as → value, pas stop')
+  t(sprBucket(97.5 / 5.5) === 'deep' && sprBucket(17.5 / 5.5) === 'short' && sprBucket(37.5 / 5.5) === 'mid', 'SPR : 100 BB → profond, 20 BB → 2 streets, 40 BB → 3 streets géométrique')
+  t(turnAction(H('Qd6c'), flopA, C('A', 'h'), 4, 'reg') === 'barrel' && turnAction(H('Qd6c'), flopA, C('A', 'h'), 4, 'station') === 'checkfold', 'overcard : 2-barrel vs REG, mais pas de bluff vs STATION')
+  t(turnAction(heroA, flopA, C('A', 'h'), 1.7, 'nit') === 'shove', 'SPR turn ≤ 2 : overbet shove')
+  t(turnAction(heroB, flopB, C('9', 'h'), 4, 'reg') === 'checkfold', 'turn STOP sans rien : check / fold')
+  let consistent = true
+  for (let k = 0; k < 300; k++) {
+    const sp = generateTurnSpot(k % 2 ? 'cash' : 'mtt')
+    const cat = (c: any) => classifyTurn(sp.hole, sp.flop, c).cat
+    if (sp.q2.filter(c => cat(c) === 'aggro').length !== 1 || sp.q3.filter(c => cat(c) === 'stop').length !== 1
+      || sp.answer !== turnAction(sp.hole, sp.flop, sp.turn, sp.sprTurn, sp.tag)) { consistent = false; break }
+  }
+  t(consistent, '300 spots générés : Q2 a UNE carte d’agression, Q3 UNE carte stop, et la réponse finale suit les règles')
 }
 
 console.log('\n' + '═'.repeat(52))
