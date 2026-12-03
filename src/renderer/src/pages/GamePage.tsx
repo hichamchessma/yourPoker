@@ -700,6 +700,9 @@ export default function GamePage(): JSX.Element {
   const angryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingHeroActionRef = useRef<{ action: string; amount: number } | null>(null)
   const coachOpenRef = useRef(false) // mirrors coachOpen so the tournament clock can read it
+  // Coach "details" view, driven by the panel's DETAILS button and the W shortcut
+  // (W: coach → details → closed).
+  const [coachDetails, setCoachDetails] = useState(false)
   const coachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const visionRef = useRef(true)
   const rangeRef = useRef<Record<number, RangeWeights>>({})
@@ -3026,6 +3029,14 @@ export default function GamePage(): JSX.Element {
         e.preventDefault()
         cancelOppGrace(); setFilmPinned(false)
         setHoverSeat(s => (s === hero.idx ? null : hero.idx))
+      } else if (e.key.toLowerCase() === 'w') {
+        // W cycles the coach: 1st press = the advice, 2nd = its details, 3rd = closed.
+        if (!hero || noHelp) return
+        e.preventDefault()
+        cancelOppGrace(); setFilmPinned(false)
+        if (hoverSeat !== hero.idx) { setCoachMinimized(false); setCoachDetails(false); setHoverSeat(hero.idx) }
+        else if (!coachDetails) { setCoachMinimized(false); setCoachDetails(true) }
+        else { setCoachDetails(false); setHoverSeat(null); heroPanelHoverRef.current = false; setHeroPanelHover(false) }
       } else if (e.key === 'Escape' && hoverSeat !== null) {
         e.preventDefault()
         setHoverSeat(null); setFilmPinned(false)
@@ -3036,7 +3047,9 @@ export default function GamePage(): JSX.Element {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hero?.idx, hoverSeat, historyOpen])
+  }, [hero?.idx, hoverSeat, historyOpen, coachDetails])
+  // The coach closed (any way) → the next W starts again from the advice.
+  useEffect(() => { if (!coachOpen) setCoachDetails(false) }, [coachOpen])
 
   // ── "H" — toggle the hand history, any time (cash OR tournament), as long as
   // there are saved hands. Not while typing or in the simulation sandbox. ──
@@ -3330,7 +3343,7 @@ export default function GamePage(): JSX.Element {
           {(!crowdedDock || dockOpen) && <>
           {hero && !noHelp && gs.phase !== 'idle' && (
             <DockButton side="left" icon={<Brain size={18}/>}
-              label={coachOpen && !coachMin ? t('coach.collapse') : t('game.dockCoach')}
+              label={coachOpen && !coachMin ? t('coach.collapse') : `${t('game.dockCoach')} (W)`}
               active={coachOpen && !coachMin} tone={{ border: 'rgba(167,139,255,0.7)', bg: 'rgba(110,80,220,0.3)', fg: '#d8ccff' }}
               disabled={!heroInHand}
               onClick={() => {
@@ -4310,6 +4323,8 @@ export default function GamePage(): JSX.Element {
                 embedded
                 fitScale={compactTable ? 0.5 : 1}
                 onCollapse={() => setCoachMinimized(true)}
+                details={coachDetails}
+                onDetailsChange={setCoachDetails}
                 representedView={heroRepView}
                 representedMeta={heroRepMeta}
                 card1={hero.holeCards[0]}

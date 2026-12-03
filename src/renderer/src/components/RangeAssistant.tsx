@@ -59,10 +59,14 @@ const EXPLOIT_PRE_KEY: Record<ExploitPreKind, string> = {
 export default function RangeAssistant({
   spot, card1, card2, icmPressure = 0, actionRecap, onClose,
   embedded = false, representedView = null, representedMeta = null, onCollapse, fitScale = 1,
+  details, onDetailsChange,
 }: {
   /** The spot, derived ONCE by spotContext — the same object feeds "Suivre le coach" and
    *  the replay verdict, so the panel can never disagree with them. */
   spot: SpotContext
+  /** Controlled "details" view (the table's W shortcut drives it); uncontrolled when omitted. */
+  details?: boolean
+  onDetailsChange?: (open: boolean) => void
   card1: Card | null
   card2: Card | null
   icmPressure?: number
@@ -218,7 +222,9 @@ export default function RangeAssistant({
   // Two-stage reveal: on open the coach "steps out" with the story + range only; the
   // DETAILS button expands the full analysis (equity, reasons, plan…) WITHOUT the story.
   // Reset to the intro whenever the spot changes so every hand opens on the coach.
-  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [detailsLocal, setDetailsLocal] = useState(false)
+  const detailsOpen = details ?? detailsLocal
+  const setDetailsOpen = (v: boolean) => { if (onDetailsChange) onDetailsChange(v); else setDetailsLocal(v) }
   useEffect(() => { setDetailsOpen(false) }, [boardSig, heroKey, scenario, toCall])
 
   function ask(q: string) {
