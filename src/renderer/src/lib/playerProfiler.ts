@@ -83,7 +83,17 @@ export function profileOf(c: ProfileCounts | undefined, level: number): PlayerPr
   const mix = (hits: number, of: number, prior: number) => (hits + prior * PRIOR_HANDS) / (of + PRIOR_HANDS)
   const vpip = mix(n.vpip, n.hands, pr.vpip), pfr = mix(n.pfr, n.hands, pr.pfr), limp = mix(n.limp, n.hands, pr.limp)
   const foldToCbet = mix(n.cbetFolded, n.cbetFaced, pr.foldToCbet), wtsd = mix(n.wtsd, n.sawFlop, pr.wtsd)
-  return { tag: classify(vpip, pfr, limp), vpip, pfr, limp, foldToCbet, wtsd, hands: n.hands }
+  return { tag: earlyTag(n) ?? classify(vpip, pfr, limp), vpip, pfr, limp, foldToCbet, wtsd, hands: n.hands }
+}
+
+// FAST BOOTSTRAP (first 20 hands): one limp is a recreational tell → STATION until proven
+// otherwise; folding to two c-bets, or never putting a chip in over 4+ hands → NIT /
+// fit-or-fold. Past 20 hands the blended stats decide.
+function earlyTag(n: ProfileCounts): Archetype | null {
+  if (n.hands >= 20) return null
+  if (n.limp >= 1 && n.pfr <= n.limp) return 'station'
+  if (n.cbetFolded >= 2 || (n.hands >= 4 && n.vpip === 0)) return 'nit'
+  return null
 }
 
 export function classify(vpip: number, pfr: number, limp: number): Archetype {

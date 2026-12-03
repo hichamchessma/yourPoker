@@ -78,7 +78,10 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
 // ── COACH (the real brain) ─────────────────────────────────────────────────────
 // The sim's table → the SAME spot snapshot the live table and the replay build, so the
 // coach decides here exactly as it does in a real game (one context, lib/spotContext).
-function simSnapshot(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto'): SpotSnapshot {
+/** What the PRO coach "knows" about a bot: by default its true style (a converged profiler);
+ *  a diagnostic passes the live profiler's read instead (starts from zero). */
+export type ReadsOf = (s: SimSeat) => { tag: 'station' | 'nit' | 'reg' | 'maniac'; vpip: number; pfr: number } | undefined
+function simSnapshot(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto', readsOf?: ReadsOf): SpotSnapshot {
   const idxOf = (id: number) => hs.seats.findIndex(s => s.id === id)
   const name = (id: number) => 'S' + id
   // Blinds aren't logged by the sim → re-create them so the raise accounting starts right.
@@ -100,14 +103,15 @@ function simSnapshot(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto'):
     actions: [...blinds, ...acts], icmTighten: 1,
     // PRO EXPLOIT: the profiler's read of each bot (assumed converged on its true style).
     exploit: mode === 'pro' ? Object.fromEntries(hs.seats.map((s, i) => [i, s]).filter(([, s]) => (s as SimSeat).id !== seat.id)
-      .map(([i, s]) => { const x = s as SimSeat; return [i, { tag: x.style ?? (x.tier <= 1 ? 'station' : 'reg'), name: 'S' + x.id, vpip: 0.25, pfr: 0.18 }] })) : undefined,
+      .map(([i, s]) => { const x = s as SimSeat; const r = readsOf ? readsOf(x) : undefined
+        return [i, r ? { ...r, name: 'S' + x.id } : { tag: x.style ?? (x.tier <= 1 ? 'station' : 'reg'), name: 'S' + x.id, vpip: 0.25, pfr: 0.18 }] })) : undefined,
   }
 }
 
-function coachDecision(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto', iters = 400): SimDecision {
+export function coachDecision(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto', iters = 400, readsOf?: ReadsOf): SimDecision {
   const c1 = seat.hole![0], c2 = seat.hole![1]
   const toCall = hs.currentBet - seat.bet
-  const ctx0 = buildSpotContext(simSnapshot(seat, hs, mode))
+  const ctx0 = buildSpotContext(simSnapshot(seat, hs, mode, readsOf))
   if (!ctx0) return toCall <= 0 ? { action: 'check' } : { action: 'fold' }
   // Lighter Monte-Carlo: thousands of simulated tournaments; the stats stay stable.
   const ctx = { ...ctx0, iters }
@@ -123,10 +127,10 @@ function coachDecision(seat: SimSeat, hs: HandState, mode: 'gto' | 'pro' = 'gto'
 }
 
 /** `mode`: the coach plays GTO, or the 🔥 PRO EXPLOIT strategy; `iters`: its Monte-Carlo budget. */
-export function makeSimDecider(seats: SimSeat[], mode: 'gto' | 'pro' = 'gto', iters = 400): Decider {
+export function makeSimDecider(seats: SimSeat[], mode: 'gto' | 'pro' = 'gto', iters = 400, readsOf?: ReadsOf): Decider {
   return (id, hs) => {
     const seat = seats.find(s => s.id === id)!
     if (!seat.hole) return { action: 'fold' }
-    return seat.kind === 'coach' ? coachDecision(seat, hs, mode, iters) : botDecision(seat, hs)
+    return seat.kind === 'coach' ? coachDecision(seat, hs, mode, iters, readsOf) : botDecision(seat, hs)
   }
 }

@@ -1524,6 +1524,13 @@
     "whyTightVsNit": "Vs nit : son open est serré — on ne 3-bet que QQ+/AK, on set-mine pas cher en position et on jette AJo, KQo, KJs, 77–99 hors de position (dominés).",
     "whyLight3b": "Il ouvre large en fin de parole et folde trop aux 3-bets → 3-bet light avec bloqueurs (A2s–A5s, K9s–KTs, QTs, J9s, T9s) pour punir ses open-folds.",
     "whyFold3b": "Le 3-bet d'un joueur passif / serré, c'est QQ+/AK : hors de position on jette AQs, AJo, KQs, TT et JJ — over-fold discipliné.",
-    "why4bet": "Il 3-bet très souvent → 4-bets élargis (QQ+, AK + A5s/A4s/KQs en bluff avec bloqueurs) et défense plus large en position."
+    "why4bet": "Il 3-bet très souvent → 4-bets élargis (QQ+, AK + A5s/A4s/KQs en bluff avec bloqueurs) et défense plus large en position.",
+    "cbetWide": "C-bet petit (~33 %) quasi systématique : en tête-à-tête ou à 3, les joueurs serrés / réguliers lâchent tout ce qui n'a pas touché — on prend l'initiative au lieu de checker derrière.",
+    "xrSemi": "Check-raise semi-bluff (3×) : il c-bet très souvent ; avec ce tirage ({{outs}} outs) on a la fold equity tout de suite + l'équité quand il paie.",
+    "szRaise3x": "check-raise 3× sa mise",
+    "whyBbDefend": "Défense de BB élargie : on ferme l'action avec une très bonne cote face à un open standard — les paires, les assortis et les broadways jouent bien contre une range d'ouverture large.",
+    "rngBbDefend": "PRO EXPLOIT — défense de BB élargie",
+    "whyIpDefend": "Défense en position élargie : en profondeur, les mains qui touchent fort (paires, assortis connectés) gagnent des gros pots contre des joueurs qui ne lâchent pas leur paire.",
+    "rngIpDefend": "PRO EXPLOIT — défense large en position"
   }
 }

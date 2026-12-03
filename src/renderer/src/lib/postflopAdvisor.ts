@@ -1053,8 +1053,10 @@ export function getPostflopAdvice(input: {
         sizingText = tt('cadv.szValueBet', { frac: fracLabel(1.2), amt: money(round(pot * 1.2)) })
         say('exploit.regOverbet', { pct: '120%' })
       } else if (toCall > 0 && board.length === 3 && strongDraw && !inPosition && !input.facingRaise && (straightPossibleB || maxSuitAll >= 2 || wet >= 0.4) && action !== 'RAISE') {
-        action = 'RAISE'; betFrac = 0.8; jam = false
-        sizingText = tt('cadv.szValueRaise', { frac: fracLabel(0.8), amt: money(round(toCall + (pot + toCall) * 0.8)) })
+        // check-raise to 3× his bet: raise-to = bet + (pot + bet)·f  ⇒  f = 2·bet / (pot + bet)
+        const f = (2 * toCall) / Math.max(1, pot + toCall)
+        action = 'RAISE'; betFrac = f; jam = false
+        sizingText = tt('cadv.szValueRaise', { frac: fracLabel(f), amt: money(round(3 * toCall)) })
         say('exploit.regXR')
       }
     }

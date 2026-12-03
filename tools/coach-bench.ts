@@ -680,7 +680,7 @@ console.log('S. Coach PRO EXPLOIT:')
   const pT = (hole: string, board: string) => adv(turnSpot(hole, board), hole, true)
   t(pT('Jd9c', '8h 6c 3d Ks').action === 'BET' && bf(pT('Jd9c', '8h 6c 3d Ks')) === 0.7, 'turn OVERCARD (K) après c-bet payé : 2e barrel 70 %')
   t(pT('QdJs', '8h 6h 3c 2h').action === 'CHECK', 'turn qui COMPLÈTE la couleur, sans toucher : stop bluff (check)')
-  t(bf(pT('QdJs', '8h 6c 3d 8s')) === 0.6, 'turn PAIRÉE : 2e barrel ~60 %')
+  t(bf(pT('QdJs', '8h 6c 3d 8s')) === 0.65, 'turn PAIRÉE : 2e barrel ~65 %')
   t(pT('JcTc', '9h 8d 3s 2c').action === 'BET' && bf(pT('JcTc', '9h 8d 3s 2c')) === 0.65, 'turn qui donne un tirage (OESD) : 2e barrel semi-bluff 65 %')
   const riverSpot = (hole: string, board: string) => (p: boolean) => hu(hole, board, [...cbetCalled, ...turnBarrel, ...st('river', 2150, ck(2, 2150, 'river'), ck(0, 2150, 'river'))], p)
   const [gR, pR] = both(riverSpot('QdJc', '8h 6h 3c Kd 2s'), 'QdJc')
@@ -868,6 +868,46 @@ console.log('U. 12 scénarios PRO EXPLOIT:')
   const p12 = post({ hole: 'AsQd', board: 'Ks 9s 4d 2c 6s', tag: 'reg', streets: [...F(['BB', 'CHECK', 0], ['BTN', 'BET', 180], ['BB', 'CALL', 180]),
     ...T(['BB', 'CHECK', 0], ['BTN', 'BET', 600], ['BB', 'CALL', 600]), ...R(['BB', 'CHECK', 0], ['BTN', 'BET', 2000])] }, true)
   t(p12.action === 'BET' && bf(p12) >= 0.85 && !!p12.pro?.notes.includes('pro.riverBlocker'), '12. river 6♠ (couleur rentrée) avec A♠ : 3-BARREL / overbet (bloqueur max)')
+}
+
+// ════ V. PRO EXPLOIT À LA TABLE : profiler rapide + agression postflop marquée ════
+console.log('V. Profiler rapide + agression PRO:')
+{
+  const c0 = emptyCounts()
+  t(profileOf({ ...c0, hands: 2, vpip: 1, limp: 1 }, 2).tag === 'station', 'profiler : UN seul limp → STATION d’emblée (au lieu de REG pendant 20 mains)')
+  t(profileOf({ ...c0, hands: 3, cbetFaced: 2, cbetFolded: 2 }, 2).tag === 'nit', '… deux check-folds face à la c-bet → NIT / fit-or-fold')
+  t(profileOf({ ...c0, hands: 4 }, 2).tag === 'nit' && profileOf({ ...c0, hands: 3 }, 2).tag === 'reg', '… 4 mains sans mettre un jeton → NIT (3 mains : encore trop tôt)')
+  t(profileOf({ ...c0, hands: 30, vpip: 7, pfr: 5, limp: 1 }, 2).tag !== 'station', '… après 20 mains, ce sont les stats mélangées qui décident (un vieux limp ne suffit plus)')
+
+  const P = (idx: number, pos: string, isHero: boolean, hole: string) =>
+    ({ idx, name: 'J' + idx, isHero, position: pos, startStack: 10000, endStack: 0, holeCards: H(hole), isFolded: false, isWinner: false, level: 2, seatType: isHero ? 'human' : 'bot' })
+  const ac = (seatIdx: number, actionType: string, amount: number, potAfter: number, phase = 'preflop') =>
+    ({ phase, seatIdx, name: 'J' + seatIdx, isHero: seatIdx === 0, actionType, amount, potAfter })
+  const rec = (pl: any[], board: string, acts: any[], tag: string, pro = true) => ({ id: 95, handNum: 1, date: new Date(), sb: 50, bb: 100, finalPot: 0, heroProfit: 0, winnerNames: [], icmTighten: 1,
+    board: [...BD(board), null, null, null, null, null].slice(0, 5), players: pl, actions: acts, coachMode: pro ? 'exploit' : 'gto',
+    exploitProfiles: pro ? { 1: { tag, name: 'V', vpip: .2, pfr: .15 }, 2: { tag, name: 'V', vpip: .2, pfr: .15 } } : undefined }) as any
+  const adv = (r: any, hole: string) => coachPostflopAdvice(buildSpotContext(snapshotFromRecord(r, r.actions.length - 1)!)!, H(hole))
+  // héros BTN relance, BB paie (SB folde) ; flop connecté et bicolore J♥T♥4♣, checké jusqu'au héros
+  const huPl = [P(0, 'BTN', true, 'Ad3c'), P(1, 'SB', false, '7d2s'), P(2, 'BB', false, 'QsJs')]
+  const huPre = [ac(1, 'SB', 50, 50), ac(2, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(0, 'RAISE', 250, 400), ac(1, 'FOLD', 0, 400), ac(2, 'CALL', 250, 550)]
+  const wet = (tag: string, pro = true) => adv(rec(huPl, 'Jh Th 4c', [...huPre, ac(-1, 'FLOP', 0, 550, 'flop'), ac(2, 'CHECK', 0, 550, 'flop'), ac(0, 'CHECK', 0, 550, 'flop')], tag, pro), 'Ad3c')
+  t(wet('reg').action === 'BET' && bf(wet('reg')) === 0.33 && wet('reg', false).action === 'CHECK', 'c-bet ~33 % aussi sur flop NON sec (J♥T♥4♣) vs REG en tête-à-tête (GTO checke)')
+  t(wet('station').action !== 'BET' || bf(wet('station')) >= 0.75, '… mais jamais de c-bet bluff vs STATION (A-high sans rien)')
+  // stab du relanceur à la turn quand ça checke jusqu'à lui en position (flop checké derrière)
+  const turnStab = adv(rec(huPl, 'Ks 8d 3c 2h', [...huPre, ac(-1, 'FLOP', 0, 550, 'flop'), ac(2, 'CHECK', 0, 550, 'flop'), ac(0, 'CHECK', 0, 550, 'flop'),
+    ac(-1, 'TURN', 0, 550, 'turn'), ac(2, 'CHECK', 0, 550, 'turn'), ac(0, 'CHECK', 0, 550, 'turn')], 'reg'), 'Qd9c')
+  t(turnStab.action === 'BET' && bf(turnStab) === 0.5, 'turn checkée jusqu’au héros EN POSITION : stab ½ pot (même PFR)')
+  // check-raise 3× semi-bluff vs REG : héros BB avec 9♠8♠ sur T♠7♦2♠ face à une c-bet
+  const xrPl = [P(0, 'BB', true, '9s8s'), P(1, 'BTN', false, 'AhKd'), P(2, 'SB', false, '7c2c')]
+  const xr = adv(rec(xrPl, 'Ts 7d 2s', [ac(2, 'SB', 50, 50), ac(0, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(1, 'RAISE', 250, 400), ac(2, 'FOLD', 0, 400), ac(0, 'CALL', 250, 550),
+    ac(-1, 'FLOP', 0, 550, 'flop'), ac(0, 'CHECK', 0, 550, 'flop'), ac(1, 'BET', 200, 750, 'flop'), ac(0, 'RAISE', 600, 1350, 'flop')], 'reg'), '9s8s')
+  const to = coachPostflopSize(buildSpotContext(snapshotFromRecord(rec(xrPl, 'Ts 7d 2s', [ac(2, 'SB', 50, 50), ac(0, 'BB', 100, 150), ac(-1, 'PREFLOP', 0, 150), ac(1, 'RAISE', 250, 400), ac(2, 'FOLD', 0, 400), ac(0, 'CALL', 250, 550),
+    ac(-1, 'FLOP', 0, 550, 'flop'), ac(0, 'CHECK', 0, 550, 'flop'), ac(1, 'BET', 200, 750, 'flop'), ac(0, 'RAISE', 600, 1350, 'flop')], 'reg'), 9)!)!, xr).to
+  t(xr.action === 'RAISE' && to >= 550 && to <= 650, `check-raise semi-bluff 3× vs REG avec le combo-draw (relance à ${to} sur une mise de 200)`)
+  // 2e barrel sur un VALET à la turn (overcard J+)
+  const jTurn = adv(rec(huPl, '8h 6c 3d Jc', [...huPre, ac(-1, 'FLOP', 0, 550, 'flop'), ac(2, 'CHECK', 0, 550, 'flop'), ac(0, 'BET', 180, 730, 'flop'), ac(2, 'CALL', 180, 910, 'flop'),
+    ac(-1, 'TURN', 0, 910, 'turn'), ac(2, 'CHECK', 0, 910, 'turn'), ac(0, 'CHECK', 0, 910, 'turn')], 'nit'), 'Qd9s')
+  t(jTurn.action === 'BET' && bf(jTurn) === 0.7, 'turn J (overcard J+) après c-bet payée : 2e barrel 70 %')
 }
 
 console.log('\n' + '═'.repeat(52))

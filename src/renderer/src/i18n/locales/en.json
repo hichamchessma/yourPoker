@@ -1524,6 +1524,13 @@
     "whyTightVsNit": "Vs a nit: his open is tight — 3-bet only QQ+/AK, set-mine cheaply in position, and fold AJo, KQo, KJs, 77–99 out of position (dominated).",
     "whyLight3b": "He opens wide late and over-folds to 3-bets → light 3-bets with blockers (A2s–A5s, K9s–KTs, QTs, J9s, T9s) to punish his open-folds.",
     "whyFold3b": "A passive / tight player's 3-bet is QQ+/AK: out of position we fold AQs, AJo, KQs, TT and JJ — disciplined over-fold.",
-    "why4bet": "He 3-bets very often → wider 4-bets (QQ+, AK + A5s/A4s/KQs as blocker bluffs) and a wider defence in position."
+    "why4bet": "He 3-bets very often → wider 4-bets (QQ+, AK + A5s/A4s/KQs as blocker bluffs) and a wider defence in position.",
+    "cbetWide": "Small (~33%) near-automatic c-bet: heads-up or 3-way, tight / regular players give up everything that missed — we take the initiative instead of checking back.",
+    "xrSemi": "Check-raise semi-bluff (3×): he c-bets very often; with this draw ({{outs}} outs) we get fold equity now + equity when called.",
+    "szRaise3x": "check-raise 3× his bet",
+    "whyBbDefend": "Wider BB defence: we close the action at a great price vs a standard open — pairs, suited hands and broadways play well against a wide opening range.",
+    "rngBbDefend": "PRO EXPLOIT — wider BB defence",
+    "whyIpDefend": "Wider defence in position: deep, the hands that hit hard (pairs, suited connectors) win big pots against players who won't let go of a pair.",
+    "rngIpDefend": "PRO EXPLOIT — wide defence in position"
   }
 }

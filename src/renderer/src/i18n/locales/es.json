@@ -1524,6 +1524,13 @@
     "whyTightVsNit": "Vs nit: su open es cerrado — solo 3-bet con QQ+/AK, set-mining barato en posición y fuera de posición tiramos AJo, KQo, KJs, 77–99 (dominadas).",
     "whyLight3b": "Abre amplio al final y foldea demasiado a los 3-bets → 3-bets light con bloqueadores (A2s–A5s, K9s–KTs, QTs, J9s, T9s) para castigar sus open-folds.",
     "whyFold3b": "El 3-bet de un jugador pasivo / cerrado es QQ+/AK: fuera de posición tiramos AQs, AJo, KQs, TT y JJ — over-fold disciplinado.",
-    "why4bet": "Hace 3-bet muy a menudo → 4-bets ampliados (QQ+, AK + A5s/A4s/KQs de farol con bloqueadores) y defensa más amplia en posición."
+    "why4bet": "Hace 3-bet muy a menudo → 4-bets ampliados (QQ+, AK + A5s/A4s/KQs de farol con bloqueadores) y defensa más amplia en posición.",
+    "cbetWide": "C-bet pequeña (~33 %) casi sistemática: mano a mano o a 3, los jugadores tight / regulares sueltan todo lo que no ligó — tomamos la iniciativa en vez de pasar.",
+    "xrSemi": "Check-raise semi-farol (3×): hace c-bet muy a menudo; con este proyecto ({{outs}} outs) tenemos fold equity ya + equity si paga.",
+    "szRaise3x": "check-raise 3× su apuesta",
+    "whyBbDefend": "Defensa de BB ampliada: cerramos la acción con muy buen precio frente a un open estándar — parejas, manos del mismo palo y broadways juegan bien contra un rango de apertura amplio.",
+    "rngBbDefend": "PRO EXPLOIT — defensa de BB ampliada",
+    "whyIpDefend": "Defensa en posición ampliada: en profundidad, las manos que ligan fuerte (parejas, conectores del mismo palo) ganan botes grandes contra jugadores que no sueltan su pareja.",
+    "rngIpDefend": "PRO EXPLOIT — defensa amplia en posición"
   }
 }
