@@ -1,12 +1,13 @@
 import { useState, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Target, Sliders, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route } from 'lucide-react'
+import { Target, Sliders, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route, Flame } from 'lucide-react'
 import WindowControls from '../components/layout/WindowControls'
 import { GRID_RANKS, cellKey, handKeyFromCards, buildRangeMap } from '../lib/preflopRanges'
 import SpotReadTrainer from '../components/SpotReadTrainer'
 import DecisionTrainer from '../components/DecisionTrainer'
 import TurnProjectionTrainer from '../components/TurnProjectionTrainer'
+import MarrakechTrainer from '../components/MarrakechTrainer'
 import DecisionMap from '../components/DecisionMap'
 import { getExploitPreflopRange } from '../lib/proExploitCoach'
 import { EXPLOIT_TAG_KEY } from '../lib/postflopAdvisor'
@@ -67,7 +68,7 @@ function cardsForKey(key: string): [Card, Card] {
 export default function HandTrainerPage() {
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
-  const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision' | 'turnproj'>('landing')
+  const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision' | 'turnproj' | 'marrakech'>('landing')
   const [mode, setMode] = useState<'standard' | 'custom'>('standard')
   const [numHands, setNumHands] = useState(20)
   const [scenFilter, setScenFilter] = useState<'open' | 'vsopen' | 'mixed'>('mixed')
@@ -260,7 +261,7 @@ export default function HandTrainerPage() {
             <motion.div key="landing" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               className="w-full max-w-6xl mt-4">
               <p className="text-center text-white/50 mb-6 text-sm">{t('trainer.howTrain')}</p>
-              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
                 <OptionCard idx={0} onHover={setPreviewIdx} icon={<Target size={28} />} title={t('trainer.standard')}
                   desc={t('trainer.standardD')}
                   onClick={() => { setMode('standard'); setScreen('setup') }} accent="#00d4ff" />
@@ -276,6 +277,9 @@ export default function HandTrainerPage() {
                 <OptionCard icon={<Route size={28} />} title={t('trainer.turnProj')}
                   desc={t('trainer.turnProjD')}
                   onClick={() => setScreen('turnproj')} accent="#a78bfa" />
+                <OptionCard icon={<Flame size={28} />} title={t('trainer.marrakech')}
+                  desc={t('trainer.marrakechD')}
+                  onClick={() => setScreen('marrakech')} accent="#f97316" />
               </div>
 
               {/* Hover preview — the matching 1/4 of the split photo pops in the centre */}
@@ -296,6 +300,11 @@ export default function HandTrainerPage() {
           {/* ── TURN PROJECTION & SPR ── */}
           {screen === 'turnproj' && (
             <TurnProjectionTrainer key="turnproj" onBack={() => setScreen('landing')} />
+          )}
+
+          {/* ── MARRAKECH TURBO SIM (a whole hand, with branches) ── */}
+          {screen === 'marrakech' && (
+            <MarrakechTrainer key="marrakech" onBack={() => setScreen('landing')} />
           )}
 
           {/* ── SETUP ── */}

@@ -170,13 +170,20 @@ const STACKS: Record<'cash' | 'mtt', Record<SpotKind, number[]>> = {
  *  SPR ≤ 3 · 4–7 · > 8) and the structure never repeats twice in a row. */
 export function nextPlan(format: 'cash' | 'mtt', recent: Pick<TPSpot, 'kind' | 'spr'>[], rnd: () => number = Math.random): Money {
   const all = (Object.keys(STACKS[format]) as SpotKind[]).flatMap(k => STACKS[format][k].map(st => spotMoney(k, st)))
-  const last2 = recent.slice(-2).map(r => sprBucket(r.spr))
-  const lastKind = recent.length ? recent[recent.length - 1].kind : undefined
-  const buckets = (['short', 'mid', 'deep'] as SprBucket[]).filter(b => !last2.includes(b) && all.some(m => sprBucket(m.spr) === b))
-  const bucket = pick(buckets.length ? buckets : ['short', 'mid', 'deep'] as SprBucket[], rnd)
-  const inB = all.filter(m => sprBucket(m.spr) === bucket)
-  const fresh = inB.filter(m => m.kind !== lastKind)
-  return pick(fresh.length ? fresh : inB, rnd)
+  const options = (hist: Pick<TPSpot, 'kind' | 'spr'>[]) => {
+    const last2 = hist.slice(-2).map(r => sprBucket(r.spr))
+    const lastKind = hist.length ? hist[hist.length - 1].kind : undefined
+    const open = (['short', 'mid', 'deep'] as SprBucket[]).filter(b => !last2.includes(b) && all.some(m => sprBucket(m.spr) === b))
+    return all.filter(m => (open.length ? open : ['short', 'mid', 'deep']).includes(sprBucket(m.spr)) && m.kind !== lastKind)
+  }
+  // look 3 spots ahead so the rotation never paints itself into a corner (MTT: only the SRP is deep)
+  const viable = (hist: Pick<TPSpot, 'kind' | 'spr'>[], depth: number): boolean => depth === 0 || options(hist).some(m => viable([...hist, m], depth - 1))
+  const now = options(recent)
+  const ok = now.filter(m => viable([...recent, m], 3))
+  const pool = ok.length ? ok : now.length ? now : all
+  // a random BUCKET first, then a structure in it → the buckets stay balanced whatever their size
+  const bucket = pick([...new Set(pool.map(m => sprBucket(m.spr)))], rnd)
+  return pick(pool.filter(m => sprBucket(m.spr) === bucket), rnd)
 }
 
 export function generateTurnSpot(format: 'cash' | 'mtt', rnd: () => number = Math.random, recent: Pick<TPSpot, 'kind' | 'spr'>[] = []): TPSpot {

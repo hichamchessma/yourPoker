@@ -14,6 +14,10 @@ import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, co
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
+import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptions, judge as mkJudge, play as mkPlay, handGrade as mkGrade, type MMode } from '../src/renderer/src/lib/marrakechSim'
+import locFr from '../src/renderer/src/i18n/locales/fr.json'
+import locEn from '../src/renderer/src/i18n/locales/en.json'
+import locEs from '../src/renderer/src/i18n/locales/es.json'
 import { frontierDistance, borderlineCells, whyFamily, trainerAction } from '../src/renderer/src/lib/borderline'
 import { classifyTurn, sprBucket, turnAction, generateTurnSpot, drawOuts, turnImpact, spotMoney, nextPlan, type SpotKind, type TPSpot } from '../src/renderer/src/lib/turnProjection'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
@@ -963,11 +967,16 @@ console.log('W. Hand Trainer borderline + Turn Projection:')
   t(Math.abs(sprOf('srp') - 17.7) < 0.2 && sprBucket(sprOf('iso')) === 'mid' && Math.abs(sprOf('3bp') - 4.9) < 0.2
     && Math.abs(sprOf('4bp') - 1.7) < 0.2 && sprBucket(sprOf('xr')) === 'mid', 'cash 100 BB : SRP 17.7 (> 8) · iso / 3-bet / check-raise 4–7 · 4-bet 1.7 (≤ 3)')
   for (const f of ['cash', 'mtt'] as const) {
-    const seq: { kind: SpotKind; spr: number }[] = []
-    for (let k = 0; k < 10; k++) seq.push(nextPlan(f, seq))
-    const n = (b: string) => seq.filter(x => sprBucket(x.spr) === b).length
-    t(n('short') >= 3 && n('mid') >= 3 && n('deep') >= 3 && seq.every((x, i) => i === 0 || x.kind !== seq[i - 1].kind),
-      `${f} : 10 spots → SPR ≤ 3 / 4–7 / > 8 équilibrés (${n('short')}/${n('mid')}/${n('deep')}), jamais 2 fois la même structure`)
+    // 200 sessions of 10 spots: every one balanced, never the same structure twice in a row
+    let ok = true, worst = ''
+    for (let r = 0; r < 200 && ok; r++) {
+      const seq: { kind: SpotKind; spr: number }[] = []
+      for (let k = 0; k < 10; k++) seq.push(nextPlan(f, seq))
+      const n = (b: string) => seq.filter(x => sprBucket(x.spr) === b).length
+      ok = n('short') >= 3 && n('mid') >= 3 && n('deep') >= 3 && seq.every((x, i) => i === 0 || x.kind !== seq[i - 1].kind)
+      if (!ok) worst = `${n('short')}/${n('mid')}/${n('deep')} ${seq.map(x => x.kind).join(',')}`
+    }
+    t(ok, `${f} : 200 sessions de 10 spots → SPR ≤ 3 / 4–7 / > 8 équilibrés, jamais 2 fois la même structure${worst ? ' — ' + worst : ''}`)
   }
   let consistent = true
   const recentTP: TPSpot[] = []
@@ -980,6 +989,68 @@ console.log('W. Hand Trainer borderline + Turn Projection:')
     recentTP.push(sp)
   }
   t(consistent, '300 spots générés : Q2 a UNE carte d’agression, Q3 UNE carte stop, et la réponse finale suit les règles')
+}
+
+// ════ X. MARRAKECH TURBO SIM : main complète à embranchements ════
+console.log('X. Marrakech Turbo Sim:')
+{
+  const LOC: unknown[] = [locFr, locEn, locEs]
+  const get = (o: any, k: string) => k.split('.').reduce((x, y) => x?.[y], o)
+  const ids = new Set<string>(), archs = new Set<number>(), whyKeys = new Map<string, Set<string>>()
+  let sane = true, bestOffered = true, grades = true
+  const hit: Record<string, number> = {}
+  for (let k = 0; k < 1500; k++) {
+    const scn = generateMarrakechScenario({ avoidArch: (k % 12) + 1 })
+    ids.add(scn.id); archs.add(scn.arch)
+    for (const mode of ['gto', 'pro'] as MMode[]) {
+      let st = mkStart(scn), n = 0
+      while (!st.over && n++ < 14) {
+        const v = mkJudge(scn, st, mode)
+        if (!mkOptions(scn, st).includes(v.best)) bestOffered = false
+        if (!whyKeys.has(v.why.key)) whyKeys.set(v.why.key, new Set())
+        Object.keys(v.why.p).forEach(x => whyKeys.get(v.why.key)!.add(x))
+        hit[`${scn.arch}:${v.why.key}`] = (hit[`${scn.arch}:${v.why.key}`] ?? 0) + 1
+        // alternate the best line and a random line → every branch gets played
+        const opts = mkOptions(scn, st)
+        st = mkPlay(scn, st, k % 3 === 0 ? opts[(k + n) % opts.length] : v.best, mode)
+        if (st.pot < -1e-6 || st.hero < -1e-6 || st.vill < -1e-6) sane = false
+      }
+      if (!st.over) sane = false
+      else if (st.over.net < -scn.heroStack0 - 1e-6 || st.over.net > scn.villStack0 + 6) sane = false
+      const g = mkGrade(st)
+      if (g.score < 0 || g.score > 100 || st.steps.some(x => x.score < 0 || x.score > 100)) grades = false
+    }
+  }
+  console.log(`   ${ids.size} spots uniques sur 1500 · ${archs.size} archétypes · ${whyKeys.size} explications distinctes`)
+  t(ids.size >= 1000 && archs.size === 12, 'générateur : 1 000+ spots uniques, les 12 archétypes')
+  t(sane, 'chaque main se termine (fold / abattage), pot et tapis jamais négatifs, gain ≤ tapis adverse + pot mort')
+  t(bestOffered, 'le coup optimal fait toujours partie des choix proposés')
+  t(grades, 'notes de 0 à 100 par décision et par main')
+  const placeholders = (str: string) => [...str.matchAll(/\{\{\s*(\w+)/g)].map(m => m[1])
+  const bad: string[] = []
+  for (const [key, prov] of whyKeys) for (const L of LOC) {
+    const str = get(L, key)
+    if (typeof str !== 'string') { bad.push(key); continue }
+    for (const ph of placeholders(str)) if (!prov.has(ph)) bad.push(`${key} {{${ph}}}`)
+  }
+  t(bad.length === 0, `chaque explication existe en FR / EN / ES avec ses variables${bad.length ? ' — ' + [...new Set(bad)].slice(0, 4).join(', ') : ''}`)
+  const seen = (arch: number, key: string) => (hit[`${arch}:${key}`] ?? 0) > 0
+  t(seen(5, 'mk.wXRSemi'), 'archétype 5 : défense BB → check-raise semi-bluff au flop')
+  t(seen(6, 'mk.wCbetDry'), 'archétype 6 : petite c-bet sur flop sec')
+  t(seen(7, 'mk.wValueMax'), 'archétype 7 : value max vs STATION (PRO)')
+  t(seen(9, 'mk.wTurnStop'), 'archétype 9 : la turn complète les tirages → stop bluff')
+  t(seen(10, 'mk.wRiverBlocker') && seen(10, 'mk.wRiverNoBlocker'), 'archétype 10 : 3-barrel avec le bloqueur max, abandon sans')
+  t(seen(12, 'mk.wHeroFold'), 'archétype 12 : hero-fold river vs la relance d’un profil passif')
+  t(seen(11, 'mk.wPre_vsopen_shove'), 'archétype 11 : resteal 3-bet shove à 15–24 BB')
+  // GTO and PRO really judge differently somewhere (profile-blind vs profile-aware)
+  let diverge = 0
+  for (let k = 0; k < 300; k++) {
+    const scn = generateMarrakechScenario({ avoidArch: (k % 12) + 1 })
+    const st = mkStart(scn)
+    if (mkJudge(scn, st, 'gto').best !== mkJudge(scn, st, 'pro').best) diverge++
+  }
+  console.log(`   préflop : GTO ≠ PRO sur ${diverge}/300 spots`)
+  t(diverge >= 20, 'GTO et 🔥 PRO EXPLOIT divergent sur une part réelle des spots')
 }
 
 console.log('\n' + '═'.repeat(52))

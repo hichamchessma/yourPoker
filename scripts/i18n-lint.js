@@ -82,6 +82,12 @@ const DYNAMIC = {
   'equity.v* (verdict)': ['vFold', 'vCall', 'vImplied', 'vRaiseValue', 'vRaiseBluff'].map(x => 'equity.' + x),
   'equity.realEquity*': ['equity.realEquityOuts', 'equity.realEquityPreflop', 'equity.realEquityRiver'],
   'prof.tier*': ['tierDebutant', 'tierApprenti', 'tierRegulier', 'tierGrinder', 'tierRequin'].map(x => 'prof.' + x),
+  'mk.* (Marrakech Turbo Sim: options, events, archetypes, phases, steps, results)': [
+    ...['fold', 'check', 'call', 'limp', 'open', 'iso', 'threeBet', 'shove', 'bet33', 'bet66', 'bet80', 'raise'].map(x => 'mk.o_' + x),
+    ...['limp', 'raiseTo', 'foldsTo', 'fold', 'check', 'call', 'callAllin', 'bet', 'allin'].map(x => 'mk.e_' + x),
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(x => 'mk.a' + x), 'mk.ph1', 'mk.ph2', 'mk.ph3',
+    'mk.stPre', 'mk.stFlop', 'mk.stTurn', 'mk.stRiver', 'mk.rHeroFold', 'mk.rVillFold', 'mk.rWin', 'mk.rLose', 'mk.rSplit',
+  ],
 }
 let dynCount = 0
 for (const [, keys] of Object.entries(DYNAMIC)) for (const k of keys) { dynCount++; if (!keyExists(k)) problems.push(`[MISSING DYNAMIC KEY] ${k}`) }
