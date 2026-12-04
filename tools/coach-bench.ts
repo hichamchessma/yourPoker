@@ -15,7 +15,7 @@ import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
 import { frontierDistance, borderlineCells, whyFamily, trainerAction } from '../src/renderer/src/lib/borderline'
-import { classifyTurn, sprBucket, turnAction, generateTurnSpot } from '../src/renderer/src/lib/turnProjection'
+import { classifyTurn, sprBucket, turnAction, generateTurnSpot, drawOuts, turnImpact } from '../src/renderer/src/lib/turnProjection'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
@@ -936,7 +936,7 @@ console.log('W. Hand Trainer borderline + Turn Projection:')
   const flopA = BD('Js 7d 3c'), heroA = H('KdQc')
   t(classifyTurn(heroA, flopA, C('A', 'h')).cat === 'aggro' && classifyTurn(heroA, flopA, C('A', 'h')).why === 'overcard', 'J♠7♦3♣ : A♥ = carte d’agression (overcard)')
   t(classifyTurn(heroA, flopA, C('2', 'd')).cat === 'neutral', '… 2♦ = brique')
-  t(classifyTurn(heroA, flopA, C('7', 's')).why === 'paired', '… 7♠ = doublette (agression)')
+  t(classifyTurn(heroA, flopA, C('7', 's')).why === 'pairedMid', '… 7♠ = doublette de la carte du milieu')
   const flopB = BD('Th 8h 4c'), heroB = H('AsKd')
   t(classifyTurn(heroB, flopB, C('9', 'h')).cat === 'stop', 'T♥8♥4♣ : 9♥ complète couleur et quinte → STOP')
   t(classifyTurn(heroB, flopB, C('3', 'd')).cat === 'neutral' && classifyTurn(heroB, flopB, C('K', 'c')).cat === 'aggro', '… 3♦ brique, K♣ (tu touches) agression')
@@ -945,12 +945,25 @@ console.log('W. Hand Trainer borderline + Turn Projection:')
   t(turnAction(H('Qd6c'), flopA, C('A', 'h'), 4, 'reg') === 'barrel' && turnAction(H('Qd6c'), flopA, C('A', 'h'), 4, 'station') === 'checkfold', 'overcard : 2-barrel vs REG, mais pas de bluff vs STATION')
   t(turnAction(heroA, flopA, C('A', 'h'), 1.7, 'nit') === 'shove', 'SPR turn ≤ 2 : overbet shove')
   t(turnAction(heroB, flopB, C('9', 'h'), 4, 'reg') === 'checkfold', 'turn STOP sans rien : check / fold')
+  // outs EXACTS : gutshot 4 ≠ OESD 8 ≠ tirage couleur 9
+  const fl567 = BD('5c 6h 7h'), tJ = C('J', 's')
+  t(drawOuts(H('Td9h'), [...fl567, tJ]) === 4, 'T♦9♥ sur 5♣6♥7♥ J♠ : 4 outs (seul le 8) — gutshot, pas 8')
+  t(turnAction(H('Td9h'), fl567, tJ, 1.7, 'station') === 'checkfold', 'gutshot seul vs STATION (SPR 1.7) : check / fold')
+  t(turnImpact({ turnCat: classifyTurn(H('Td9h'), fl567, tJ).cat, answer: 'checkfold' }) === 'blocked', '… et la boîte 3 dit « agression bloquée », pas « 2-barrel »')
+  t(drawOuts(H('9d8c'), [...BD('6s 7h 2c'), C('K', 'd')]) === 8 && turnAction(H('9d8c'), BD('6s 7h 2c'), C('K', 'd'), 1.7, 'station') === 'shove', 'OESD (8 outs) SPR ≤ 2.5 : shove même vs STATION')
+  t(drawOuts(H('KhTh'), [...BD('7h 2h 3c'), C('J', 'c')]) === 9 && turnAction(H('KhTh'), BD('7h 2h 3c'), C('J', 'c'), 1.7, 'station') === 'shove', 'tirage couleur (9 outs) SPR ≤ 2.5 : shove même vs STATION')
+  t(turnAction(H('KhTh'), BD('7h 2h 3c'), C('J', 'c'), 6, 'station') === 'checkfold', '… mais SPR profond vs STATION : pas de semi-bluff')
+  const q75 = BD('Qc 7d 5s'), ak = H('AhKd'), jt = H('JhTc')
+  t(classifyTurn(ak, q75, C('Q', 'h')).why === 'pairedTop' && turnAction(ak, q75, C('Q', 'h'), 4, 'reg') === 'barrel' && turnAction(ak, q75, C('Q', 'h'), 4, 'station') === 'checkfold', 'Q-7-5 → Q (doublette haute) : 2-barrel vs REG, check air vs STATION')
+  t(classifyTurn(ak, q75, C('7', 'h')).why === 'pairedMid' && turnAction(ak, q75, C('7', 'h'), 4, 'reg') === 'barrel' && turnAction(jt, q75, C('7', 'h'), 4, 'reg') === 'checkfold', 'Q-7-5 → 7 (doublette milieu) : barrel avec 2 overcards, sinon abandon')
+  t(classifyTurn(ak, q75, C('5', 'h')).why === 'pairedLow' && turnAction(ak, q75, C('5', 'h'), 4, 'reg') === 'checkfold', 'Q-7-5 → 5 (doublette basse, avantage BB) : plus de bluff sans 8 outs')
   let consistent = true
   for (let k = 0; k < 300; k++) {
     const sp = generateTurnSpot(k % 2 ? 'cash' : 'mtt')
     const cat = (c: any) => classifyTurn(sp.hole, sp.flop, c).cat
     if (sp.q2.filter(c => cat(c) === 'aggro').length !== 1 || sp.q3.filter(c => cat(c) === 'stop').length !== 1
-      || sp.answer !== turnAction(sp.hole, sp.flop, sp.turn, sp.sprTurn, sp.tag)) { consistent = false; break }
+      || sp.answer !== turnAction(sp.hole, sp.flop, sp.turn, sp.sprTurn, sp.tag)
+      || ((turnImpact(sp) === 'aggro' || turnImpact(sp) === 'semi') !== (sp.answer === 'barrel' || sp.answer === 'shove'))) { consistent = false; break }
   }
   t(consistent, '300 spots générés : Q2 a UNE carte d’agression, Q3 UNE carte stop, et la réponse finale suit les règles')
 }

@@ -1599,7 +1599,6 @@
     "actControl": "Check / contrôle",
     "actCheckFold": "Check / fold",
     "whyOvercard": "overcard haute : elle frappe ta range d'agresseur et dévalorise ses paires moyennes (77–TT), qui doivent folder.",
-    "whyPaired": "doublette : rien ne change pour lui, mais tes mises restent crédibles — les profils serrés lâchent leurs paires moyennes.",
     "whyDraw": "elle t’ouvre un gros tirage : fold equity + outs si tu es payé.",
     "whyImprove": "tu touches ta main : tu mises désormais pour la value.",
     "whyCompletes": "elle complète les tirages (couleur / quinte) qu’il a payés au flop : sans toucher, on arrête le bluff.",
@@ -1615,6 +1614,12 @@
     "catAggro": "Agression (2-barrel)",
     "catNeutral": "Brique (équité requise)",
     "catStop": "Stop (check / abandon)",
-    "deckTitle": "Toutes les turns possibles pour ce spot"
+    "deckTitle": "Toutes les turns possibles pour ce spot",
+    "whyPairedTop": "doublette de la carte HAUTE : elle frappe ta range d'agresseur (les Qx sont chez toi) — les profils serrés lâchent leurs paires moyennes, 2-barrel 60–70 %.",
+    "whyPairedMid": "doublette de la carte du MILIEU : neutre — on ne continue qu'avec 8+ outs ou deux overcards, sinon check / contrôle.",
+    "whyPairedLow": "doublette de la carte BASSE : elle favorise la BB (A5s, 65s, 75s, 54s) — plus de bluff pur, seulement value ou 8+ outs.",
+    "impactBlocked": "Agression bloquée par {{tag}} → stop bluff",
+    "impactSemi": "Brique mais {{outs}} outs → semi-bluff",
+    "outsNote": "Tes outs : {{outs}} (~{{eq}} % de toucher à la river) — un gutshot (4) ne suffit pas pour bluffer une station, un OESD (8) / tirage couleur (9) oui à SPR ≤ 2,5."
   }
 }

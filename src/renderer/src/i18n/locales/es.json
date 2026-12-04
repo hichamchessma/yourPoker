@@ -1599,7 +1599,6 @@
     "actControl": "Check / control",
     "actCheckFold": "Check / fold",
     "whyOvercard": "overcard alta: golpea tu rango de agresor y devalúa sus parejas medias (77–TT), que deben foldear.",
-    "whyPaired": "turn doblado: no cambia nada para él, pero tus apuestas siguen creíbles — los perfiles cerrados sueltan sus parejas medias.",
     "whyDraw": "te da un gran proyecto: fold equity + outs si te pagan.",
     "whyImprove": "ligas tu mano: ahora apuestas por valor.",
     "whyCompletes": "completa los proyectos (color / escalera) que pagó en el flop: sin ligar, paramos el farol.",
@@ -1615,6 +1614,12 @@
     "catAggro": "Agresión (2-barrel)",
     "catNeutral": "Ladrillo (equity necesaria)",
     "catStop": "Stop (check / abandonar)",
-    "deckTitle": "Todos los turns posibles para este spot"
+    "deckTitle": "Todos los turns posibles para este spot",
+    "whyPairedTop": "se dobla la carta ALTA: golpea tu rango de agresor (las Xx altas son tuyas) — los perfiles cerrados sueltan sus parejas medias, 2-barrel 60–70 %.",
+    "whyPairedMid": "se dobla la carta del MEDIO: neutra — solo seguimos con 8+ outs o dos overcards; si no, check / control.",
+    "whyPairedLow": "se dobla la carta BAJA: favorece a la BB (A5s, 65s, 75s, 54s) — se acabó el farol puro, solo value u 8+ outs.",
+    "impactBlocked": "Agresión bloqueada por {{tag}} → stop farol",
+    "impactSemi": "Ladrillo pero {{outs}} outs → semi-farol",
+    "outsNote": "Tus outs: {{outs}} (~{{eq}} % de ligar en el river) — un gutshot (4) no basta para farolear a una station, un OESD (8) / proyecto de color (9) sí con SPR ≤ 2,5."
   }
 }

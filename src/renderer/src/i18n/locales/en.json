@@ -1599,7 +1599,6 @@
     "actControl": "Check / control",
     "actCheckFold": "Check / fold",
     "whyOvercard": "high overcard: it hits your aggressor range and devalues his middle pairs (77–TT), which must fold.",
-    "whyPaired": "paired turn: nothing changes for him, but your bets stay credible — tight profiles let go of middle pairs.",
     "whyDraw": "it gives you a big draw: fold equity + outs when called.",
     "whyImprove": "you hit your hand: you now bet for value.",
     "whyCompletes": "it completes the draws (flush / straight) he called on the flop: without hitting, stop the bluff.",
@@ -1615,6 +1614,12 @@
     "catAggro": "Aggression (2-barrel)",
     "catNeutral": "Brick (equity needed)",
     "catStop": "Stop (check / give up)",
-    "deckTitle": "Every possible turn for this spot"
+    "deckTitle": "Every possible turn for this spot",
+    "whyPairedTop": "the TOP card pairs: it hits your aggressor range (the big Xx are yours) — tight profiles let go of middle pairs, 2-barrel 60–70%.",
+    "whyPairedMid": "the MIDDLE card pairs: neutral — keep going only with 8+ outs or two overcards, otherwise check / control.",
+    "whyPairedLow": "the BOTTOM card pairs: it favours the BB (A5s, 65s, 75s, 54s) — no more pure bluffs, only value or 8+ outs.",
+    "impactBlocked": "Aggression blocked by {{tag}} → stop bluffing",
+    "impactSemi": "Brick but {{outs}} outs → semi-bluff",
+    "outsNote": "Your outs: {{outs}} (~{{eq}}% to hit on the river) — a gutshot (4) is not enough to bluff a station, an OESD (8) / flush draw (9) is at SPR ≤ 2.5."
   }
 }

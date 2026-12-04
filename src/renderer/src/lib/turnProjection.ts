@@ -12,7 +12,7 @@ import { hasStrongDraw } from './rangeEstimator'
 import { bestHandScore } from './pokerEngine'
 
 export type TurnCat = 'aggro' | 'neutral' | 'stop'
-export type TurnWhy = 'overcard' | 'paired' | 'draw' | 'improve' | 'completes' | 'brick'
+export type TurnWhy = 'overcard' | 'pairedTop' | 'pairedMid' | 'pairedLow' | 'draw' | 'improve' | 'completes' | 'brick'
 export type TPAction = 'barrel' | 'shove' | 'control' | 'checkfold'
 export type SprBucket = 'short' | 'mid' | 'deep'
 export type TPTag = 'nit' | 'reg' | 'station'
@@ -28,6 +28,22 @@ function maxInWindow(cs: Card[]): number {
   for (let lo = 1; lo <= 10; lo++) best = Math.max(best, w.filter(x => x >= lo && x < lo + 5).length)
   return best
 }
+/** EXACT draw outs on the turn: the river cards that give the hero a straight / flush he
+ *  doesn't have yet (a card that only plays the board — board straight / flush — isn't an out).
+ *  5-6-7 + T-9 → 4 (only the 8: a gutshot), OESD → 8, flush draw → 9. */
+export function drawOuts(hole: Card[], board4: Card[]): number {
+  if (bestHandScore([...hole, ...board4]).cat >= 4) return 0
+  const dead = [...hole, ...board4]
+  let outs = 0
+  for (const s of SUITS) for (const r of RANKS) {
+    const c = { rank: r, suit: s } as Card
+    if (dead.some(d => same(d, c))) continue
+    const cat = bestHandScore([...hole, ...board4, c]).cat
+    if (cat >= 4 && cat > bestHandScore([...board4, c]).cat) outs++
+  }
+  return outs
+}
+
 const ownPair = (hole: Card[], board: Card[]) => hole[0].rank === hole[1].rank || hole.some(h => board.some(b => b.rank === h.rank))
 
 /** What a turn card does to the hero's c-bet bluff on this flop. */
@@ -39,7 +55,13 @@ export function classifyTurn(hole: Card[], flop: Card[], turn: Card): { cat: Tur
   if ((flushIn || straightIn) && heroCat < 4) return { cat: 'stop', why: 'completes' }
   if (heroCat >= 4 || hole.some(h => h.rank === turn.rank)) return { cat: 'aggro', why: 'improve' }
   if (RV[turn.rank] >= 11 && RV[turn.rank] > Math.max(...flop.map(c => RV[c.rank]))) return { cat: 'aggro', why: 'overcard' }
-  if (flop.some(c => c.rank === turn.rank)) return { cat: 'aggro', why: 'paired' }
+  // paired turn: TOP card = the PFR's card (keep firing) · MIDDLE = equity needed · BOTTOM = the BB's
+  // card (A5s / 65s / 75s / 54s) → no more pure bluffs
+  const fv = [...new Set(flop.map(c => RV[c.rank]))].sort((a, b) => b - a)
+  if (flop.some(c => c.rank === turn.rank)) {
+    const v = RV[turn.rank]
+    return v === fv[0] ? { cat: 'aggro', why: 'pairedTop' } : v === fv[fv.length - 1] ? { cat: 'neutral', why: 'pairedLow' } : { cat: 'neutral', why: 'pairedMid' }
+  }
   if (hasStrongDraw(hole, board4) && !hasStrongDraw(hole, flop)) return { cat: 'aggro', why: 'draw' }
   return { cat: 'neutral', why: 'brick' }
 }
@@ -62,14 +84,32 @@ export const sprBucket = (spr: number): SprBucket => spr <= 3.5 ? 'short' : spr 
 export function turnAction(hole: Card[], flop: Card[], turn: Card, sprTurn: number, tag: TPTag): TPAction {
   const { cat, why } = classifyTurn(hole, flop, turn)
   const board4 = [...flop, turn]
-  const draw = hasStrongDraw(hole, board4)
+  const outs = drawOuts(hole, board4)
+  const bigDraw = outs >= 8                                     // OESD / flush draw — a gutshot (4) is NOT one
   const pair = ownPair(hole, board4)
-  const value = why === 'improve'
   const fire = sprTurn <= 2 ? 'shove' : 'barrel'
-  if (cat === 'stop') return pair ? 'control' : 'checkfold'
-  if (cat === 'aggro') return tag === 'station' && !value && !draw ? 'checkfold' : fire   // no pure bluff vs a station
-  if (draw && tag !== 'station') return fire                                              // brick: barrel only with equity
-  return pair ? 'control' : 'checkfold'
+  const giveUp = pair ? 'control' : 'checkfold'
+  const twoOvers = hole.every(h => RV[h.rank] > Math.max(...flop.map(c => RV[c.rank])))
+  if (cat === 'stop') return giveUp
+  if (why === 'improve') return fire                                                    // value
+  // 8+ outs: the semi-bluff stays profitable — even vs a STATION once the SPR is ≤ 2.5 (no fold
+  // equity needed: ~32 % + the pot already in)
+  if (bigDraw && (tag !== 'station' || sprTurn <= 2.5)) return fire
+  if (tag === 'station') return giveUp                                                  // no bluff (gutshot ~9 %) vs a station
+  if (why === 'overcard' || why === 'pairedTop') return fire
+  if (why === 'pairedMid') return twoOvers ? fire : giveUp
+  if (why === 'draw' && hasStrongDraw(hole, board4)) return fire
+  return giveUp
+}
+
+/** Box 3 of the decision map: the turn's impact IN CONTEXT — an aggression card the profile
+ *  blocks (overcard vs a STATION) reads "stop bluff", a brick with 8+ outs reads "semi-bluff",
+ *  so it can never contradict the final action. */
+export function turnImpact(s: Pick<TPSpot, 'turnCat' | 'answer'>): 'aggro' | 'blocked' | 'semi' | 'neutral' | 'stop' {
+  const fires = s.answer === 'barrel' || s.answer === 'shove'
+  if (s.turnCat === 'aggro') return fires ? 'aggro' : 'blocked'
+  if (s.turnCat === 'neutral') return fires ? 'semi' : 'neutral'
+  return 'stop'
 }
 
 export interface TPSpot {
@@ -80,6 +120,7 @@ export interface TPSpot {
   cbetBB: number; potTurnBB: number; stackTurnBB: number; sprTurn: number
   q2: Card[]; q3: Card[]          // 3 turn candidates each (one aggro / one stop)
   turn: Card; turnCat: TurnCat; turnWhy: TurnWhy
+  outs: number                    // exact draw outs after the turn (4 = gutshot, 8 = OESD, 9 = flush draw)
   tag: TPTag
   answer: TPAction
 }
@@ -115,6 +156,7 @@ export function generateTurnSpot(format: 'cash' | 'mtt', rnd: () => number = Mat
     return {
       format, stackBB, hole, flop, potFlopBB, spr: (stackBB - 2.5) / potFlopBB,
       cbetBB, potTurnBB, stackTurnBB, sprTurn, q2, q3, turn, turnCat: cat, turnWhy: why, tag,
+      outs: drawOuts(hole, [...flop, turn]),
       answer: turnAction(hole, flop, turn, sprTurn, tag),
     }
   }

@@ -5,7 +5,7 @@ import { ChevronLeft, Play, ArrowRight } from 'lucide-react'
 import { PlayingCard } from './tableVisuals'
 import DecisionMap from './DecisionMap'
 import type { Card } from '../lib/postflopAdvisor'
-import { generateTurnSpot, deckCategories, classifyTurn, sprBucket, type TPSpot, type SprBucket, type TPAction, type TurnCat, type TurnWhy } from '../lib/turnProjection'
+import { generateTurnSpot, deckCategories, classifyTurn, sprBucket, turnImpact, type TPSpot, type SprBucket, type TPAction, type TurnCat, type TurnWhy } from '../lib/turnProjection'
 
 // "TURN PROJECTION & SPR" — plan the hand beyond the flop: read the SPR and the street plan,
 // spot the turn cards that keep the aggression going and the ones that must stop the
@@ -13,9 +13,10 @@ import { generateTurnSpot, deckCategories, classifyTurn, sprBucket, type TPSpot,
 const ACCENT = '#a78bfa'
 const SPR_KEY: Record<SprBucket, string> = { short: 'tp.sprShort', mid: 'tp.sprMid', deep: 'tp.sprDeep' }
 const ACT_KEY: Record<TPAction, string> = { barrel: 'tp.actBarrel', shove: 'tp.actShove', control: 'tp.actControl', checkfold: 'tp.actCheckFold' }
-const WHY_KEY: Record<TurnWhy, string> = { overcard: 'tp.whyOvercard', paired: 'tp.whyPaired', draw: 'tp.whyDraw', improve: 'tp.whyImprove', completes: 'tp.whyCompletes', brick: 'tp.whyBrick' }
+const WHY_KEY: Record<TurnWhy, string> = { overcard: 'tp.whyOvercard', pairedTop: 'tp.whyPairedTop', pairedMid: 'tp.whyPairedMid', pairedLow: 'tp.whyPairedLow', draw: 'tp.whyDraw', improve: 'tp.whyImprove', completes: 'tp.whyCompletes', brick: 'tp.whyBrick' }
 const CAT_COLOR: Record<TurnCat, string> = { aggro: '#22c55e', neutral: '#eab308', stop: '#ef4444' }
 const CAT_KEY: Record<TurnCat, string> = { aggro: 'tp.catAggro', neutral: 'tp.catNeutral', stop: 'tp.catStop' }
+const IMPACT_KEY = { aggro: 'tp.catAggro', blocked: 'tp.impactBlocked', semi: 'tp.impactSemi', neutral: 'tp.catNeutral', stop: 'tp.catStop' } as const
 const TAG_KEY = { nit: 'exploit.tag_nit', reg: 'exploit.tag_reg', station: 'exploit.tag_station' } as const
 const STEP_KEY: Record<number, string> = { 1: 'tp.stepTitle1', 2: 'tp.stepTitle2', 3: 'tp.stepTitle3', 4: 'tp.stepTitle4' }
 const same = (a: Card, b: Card) => a.rank === b.rank && a.suit === b.suit
@@ -118,6 +119,8 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
     const sizeTxt = s.answer === 'barrel' ? t('tp.sizeBarrel', { bb: fmt(s.potTurnBB * 0.7) })
       : s.answer === 'shove' ? t('tp.sizeShove', { bb: fmt(s.stackTurnBB) }) : t('tp.sizeCheck')
     const deck = deckCategories(s.hole, s.flop)
+    const impact = turnImpact(s)
+    const outsTxt = s.outs > 0 ? ' ' + t('tp.outsNote', { outs: s.outs, eq: Math.round(s.outs / 46 * 100) }) : ''
     body = (
       <>
         <p className="text-[13px] text-white/85 font-semibold mb-3">{t('tp.q4', { card: s.turn.rank + s.turn.suit, spr: fmt(s.sprTurn), tag: tagTxt })}</p>
@@ -137,11 +140,11 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
         </div>
         {answered && (
           <>
-            <p className="mt-3 text-[12px] text-white/80 leading-relaxed">{t('tp.a4', { card: s.turn.rank + s.turn.suit, why: t(WHY_KEY[s.turnWhy]), tag: tagTxt, act: t(ACT_KEY[s.answer]) })}</p>
+            <p className="mt-3 text-[12px] text-white/80 leading-relaxed">{t('tp.a4', { card: s.turn.rank + s.turn.suit, why: t(WHY_KEY[s.turnWhy]), tag: tagTxt, act: t(ACT_KEY[s.answer]) })}{outsTxt}</p>
             <DecisionMap accent={ACCENT} nodes={[
               { title: t('tp.mapSpr'), value: t('tp.mapSprV', { spr: fmt(s.spr), stack: fmt(s.stackBB) }), tone: 'neutral' },
               { title: t('tp.mapPlan'), value: t(SPR_KEY[bucket]), tone: 'gold' },
-              { title: t('tp.mapTurn'), value: `${s.turn.rank}${s.turn.suit} · ${t(CAT_KEY[s.turnCat])}`, tone: s.turnCat === 'aggro' ? 'good' : s.turnCat === 'stop' ? 'bad' : 'warn' },
+              { title: t('tp.mapTurn'), value: `${s.turn.rank}${s.turn.suit} · ${t(IMPACT_KEY[impact], { tag: tagTxt, outs: s.outs })}`, tone: impact === 'aggro' || impact === 'semi' ? 'good' : impact === 'neutral' ? 'warn' : 'bad' },
               { title: t('tp.mapSize'), value: `${t(ACT_KEY[s.answer])} — ${sizeTxt}`, tone: s.answer === 'checkfold' ? 'bad' : s.answer === 'control' ? 'warn' : 'good' },
             ]} />
             {/* Every live turn card for this spot: 🟢 aggression · 🟡 brick · 🔴 stop */}
