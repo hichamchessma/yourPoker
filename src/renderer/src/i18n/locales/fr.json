@@ -1558,7 +1558,8 @@
     "whyBbDefend": "Défense de BB élargie : on ferme l'action avec une très bonne cote face à un open standard — les paires, les assortis et les broadways jouent bien contre une range d'ouverture large.",
     "rngBbDefend": "PRO EXPLOIT — défense de BB élargie",
     "whyIpDefend": "Défense en position élargie : en profondeur, les mains qui touchent fort (paires, assortis connectés) gagnent des gros pots contre des joueurs qui ne lâchent pas leur paire.",
-    "rngIpDefend": "PRO EXPLOIT — défense large en position"
+    "rngIpDefend": "PRO EXPLOIT — défense large en position",
+    "turnDrawStation": "Tirage vs station à SPR {{spr}} : elle ne folde pas, et le tapis derrière est trop gros pour que les outs paient le semi-bluff — check, on réalise l'équité."
   },
   "dmap": {
     "title": "Decision map",
@@ -1569,7 +1570,7 @@
   },
   "tp": {
     "title": "Turn Projection & SPR",
-    "intro": "Tu ouvres le BTN, la BB paie, tu c-bets le flop en bluff / semi-bluff et elle paie. Lis le SPR, anticipe les cartes turn, puis joue la vraie turn.",
+    "intro": "Lis le SPR, planifie 2 ou 3 streets sur des spots SRP, Iso, 3-Bet, 4-Bet et Check-Raise, et maîtrise les cartes turn et river.",
     "cash": "Cash 100 BB",
     "mtt": "MTT (20–60 BB)",
     "start": "Commencer",
@@ -1578,7 +1579,6 @@
     "you": "Toi",
     "pot": "Pot",
     "stack": "Tapis",
-    "story": "BTN open 2,5 BB · BB paie · flop",
     "next": "Continuer",
     "nextSpot": "Spot suivant",
     "stepTitle1": "1 · SPR & plan de mises",
@@ -1590,8 +1590,8 @@
     "sprMid": "SPR 4–7 → plan 3 streets géométrique (flop 33 % → turn 65 % → river all-in)",
     "sprDeep": "SPR > 8 → profond (contrôle du pot ou overbets polarisés)",
     "a1": "SPR = tapis effectif / pot = {{stack}} / {{pot}} ≈ {{spr}} → {{plan}}.",
-    "q2": "Tu c-bets {{cbet}} BB et elle paie. Laquelle de ces turns est la carte idéale pour un 2e barrel cher (65–75 %) ?",
-    "q3": "Toujours après ta c-bet payée : laquelle de ces turns doit STOPPER ton bluff ?",
+    "q2": "Ta mise flop de {{cbet}} BB est payée. Laquelle de ces turns est la carte idéale pour un 2e barrel cher (65–75 %) ?",
+    "q3": "Toujours après ta mise flop payée : laquelle de ces turns doit STOPPER ton bluff ?",
     "q4": "La turn tombe : {{card}}. SPR restant ≈ {{spr}}, adversaire {{tag}}. Ton action ?",
     "a4": "{{card}} : {{why}} Face à un {{tag}} → {{act}}.",
     "actBarrel": "2-barrel 70 %",
@@ -1617,9 +1617,14 @@
     "deckTitle": "Toutes les turns possibles pour ce spot",
     "whyPairedTop": "doublette de la carte HAUTE : elle frappe ta range d'agresseur (les Qx sont chez toi) — les profils serrés lâchent leurs paires moyennes, 2-barrel 60–70 %.",
     "whyPairedMid": "doublette de la carte du MILIEU : neutre — on ne continue qu'avec 8+ outs ou deux overcards, sinon check / contrôle.",
-    "whyPairedLow": "doublette de la carte BASSE : elle favorise la BB (A5s, 65s, 75s, 54s) — plus de bluff pur, seulement value ou 8+ outs.",
+    "whyPairedLow": "doublette de la carte BASSE : elle favorise la range qui a payé (A5s, 65s, 75s, 54s, K5s — souvent un brelan) — plus de bluff pur (< 6 outs), seulement value ou 8+ outs.",
     "impactBlocked": "Agression bloquée par {{tag}} → stop bluff",
     "impactSemi": "Brique mais {{outs}} outs → semi-bluff",
-    "outsNote": "Tes outs : {{outs}} (~{{eq}} % de toucher à la river) — un gutshot (4) ne suffit pas pour bluffer une station, un OESD (8) / tirage couleur (9) oui à SPR ≤ 2,5."
+    "outsNote": "Tes outs : {{outs}} (~{{eq}} % de toucher à la river) — un gutshot (4) ne suffit pas pour bluffer une station, un OESD (8) / tirage couleur (9) oui à SPR ≤ 2,5.",
+    "story_srp": "SRP · BTN open {{r1}} BB · BB paie · tu c-bets {{cbet}} BB, payé",
+    "story_iso": "Iso · 2 limpers · tu iso {{r1}} BB au BTN · 1 call · tu c-bets {{cbet}} BB, payé",
+    "story_3bp": "Pot 3-bet · CO open {{r1}} BB · tu 3-bets {{r2}} BB au BTN · CO paie · tu c-bets {{cbet}} BB, payé",
+    "story_4bp": "Pot 4-bet · BTN open {{r1}} BB · SB 3-bet {{r2}} BB · tu 4-bets {{r3}} BB · SB paie · tu c-bets {{cbet}} BB, payé",
+    "story_xr": "Défense BB · CO open {{r1}} BB · tu paies · CO c-bet {{bet}} BB · tu check-raises {{cbet}} BB, payé"
   }
 }

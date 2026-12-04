@@ -112,12 +112,21 @@ export function turnImpact(s: Pick<TPSpot, 'turnCat' | 'answer'>): 'aggro' | 'bl
   return 'stop'
 }
 
+/** The 5 preflop structures (and so the SPRs) the trainer rotates through. */
+export type SpotKind = 'srp' | 'iso' | '3bp' | '4bp' | 'xr'
+
 export interface TPSpot {
   format: 'cash' | 'mtt'
+  kind: SpotKind
+  heroPos: string; villainPos: string
   stackBB: number                 // starting stacks (effective)
+  investBB: number                // hero's preflop investment (open / iso / 3-bet / 4-bet / BB call)
+  raiseBB: number[]               // the preflop sizes quoted in the story
   hole: [Card, Card]; flop: Card[]
-  potFlopBB: number; spr: number  // flop, before the c-bet
-  cbetBB: number; potTurnBB: number; stackTurnBB: number; sprTurn: number
+  potFlopBB: number               // pot when the flop is dealt
+  planPotBB: number; planStackBB: number; spr: number   // what step 1 reads (the flop — after the check-raise for 'xr')
+  cbetBB: number                  // hero's flop bet that got called (c-bet ~33 %, or the check-raise)
+  potTurnBB: number; stackTurnBB: number; sprTurn: number
   q2: Card[]; q3: Card[]          // 3 turn candidates each (one aggro / one stop)
   turn: Card; turnCat: TurnCat; turnWhy: TurnWhy
   outs: number                    // exact draw outs after the turn (4 = gutshot, 8 = OESD, 9 = flush draw)
@@ -129,22 +138,63 @@ const r1 = (x: number) => Math.round(x * 10) / 10
 const pick = <T,>(a: T[], rnd: () => number): T => a[Math.floor(rnd() * a.length)]
 const shuffle = <T,>(a: T[], rnd: () => number): T[] => a.map(x => [rnd(), x] as const).sort((p, q) => p[0] - q[0]).map(p => p[1])
 
-export function generateTurnSpot(format: 'cash' | 'mtt', rnd: () => number = Math.random): TPSpot {
-  const stackBB = format === 'cash' ? 100 : pick([20, 30, 40, 55], rnd)
-  for (let tries = 0; tries < 400; tries++) {
+type Money = Pick<TPSpot, 'kind' | 'heroPos' | 'villainPos' | 'stackBB' | 'investBB' | 'raiseBB' | 'potFlopBB' | 'planPotBB' | 'planStackBB' | 'spr' | 'cbetBB' | 'potTurnBB' | 'stackTurnBB' | 'sprTurn'>
+
+/** Pot / stacks / SPR of a structure at a given effective stack.
+ *  Cash 100 BB: SRP 17.7 · iso 7.0 · 3-bet pot 4.9 · 4-bet pot 1.7 · BB check-raise 3.7. */
+export function spotMoney(kind: SpotKind, stackBB: number): Money {
+  const deep = stackBB >= 80
+  let heroPos = 'BTN', villainPos = 'BB', investBB = 2.5, potFlopBB = 5.5, raiseBB = [2.5]
+  if (kind === 'iso') { heroPos = 'BTN'; villainPos = 'MP'; investBB = 5.5; potFlopBB = 5.5 + 5.5 + 1 + 1.5; raiseBB = [5.5] }   // 2 limpers, 1 calls
+  if (kind === '3bp') { villainPos = 'CO'; investBB = 8.5; potFlopBB = 8.5 + 8.5 + 1.5; raiseBB = [2.5, 8.5] }
+  if (kind === '4bp') {                                                                     // BTN open · SB 3-bet · hero 4-bet · call
+    villainPos = 'SB'; raiseBB = deep ? [2.5, 9, 22] : [2.2, 7, 17]
+    investBB = raiseBB[2]; potFlopBB = 2 * investBB + 1
+  }
+  if (kind === 'xr') { heroPos = 'BB'; villainPos = 'CO'; investBB = 2.5; potFlopBB = 5.5; raiseBB = [2.5] }
+  // flop: hero c-bets ~33 % and gets called — or, from the BB, check-raises a ½-pot c-bet to ×3.4
+  const cbetBB = kind === 'xr' ? r1(potFlopBB * 0.5 * 3.4) : r1(potFlopBB * 0.33)
+  const potTurnBB = r1(potFlopBB + 2 * cbetBB), stackTurnBB = r1(stackBB - investBB - cbetBB)
+  const sprTurn = stackTurnBB / potTurnBB
+  const planPotBB = kind === 'xr' ? potTurnBB : potFlopBB
+  const planStackBB = kind === 'xr' ? stackTurnBB : r1(stackBB - investBB)
+  return { kind, heroPos, villainPos, stackBB, investBB, raiseBB, potFlopBB, planPotBB, planStackBB, spr: planStackBB / planPotBB, cbetBB, potTurnBB, stackTurnBB, sprTurn }
+}
+
+const STACKS: Record<'cash' | 'mtt', Record<SpotKind, number[]>> = {
+  cash: { srp: [100], iso: [100], '3bp': [100], '4bp': [100], xr: [100] },
+  mtt: { srp: [20, 25, 30, 40, 50, 60], iso: [40, 50, 60], '3bp': [40, 50, 60], '4bp': [50, 60], xr: [30, 40, 60] },
+}
+
+/** Next structure: the SPR bucket cycles (never one of the last two → 10 spots ≈ 4/3/3 of
+ *  SPR ≤ 3 · 4–7 · > 8) and the structure never repeats twice in a row. */
+export function nextPlan(format: 'cash' | 'mtt', recent: Pick<TPSpot, 'kind' | 'spr'>[], rnd: () => number = Math.random): Money {
+  const all = (Object.keys(STACKS[format]) as SpotKind[]).flatMap(k => STACKS[format][k].map(st => spotMoney(k, st)))
+  const last2 = recent.slice(-2).map(r => sprBucket(r.spr))
+  const lastKind = recent.length ? recent[recent.length - 1].kind : undefined
+  const buckets = (['short', 'mid', 'deep'] as SprBucket[]).filter(b => !last2.includes(b) && all.some(m => sprBucket(m.spr) === b))
+  const bucket = pick(buckets.length ? buckets : ['short', 'mid', 'deep'] as SprBucket[], rnd)
+  const inB = all.filter(m => sprBucket(m.spr) === bucket)
+  const fresh = inB.filter(m => m.kind !== lastKind)
+  return pick(fresh.length ? fresh : inB, rnd)
+}
+
+export function generateTurnSpot(format: 'cash' | 'mtt', rnd: () => number = Math.random, recent: Pick<TPSpot, 'kind' | 'spr'>[] = []): TPSpot {
+  const money = nextPlan(format, recent, rnd)
+  for (let tries = 0; tries < 600; tries++) {
     const deck = SUITS.flatMap(s => RANKS.map(r => ({ rank: r, suit: s } as Card)))
     const take = () => deck.splice(Math.floor(rnd() * deck.length), 1)[0]
     const hole: [Card, Card] = [take(), take()]
     const flop = [take(), take(), take()]
-    // a bluff / semi-bluff c-bet: no made hand on the flop, at least one big card in hand
+    // a bluff / semi-bluff: no made hand on the flop, at least one big card in hand —
+    // two broadways (or a suited ace) in the 3-bet / 4-bet pots
     if (ownPair(hole, flop) || bestHandScore([...hole, ...flop]).cat >= 1 || Math.max(RV[hole[0].rank], RV[hole[1].rank]) < 10) continue
+    if ((money.kind === '3bp' || money.kind === '4bp') && Math.min(RV[hole[0].rank], RV[hole[1].rank]) < 10
+      && !(hole.some(h => h.rank === 'A') && hole[0].suit === hole[1].suit)) continue
     const cats = deckCategories(hole, flop)
     const by = (c: TurnCat) => cats.filter(x => x.cat === c).map(x => x.card)
     const aggro = by('aggro'), neutral = by('neutral'), stop = by('stop')
     if (!aggro.length || !stop.length || neutral.length < 2) continue
-    const potFlopBB = 5.5, cbetBB = r1(potFlopBB * 0.33)
-    const potTurnBB = r1(potFlopBB + 2 * cbetBB), stackTurnBB = r1(stackBB - 2.5 - cbetBB)
-    const sprTurn = stackTurnBB / potTurnBB
     // Q2 shows a real BLUFF continuation card (overcard / paired / new draw) when there is one
     const bluffAggro = cats.filter(x => x.cat === 'aggro' && x.why !== 'improve').map(x => x.card)
     const q2 = shuffle([pick(bluffAggro.length ? bluffAggro : aggro, rnd), ...shuffle([...neutral, ...stop], rnd).slice(0, 2)], rnd)
@@ -154,10 +204,9 @@ export function generateTurnSpot(format: 'cash' | 'mtt', rnd: () => number = Mat
     const { cat, why } = classifyTurn(hole, flop, turn)
     const tag = pick<TPTag>(['nit', 'reg', 'station'], rnd)
     return {
-      format, stackBB, hole, flop, potFlopBB, spr: (stackBB - 2.5) / potFlopBB,
-      cbetBB, potTurnBB, stackTurnBB, sprTurn, q2, q3, turn, turnCat: cat, turnWhy: why, tag,
+      format, ...money, hole, flop, q2, q3, turn, turnCat: cat, turnWhy: why, tag,
       outs: drawOuts(hole, [...flop, turn]),
-      answer: turnAction(hole, flop, turn, sprTurn, tag),
+      answer: turnAction(hole, flop, turn, money.sprTurn, tag),
     }
   }
   throw new Error('generateTurnSpot: no spot')

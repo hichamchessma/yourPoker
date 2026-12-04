@@ -5,7 +5,7 @@ import { ChevronLeft, Play, ArrowRight } from 'lucide-react'
 import { PlayingCard } from './tableVisuals'
 import DecisionMap from './DecisionMap'
 import type { Card } from '../lib/postflopAdvisor'
-import { generateTurnSpot, deckCategories, classifyTurn, sprBucket, turnImpact, type TPSpot, type SprBucket, type TPAction, type TurnCat, type TurnWhy } from '../lib/turnProjection'
+import { generateTurnSpot, deckCategories, classifyTurn, sprBucket, turnImpact, type TPSpot, type SpotKind, type SprBucket, type TPAction, type TurnCat, type TurnWhy } from '../lib/turnProjection'
 
 // "TURN PROJECTION & SPR" — plan the hand beyond the flop: read the SPR and the street plan,
 // spot the turn cards that keep the aggression going and the ones that must stop the
@@ -17,6 +17,7 @@ const WHY_KEY: Record<TurnWhy, string> = { overcard: 'tp.whyOvercard', pairedTop
 const CAT_COLOR: Record<TurnCat, string> = { aggro: '#22c55e', neutral: '#eab308', stop: '#ef4444' }
 const CAT_KEY: Record<TurnCat, string> = { aggro: 'tp.catAggro', neutral: 'tp.catNeutral', stop: 'tp.catStop' }
 const IMPACT_KEY = { aggro: 'tp.catAggro', blocked: 'tp.impactBlocked', semi: 'tp.impactSemi', neutral: 'tp.catNeutral', stop: 'tp.catStop' } as const
+const STORY_KEY: Record<SpotKind, string> = { srp: 'tp.story_srp', iso: 'tp.story_iso', '3bp': 'tp.story_3bp', '4bp': 'tp.story_4bp', xr: 'tp.story_xr' }
 const TAG_KEY = { nit: 'exploit.tag_nit', reg: 'exploit.tag_reg', station: 'exploit.tag_station' } as const
 const STEP_KEY: Record<number, string> = { 1: 'tp.stepTitle1', 2: 'tp.stepTitle2', 3: 'tp.stepTitle3', 4: 'tp.stepTitle4' }
 const same = (a: Card, b: Card) => a.rank === b.rank && a.suit === b.suit
@@ -28,8 +29,12 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
   const [step, setStep] = useState(1)
   const [ans, setAns] = useState<Record<number, string>>({})
   const [score, setScore] = useState({ ok: 0, total: 0, spots: 0 })
+  const [recent, setRecent] = useState<TPSpot[]>([])   // feeds the SPR / structure rotation
 
-  const start = () => { setSpot(generateTurnSpot(format)); setStep(1); setAns({}) }
+  const start = () => {
+    const sp = generateTurnSpot(format, Math.random, recent)
+    setRecent(r => [...r.slice(-4), sp]); setSpot(sp); setStep(1); setAns({})
+  }
   if (!spot) {
     return (
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md mt-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-6">
@@ -63,9 +68,9 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
   }
   const nextStep = () => { if (step < 4) setStep(step + 1); else { setScore(sc => ({ ...sc, spots: sc.spots + 1 })); start() } }
   const showTurn = step === 4
-  const afterCbet = step >= 2          // from step 2 on, the c-bet has been called
-  const pot = afterCbet ? s.potTurnBB : s.potFlopBB
-  const stack = afterCbet ? s.stackTurnBB : s.stackBB - 2.5
+  const afterCbet = step >= 2          // from step 2 on, the flop bet has been called
+  const pot = afterCbet ? s.potTurnBB : s.planPotBB
+  const stack = afterCbet ? s.stackTurnBB : s.planStackBB
   const fmt = (x: number) => `${Math.round(x * 10) / 10}`
   const tagTxt = t(TAG_KEY[s.tag])
   const ok = answered && ans[step] === correct[step]
@@ -101,7 +106,7 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
             )
           })}
         </div>
-        {answered && <p className="mt-3 text-[12px] text-white/80 leading-relaxed">{t('tp.a1', { stack: fmt(s.stackBB - 2.5), pot: fmt(s.potFlopBB), spr: fmt(s.spr), plan: t(SPR_KEY[bucket]) })}</p>}
+        {answered && <p className="mt-3 text-[12px] text-white/80 leading-relaxed">{t('tp.a1', { stack: fmt(s.planStackBB), pot: fmt(s.planPotBB), spr: fmt(s.spr), plan: t(SPR_KEY[bucket]) })}</p>}
       </>
     )
   } else if (step === 2 || step === 3) {
@@ -190,7 +195,7 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,330px)_1fr] gap-4 items-start">
         {/* the spot */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <p className="text-[10px] uppercase tracking-widest text-white/45 mb-2">{t('tp.story', { cbet: fmt(s.cbetBB) })}</p>
+          <p className="text-[10px] uppercase tracking-widest text-white/45 mb-2">{t(STORY_KEY[s.kind], { r1: fmt(s.raiseBB[0]), r2: fmt(s.raiseBB[1] ?? 0), r3: fmt(s.raiseBB[2] ?? 0), cbet: fmt(s.cbetBB), bet: fmt(s.cbetBB / 3.4) })}</p>
           <div className="flex gap-1.5 justify-center mb-3">
             {s.flop.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={48} h={68} />)}
             {showTurn
@@ -198,14 +203,14 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
               : <div className="w-[48px] h-[68px] rounded-md border border-dashed border-white/20 flex items-center justify-center text-white/25 text-[10px]">?</div>}
           </div>
           <div className="flex items-center justify-center gap-2 mb-3">
-            <span className="text-[10px] uppercase tracking-widest text-white/40">{t('tp.you')}</span>
+            <span className="text-[10px] uppercase tracking-widest text-white/40">{t('tp.you')} · {s.heroPos}</span>
             {s.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={42} h={60} />)}
           </div>
           <div className="grid grid-cols-2 gap-1.5 text-[11px]">
             <div className="rounded-lg bg-black/30 px-2 py-1.5"><span className="text-white/40">{t('tp.pot')}</span> <b className="text-[#f5c542] font-mono">{fmt(pot)} BB</b></div>
             <div className="rounded-lg bg-black/30 px-2 py-1.5"><span className="text-white/40">{t('tp.stack')}</span> <b className="text-white font-mono">{fmt(stack)} BB</b></div>
             <div className="rounded-lg bg-black/30 px-2 py-1.5"><span className="text-white/40">SPR</span> <b className="text-white font-mono">{step === 1 && !answered ? '?' : fmt(afterCbet ? s.sprTurn : s.spr)}</b></div>
-            <div className="rounded-lg bg-black/30 px-2 py-1.5"><span className="text-white/40">BB</span> <b className="text-white">{tagTxt}</b></div>
+            <div className="rounded-lg bg-black/30 px-2 py-1.5"><span className="text-white/40">{s.villainPos}</span> <b className="text-white">{tagTxt}</b></div>
           </div>
         </div>
 

@@ -1558,7 +1558,8 @@
     "whyBbDefend": "Wider BB defence: we close the action at a great price vs a standard open — pairs, suited hands and broadways play well against a wide opening range.",
     "rngBbDefend": "PRO EXPLOIT — wider BB defence",
     "whyIpDefend": "Wider defence in position: deep, the hands that hit hard (pairs, suited connectors) win big pots against players who won't let go of a pair.",
-    "rngIpDefend": "PRO EXPLOIT — wide defence in position"
+    "rngIpDefend": "PRO EXPLOIT — wide defence in position",
+    "turnDrawStation": "Draw vs a station at SPR {{spr}}: it won't fold, and the stack behind is too big for the outs to pay for the semi-bluff — check and realise the equity."
   },
   "dmap": {
     "title": "Decision map",
@@ -1569,7 +1570,7 @@
   },
   "tp": {
     "title": "Turn Projection & SPR",
-    "intro": "You open the BTN, the BB calls, you c-bet the flop as a bluff / semi-bluff and get called. Read the SPR, anticipate the turn cards, then play the real turn.",
+    "intro": "Read the SPR, plan 2 or 3 streets across SRP, Iso, 3-Bet, 4-Bet & Check-Raise spots, and master Turn & River cards.",
     "cash": "Cash 100 BB",
     "mtt": "MTT (20–60 BB)",
     "start": "Start",
@@ -1578,7 +1579,6 @@
     "you": "You",
     "pot": "Pot",
     "stack": "Stack",
-    "story": "BTN opens 2.5 BB · BB calls · flop",
     "next": "Continue",
     "nextSpot": "Next spot",
     "stepTitle1": "1 · SPR & bet plan",
@@ -1590,8 +1590,8 @@
     "sprMid": "SPR 4–7 → 3-street geometric plan (flop 33% → turn 65% → river all-in)",
     "sprDeep": "SPR > 8 → deep (pot control or polarized overbets)",
     "a1": "SPR = effective stack / pot = {{stack}} / {{pot}} ≈ {{spr}} → {{plan}}.",
-    "q2": "You c-bet {{cbet}} BB and get called. Which of these turns is the ideal card for a big 2nd barrel (65–75%)?",
-    "q3": "Still after your called c-bet: which of these turns must STOP your bluff?",
+    "q2": "Your {{cbet}} BB flop bet gets called. Which of these turns is the ideal card for a big second barrel (65–75%)?",
+    "q3": "Still after your called flop bet: which of these turns must STOP your bluff?",
     "q4": "The turn is the {{card}}. SPR left ≈ {{spr}}, villain {{tag}}. Your action?",
     "a4": "{{card}}: {{why}} Vs a {{tag}} → {{act}}.",
     "actBarrel": "2-barrel 70%",
@@ -1617,9 +1617,14 @@
     "deckTitle": "Every possible turn for this spot",
     "whyPairedTop": "the TOP card pairs: it hits your aggressor range (the big Xx are yours) — tight profiles let go of middle pairs, 2-barrel 60–70%.",
     "whyPairedMid": "the MIDDLE card pairs: neutral — keep going only with 8+ outs or two overcards, otherwise check / control.",
-    "whyPairedLow": "the BOTTOM card pairs: it favours the BB (A5s, 65s, 75s, 54s) — no more pure bluffs, only value or 8+ outs.",
+    "whyPairedLow": "the BOTTOM card pairs: it favours the calling range (A5s, 65s, 75s, 54s, K5s — often trips) — no more pure bluffs (< 6 outs), only value or 8+ outs.",
     "impactBlocked": "Aggression blocked by {{tag}} → stop bluffing",
     "impactSemi": "Brick but {{outs}} outs → semi-bluff",
-    "outsNote": "Your outs: {{outs}} (~{{eq}}% to hit on the river) — a gutshot (4) is not enough to bluff a station, an OESD (8) / flush draw (9) is at SPR ≤ 2.5."
+    "outsNote": "Your outs: {{outs}} (~{{eq}}% to hit on the river) — a gutshot (4) is not enough to bluff a station, an OESD (8) / flush draw (9) is at SPR ≤ 2.5.",
+    "story_srp": "SRP · BTN opens {{r1}} BB · BB calls · you c-bet {{cbet}} BB, called",
+    "story_iso": "Iso · 2 limpers · you iso {{r1}} BB on the BTN · 1 call · you c-bet {{cbet}} BB, called",
+    "story_3bp": "3-bet pot · CO opens {{r1}} BB · you 3-bet {{r2}} BB on the BTN · CO calls · you c-bet {{cbet}} BB, called",
+    "story_4bp": "4-bet pot · BTN opens {{r1}} BB · SB 3-bets {{r2}} BB · you 4-bet {{r3}} BB · SB calls · you c-bet {{cbet}} BB, called",
+    "story_xr": "BB defence · CO opens {{r1}} BB · you call · CO c-bets {{bet}} BB · you check-raise {{cbet}} BB, called"
   }
 }

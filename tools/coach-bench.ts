@@ -15,7 +15,7 @@ import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
 import { frontierDistance, borderlineCells, whyFamily, trainerAction } from '../src/renderer/src/lib/borderline'
-import { classifyTurn, sprBucket, turnAction, generateTurnSpot, drawOuts, turnImpact } from '../src/renderer/src/lib/turnProjection'
+import { classifyTurn, sprBucket, turnAction, generateTurnSpot, drawOuts, turnImpact, spotMoney, nextPlan, type SpotKind, type TPSpot } from '../src/renderer/src/lib/turnProjection'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
@@ -957,13 +957,27 @@ console.log('W. Hand Trainer borderline + Turn Projection:')
   t(classifyTurn(ak, q75, C('Q', 'h')).why === 'pairedTop' && turnAction(ak, q75, C('Q', 'h'), 4, 'reg') === 'barrel' && turnAction(ak, q75, C('Q', 'h'), 4, 'station') === 'checkfold', 'Q-7-5 → Q (doublette haute) : 2-barrel vs REG, check air vs STATION')
   t(classifyTurn(ak, q75, C('7', 'h')).why === 'pairedMid' && turnAction(ak, q75, C('7', 'h'), 4, 'reg') === 'barrel' && turnAction(jt, q75, C('7', 'h'), 4, 'reg') === 'checkfold', 'Q-7-5 → 7 (doublette milieu) : barrel avec 2 overcards, sinon abandon')
   t(classifyTurn(ak, q75, C('5', 'h')).why === 'pairedLow' && turnAction(ak, q75, C('5', 'h'), 4, 'reg') === 'checkfold', 'Q-7-5 → 5 (doublette basse, avantage BB) : plus de bluff sans 8 outs')
+  // 5 structures → 3 familles de SPR en cash 100 BB
+  const sprOf = (k: SpotKind) => spotMoney(k, 100).spr
+  console.log(`   SPR cash : SRP ${sprOf('srp').toFixed(1)} · iso ${sprOf('iso').toFixed(1)} · 3-bet ${sprOf('3bp').toFixed(1)} · 4-bet ${sprOf('4bp').toFixed(1)} · check-raise ${sprOf('xr').toFixed(1)}`)
+  t(Math.abs(sprOf('srp') - 17.7) < 0.2 && sprBucket(sprOf('iso')) === 'mid' && Math.abs(sprOf('3bp') - 4.9) < 0.2
+    && Math.abs(sprOf('4bp') - 1.7) < 0.2 && sprBucket(sprOf('xr')) === 'mid', 'cash 100 BB : SRP 17.7 (> 8) · iso / 3-bet / check-raise 4–7 · 4-bet 1.7 (≤ 3)')
+  for (const f of ['cash', 'mtt'] as const) {
+    const seq: { kind: SpotKind; spr: number }[] = []
+    for (let k = 0; k < 10; k++) seq.push(nextPlan(f, seq))
+    const n = (b: string) => seq.filter(x => sprBucket(x.spr) === b).length
+    t(n('short') >= 3 && n('mid') >= 3 && n('deep') >= 3 && seq.every((x, i) => i === 0 || x.kind !== seq[i - 1].kind),
+      `${f} : 10 spots → SPR ≤ 3 / 4–7 / > 8 équilibrés (${n('short')}/${n('mid')}/${n('deep')}), jamais 2 fois la même structure`)
+  }
   let consistent = true
+  const recentTP: TPSpot[] = []
   for (let k = 0; k < 300; k++) {
-    const sp = generateTurnSpot(k % 2 ? 'cash' : 'mtt')
+    const sp = generateTurnSpot(k % 2 ? 'cash' : 'mtt', Math.random, recentTP)
     const cat = (c: any) => classifyTurn(sp.hole, sp.flop, c).cat
     if (sp.q2.filter(c => cat(c) === 'aggro').length !== 1 || sp.q3.filter(c => cat(c) === 'stop').length !== 1
       || sp.answer !== turnAction(sp.hole, sp.flop, sp.turn, sp.sprTurn, sp.tag)
       || ((turnImpact(sp) === 'aggro' || turnImpact(sp) === 'semi') !== (sp.answer === 'barrel' || sp.answer === 'shove'))) { consistent = false; break }
+    recentTP.push(sp)
   }
   t(consistent, '300 spots générés : Q2 a UNE carte d’agression, Q3 UNE carte stop, et la réponse finale suit les règles')
 }

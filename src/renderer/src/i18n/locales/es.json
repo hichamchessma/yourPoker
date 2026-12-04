@@ -1558,7 +1558,8 @@
     "whyBbDefend": "Defensa de BB ampliada: cerramos la acción con muy buen precio frente a un open estándar — parejas, manos del mismo palo y broadways juegan bien contra un rango de apertura amplio.",
     "rngBbDefend": "PRO EXPLOIT — defensa de BB ampliada",
     "whyIpDefend": "Defensa en posición ampliada: en profundidad, las manos que ligan fuerte (parejas, conectores del mismo palo) ganan botes grandes contra jugadores que no sueltan su pareja.",
-    "rngIpDefend": "PRO EXPLOIT — defensa amplia en posición"
+    "rngIpDefend": "PRO EXPLOIT — defensa amplia en posición",
+    "turnDrawStation": "Proyecto vs station con SPR {{spr}}: no foldea y el stack detrás es demasiado grande para que los outs paguen el semi-farol — check y realiza la equidad."
   },
   "dmap": {
     "title": "Decision map",
@@ -1569,7 +1570,7 @@
   },
   "tp": {
     "title": "Turn Projection & SPR",
-    "intro": "Abres el BTN, la BB paga, haces c-bet en el flop de farol / semi-farol y paga. Lee el SPR, anticipa las cartas del turn y juega el turn real.",
+    "intro": "Lee el SPR, planifica 2 o 3 calles en spots SRP, Iso, 3-Bet, 4-Bet y Check-Raise, y domina las cartas de turn y river.",
     "cash": "Cash 100 BB",
     "mtt": "MTT (20–60 BB)",
     "start": "Empezar",
@@ -1578,7 +1579,6 @@
     "you": "Tú",
     "pot": "Bote",
     "stack": "Stack",
-    "story": "BTN abre 2,5 BB · BB paga · flop",
     "next": "Continuar",
     "nextSpot": "Siguiente spot",
     "stepTitle1": "1 · SPR y plan de apuestas",
@@ -1590,8 +1590,8 @@
     "sprMid": "SPR 4–7 → plan geométrico a 3 calles (flop 33 % → turn 65 % → river all-in)",
     "sprDeep": "SPR > 8 → profundo (control del bote u overbets polarizados)",
     "a1": "SPR = stack efectivo / bote = {{stack}} / {{pot}} ≈ {{spr}} → {{plan}}.",
-    "q2": "Haces c-bet de {{cbet}} BB y paga. ¿Cuál de estos turns es la carta ideal para un 2º barrel caro (65–75 %)?",
-    "q3": "Siempre tras tu c-bet pagada: ¿cuál de estos turns debe PARAR tu farol?",
+    "q2": "Tu apuesta de flop de {{cbet}} BB es pagada. ¿Cuál de estos turns es la carta ideal para un 2.º barrel grande (65–75 %)?",
+    "q3": "Siempre tras tu apuesta de flop pagada: ¿cuál de estos turns debe PARAR tu farol?",
     "q4": "Cae el turn: {{card}}. SPR restante ≈ {{spr}}, rival {{tag}}. ¿Tu acción?",
     "a4": "{{card}}: {{why}} Frente a un {{tag}} → {{act}}.",
     "actBarrel": "2-barrel 70 %",
@@ -1617,9 +1617,14 @@
     "deckTitle": "Todos los turns posibles para este spot",
     "whyPairedTop": "se dobla la carta ALTA: golpea tu rango de agresor (las Xx altas son tuyas) — los perfiles cerrados sueltan sus parejas medias, 2-barrel 60–70 %.",
     "whyPairedMid": "se dobla la carta del MEDIO: neutra — solo seguimos con 8+ outs o dos overcards; si no, check / control.",
-    "whyPairedLow": "se dobla la carta BAJA: favorece a la BB (A5s, 65s, 75s, 54s) — se acabó el farol puro, solo value u 8+ outs.",
+    "whyPairedLow": "se dobla la carta BAJA: favorece al rango que pagó (A5s, 65s, 75s, 54s, K5s — a menudo trío) — se acabó el farol puro (< 6 outs), solo value u 8+ outs.",
     "impactBlocked": "Agresión bloqueada por {{tag}} → stop farol",
     "impactSemi": "Ladrillo pero {{outs}} outs → semi-farol",
-    "outsNote": "Tus outs: {{outs}} (~{{eq}} % de ligar en el river) — un gutshot (4) no basta para farolear a una station, un OESD (8) / proyecto de color (9) sí con SPR ≤ 2,5."
+    "outsNote": "Tus outs: {{outs}} (~{{eq}} % de ligar en el river) — un gutshot (4) no basta para farolear a una station, un OESD (8) / proyecto de color (9) sí con SPR ≤ 2,5.",
+    "story_srp": "SRP · BTN abre {{r1}} BB · BB paga · haces c-bet {{cbet}} BB, pagada",
+    "story_iso": "Iso · 2 limpers · aíslas {{r1}} BB en el BTN · 1 call · haces c-bet {{cbet}} BB, pagada",
+    "story_3bp": "Bote 3-bet · CO abre {{r1}} BB · haces 3-bet {{r2}} BB en el BTN · CO paga · haces c-bet {{cbet}} BB, pagada",
+    "story_4bp": "Bote 4-bet · BTN abre {{r1}} BB · SB 3-bet {{r2}} BB · haces 4-bet {{r3}} BB · SB paga · haces c-bet {{cbet}} BB, pagada",
+    "story_xr": "Defensa BB · CO abre {{r1}} BB · pagas · CO c-bet {{bet}} BB · haces check-raise {{cbet}} BB, pagado"
   }
 }
