@@ -31,7 +31,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
-| **Coach** (262) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité) | `npm run bench:coach` |
+| **Coach** (269) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité) | `npm run bench:coach` |
 | **Moteur** (118) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`), **bots préflop : AK/QQ+ jamais foldés vs 3-bet/4-bet tapis (≤ 120 BB) + call-off à la cote du pot** | `npm run bench:engine` |
 | **PRO vs GTO** (hors `check`, ~2 min) | `tools/pro-bench.ts` | 100 MTT coach GTO vs 100 MTT coach 🔥 PRO EXPLOIT contre un pool STATION / NIT / REG / MANIAC : ITM, tables finales, stack au niveau 8, red line (`N=…`, `ITERS=…`, `STRICT=1` → code 1 si PRO < GTO) | `npm run bench:pro` |
 | **Divergence PRO/GTO** (hors `check`, ~20 s) | `tools/pro-divergence.ts` | mains cash 9-max, styles des bots CACHÉS (profiler en direct) : % de décisions préflop / postflop où PRO ≠ GTO, VPIP / PFR / AF (`HANDS=…`, `BREAKDOWN=1` par spot) | `npm run bench:diverge` |
@@ -94,9 +94,11 @@ franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Mon
   c-bet sec, stab IP, lecture de la turn, 3-barrel avec histoire, over-fold) — chaque déviation avec son « pourquoi ».
   « Juge mon coup » a un sélecteur GTO / 🔥 PRO (rejuge le même coup).
 - **`src/renderer/src/lib/marrakechSim.ts`** + **`components/MarrakechTrainer.tsx`** — Hand Trainer « Marrakech Turbo Sim » :
-  une main MTT Turbo COMPLÈTE à embranchements (12 archétypes pièges × 3 phases, 1 000+ spots). Pur : `startHand` / `heroOptions` /
-  `judge` (GTO = charts `buildRangeMap`, PRO = `getExploitPreflopRange` + lecture du profil) / `play` (le vilain répond avec ses
-  vraies cartes selon son profil). Les clés `why` sont vérifiées dans les 3 langues par le banc (section X).
+  une main MTT Turbo COMPLÈTE à embranchements (16 archétypes pièges dont 4 MULTIWAY ~35 %, × 3 phases, 1 000+ spots) sur une
+  table 8-max. Moteur de mises N joueurs (ordre de parole, réouverture, side pots). Pur : `startHand` / `heroOptions` / `judge`
+  (GTO = charts `buildRangeMap`, PRO = `getExploitPreflopRange` + profil, MY RANGES = les ranges de « Customise My Ranges »,
+  clé localStorage `yourpoker_handtrainer_ranges`) / `play` (chaque vilain répond avec ses vraies cartes selon son profil).
+  Chaque décision préflop porte sa grille 13×13. Les clés `why` sont vérifiées dans les 3 langues par le banc (section X).
 - **`src/renderer/src/lib/simEngine.ts`** — moteur de SIMULATION séparé (Monte-Carlo équité/tournois),
   pur lui aussi. À ne pas confondre avec le moteur live (GamePage/pokerEngine).
 - **`src/renderer/src/components/RangeAssistant.tsx`** — le panneau coach (onglets Range / 🧠 histoire).

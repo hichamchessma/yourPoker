@@ -997,7 +997,7 @@ console.log('X. Marrakech Turbo Sim:')
   const LOC: unknown[] = [locFr, locEn, locEs]
   const get = (o: any, k: string) => k.split('.').reduce((x, y) => x?.[y], o)
   const ids = new Set<string>(), archs = new Set<number>(), whyKeys = new Map<string, Set<string>>()
-  let sane = true, bestOffered = true, grades = true
+  let sane = true, bestOffered = true, grades = true, mwHands = 0, mwFlops = 0, grids = true
   const hit: Record<string, number> = {}
   for (let k = 0; k < 1500; k++) {
     const scn = generateMarrakechScenario({ avoidArch: (k % 12) + 1 })
@@ -1007,22 +1007,34 @@ console.log('X. Marrakech Turbo Sim:')
       while (!st.over && n++ < 14) {
         const v = mkJudge(scn, st, mode)
         if (!mkOptions(scn, st).includes(v.best)) bestOffered = false
+        if (st.street === 'pre' && (!v.grid || Object.keys(v.grid).length !== 169)) grids = false
         if (!whyKeys.has(v.why.key)) whyKeys.set(v.why.key, new Set())
         Object.keys(v.why.p).forEach(x => whyKeys.get(v.why.key)!.add(x))
         hit[`${scn.arch}:${v.why.key}`] = (hit[`${scn.arch}:${v.why.key}`] ?? 0) + 1
         // alternate the best line and a random line → every branch gets played
         const opts = mkOptions(scn, st)
         st = mkPlay(scn, st, k % 3 === 0 ? opts[(k + n) % opts.length] : v.best, mode)
-        if (st.pot < -1e-6 || st.hero < -1e-6 || st.vill < -1e-6) sane = false
+        if (st.pot < -1e-6 || st.ps.some(x => x.stack < -1e-6 || x.inv < -1e-6)) sane = false
       }
       if (!st.over) sane = false
-      else if (st.over.net < -scn.heroStack0 - 1e-6 || st.over.net > scn.villStack0 + 6) sane = false
+      else {
+        const heroSeat = scn.seats.find(x => x.role === 'hero')!
+        const villStacks = scn.seats.filter(x => x.role === 'vill').reduce((a, x) => a + x.stack0, 0)
+        if (st.over.net < -heroSeat.stack0 - 1e-6 || st.over.net > villStacks + 6) sane = false
+        // chips are conserved: what the hero wins is what the others put in (+ the dead blinds)
+        const villInv = st.ps.filter(x => !x.hero).reduce((a, x) => a + x.inv, 0)
+        if (st.over.how !== 'heroFold' && st.over.net > villInv + st.dead + 1e-6) sane = false
+      }
+      if (scn.multiway) mwHands++
+      if (st.steps.some(x => x.street !== 'pre' && x.opps >= 2)) mwFlops++
       const g = mkGrade(st)
       if (g.score < 0 || g.score > 100 || st.steps.some(x => x.score < 0 || x.score > 100)) grades = false
     }
   }
-  console.log(`   ${ids.size} spots uniques sur 1500 · ${archs.size} archétypes · ${whyKeys.size} explications distinctes`)
-  t(ids.size >= 1000 && archs.size === 12, 'générateur : 1 000+ spots uniques, les 12 archétypes')
+  console.log(`   ${ids.size} spots uniques sur 1500 · ${archs.size} archétypes · ${whyKeys.size} explications distinctes · multiway ${Math.round(mwHands / 30)} % des mains, ${mwFlops} flops à 3+`)
+  t(ids.size >= 1000 && archs.size === 16, 'générateur : 1 000+ spots uniques, les 16 archétypes')
+  t(mwHands / 3000 > 0.25 && mwHands / 3000 < 0.45 && mwFlops > 100, 'environ 35 % de spots multiway, et de vrais flops à 3 ou 4 joueurs')
+  t(grids, 'chaque décision préflop porte sa grille 13×13 (169 mains)')
   t(sane, 'chaque main se termine (fold / abattage), pot et tapis jamais négatifs, gain ≤ tapis adverse + pot mort')
   t(bestOffered, 'le coup optimal fait toujours partie des choix proposés')
   t(grades, 'notes de 0 à 100 par décision et par main')
@@ -1042,6 +1054,32 @@ console.log('X. Marrakech Turbo Sim:')
   t(seen(10, 'mk.wRiverBlocker') && seen(10, 'mk.wRiverNoBlocker'), 'archétype 10 : 3-barrel avec le bloqueur max, abandon sans')
   t(seen(12, 'mk.wHeroFold'), 'archétype 12 : hero-fold river vs la relance d’un profil passif')
   t(seen(11, 'mk.wPre_vsopen_shove'), 'archétype 11 : resteal 3-bet shove à 15–24 BB')
+  t(seen(14, 'mk.wPre_sq_threeBet') || seen(14, 'mk.wPre_sq_shove'), 'archétype 14 : squeeze depuis les blindes')
+  t(seen(15, 'mk.wMwCheck') && seen(15, 'mk.wMwValue'), 'archétype 15 : pot 3-way en relanceur → check-back sans équité, value chère avec top paire+')
+  t(seen(13, 'mk.wPre_iso_iso') && seen(16, 'mk.wPre_sq_call'), 'archétypes 13 / 16 : iso du pot limpé, défense multiway en position')
+  // MY RANGES: the user's chart decides the preflop verdict (an all-fold chart → fold, an all-open chart → open)
+  {
+    const mk = (a: 'open' | 'fold') => { const pos: Record<string, Record<string, 'open' | 'fold'>> = {}; for (const p of ['UTG', 'MP', 'HJ', 'CO', 'BTN', 'SB', 'BB']) { pos[p] = {}; for (const k of expandHands('22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K2o+, Q2o+, J2o+, T2o+, 92o+, 82o+, 72o+, 62o+, 52o+, 42o+, 32o')) pos[p][k] = a } return { open: pos, vsopen: pos } }
+    let mineOk = true, fallbackOk = true
+    for (let k = 0; k < 60; k++) {
+      const scn = generateMarrakechScenario({ arch: 6 })
+      const st = mkStart(scn)
+      if (mkJudge(scn, st, 'mine', { myRanges: mk('open') }).best !== 'open' || mkJudge(scn, st, 'mine', { myRanges: mk('fold') }).best !== 'fold') mineOk = false
+      if (!mkJudge(scn, st, 'mine', { myRanges: null }).fallback) fallbackOk = false
+    }
+    t(mineOk && fallbackOk, '👤 MY RANGES : le verdict préflop suit la range perso ; sans range enregistrée → repli GTO signalé')
+  }
+  // the PRO label never contradicts the verdict (no "wider defence: call" under a 3-bet)
+  {
+    let ok = true
+    for (let k = 0; k < 400 && ok; k++) {
+      const scn = generateMarrakechScenario({ arch: [3, 5, 11, 4][k % 4] })
+      const st = mkStart(scn)
+      const gto = mkJudge(scn, st, 'gto'), pro = mkJudge(scn, st, 'pro')
+      if (pro.best === gto.best && (pro.why.extra?.length ?? 0) > 0) ok = false
+    }
+    t(ok, 'PRO EXPLOIT : la note de range n’apparaît que si PRO change vraiment le coup de cette main')
+  }
   // GTO and PRO really judge differently somewhere (profile-blind vs profile-aware)
   let diverge = 0
   for (let k = 0; k < 300; k++) {

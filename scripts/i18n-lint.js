@@ -85,7 +85,9 @@ const DYNAMIC = {
   'mk.* (Marrakech Turbo Sim: options, events, archetypes, phases, steps, results)': [
     ...['fold', 'check', 'call', 'limp', 'open', 'iso', 'threeBet', 'shove', 'bet33', 'bet66', 'bet80', 'raise'].map(x => 'mk.o_' + x),
     ...['limp', 'raiseTo', 'foldsTo', 'fold', 'check', 'call', 'callAllin', 'bet', 'allin'].map(x => 'mk.e_' + x),
-    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(x => 'mk.a' + x), 'mk.ph1', 'mk.ph2', 'mk.ph3',
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(x => 'mk.a' + x), 'mk.ph1', 'mk.ph2', 'mk.ph3', 'mk.o_squeeze',
+    ...['raiseTo', 'fold', 'check', 'call', 'callAllin', 'bet', 'allin'].map(x => 'mk.h_' + x),
+    ...['gOpen', 'gIso', 'g3bet', 'gSqueeze', 'g4bet', 'gCall', 'gFold'].map(x => 'mk.' + x),
     'mk.stPre', 'mk.stFlop', 'mk.stTurn', 'mk.stRiver', 'mk.rHeroFold', 'mk.rVillFold', 'mk.rWin', 'mk.rLose', 'mk.rSplit',
   ],
 }
