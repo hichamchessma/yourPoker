@@ -14,7 +14,7 @@ import { buildSpotContext, liveSnapshot, snapshotFromRecord, coachPreflopMap, co
 import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
-import { frontierDistance, borderlineCells, whyFamily } from '../src/renderer/src/lib/borderline'
+import { frontierDistance, borderlineCells, whyFamily, trainerAction } from '../src/renderer/src/lib/borderline'
 import { classifyTurn, sprBucket, turnAction, generateTurnSpot } from '../src/renderer/src/lib/turnProjection'
 import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
@@ -927,6 +927,9 @@ console.log('W. Hand Trainer borderline + Turn Projection:')
   const near = borderlineCells(grid, 2).map(([i, j]) => key(i, j))
   console.log(`   open UTG : ${near.length} mains borderline sur 169 (ex. ${near.slice(0, 6).join(', ')})`)
   t(near.length > 15 && near.length < 110 && !near.includes('72o') && !near.includes('AA'), 'borderline UTG : ni poubelle (72o) ni évidence (AA) — seulement les mains au bord de la range')
+  { const m22 = buildRangeMap('vsopen', 'BB', undefined, { vsOpenerPos: 'CO', raiseToBB: 2.5, effBB: 22 })
+    t(trainerAction('vsopen', m22.get('AKo')) === '3bet' && trainerAction('vsopen', m22.get('72o')) === 'fold',
+      'Hand Trainer 22 BB vs open CO : AKo = 3-BET (le shove de la range courte), pas FOLD') }
   t(whyFamily('55') === 'smallPair' && whyFamily('A5s') === 'axs' && whyFamily('AJo') === 'broadwayOff' && whyFamily('87s') === 'suitedConn', 'familles d’explication (petite paire, As assorti, broadway dépareillée, connecteur)')
 
   // Turn Projection : les exemples de l'énoncé

@@ -47,3 +47,11 @@ export function whyFamily(key: string): 'smallPair' | 'bigPair' | 'axs' | 'broad
   if (suited && lo - hi <= 2) return 'suitedConn'
   return 'other'
 }
+
+/** Reference-chart action → the Hand Trainer's 4 answers. Facing an open, a short-stack chart
+ *  (≤ ~25 BB) has no flat / 3-bet: it says 'raise' = the 3-bet SHOVE → that's the 3-BET answer
+ *  (it used to fall through to FOLD — AKo "fold" vs a CO open at 22 BB). */
+export function trainerAction(scenario: 'open' | 'vsopen', a: string | undefined): 'open' | 'call' | '3bet' | 'fold' {
+  if (scenario === 'open') return a === 'raise' ? 'open' : 'fold'
+  return a === '3bet' || a === '4bet' || a === 'raise' ? '3bet' : a === 'call' ? 'call' : 'fold'
+}

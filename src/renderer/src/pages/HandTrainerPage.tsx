@@ -10,7 +10,7 @@ import TurnProjectionTrainer from '../components/TurnProjectionTrainer'
 import DecisionMap from '../components/DecisionMap'
 import { getExploitPreflopRange } from '../lib/proExploitCoach'
 import { EXPLOIT_TAG_KEY } from '../lib/postflopAdvisor'
-import { borderlineCells, TRAP_HANDS, whyFamily } from '../lib/borderline'
+import { borderlineCells, TRAP_HANDS, whyFamily, trainerAction } from '../lib/borderline'
 import { useDevice } from '../lib/useDevice'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -36,12 +36,8 @@ const SCEN_LABEL: Record<TScenario, string> = { open: 'htr.scenOpen', vsopen: 'h
 
 // Standard action for a (scenario, position, hand) from the app's reference charts.
 function standardAction(scenario: TScenario, position: string, key: string, openerPos = 'CO'): TAction {
-  if (scenario === 'open') {
-    const a = buildRangeMap('rfi', position).get(key)
-    return a === 'raise' ? 'open' : 'fold'
-  }
-  const a = buildRangeMap('vsopen', position, undefined, { vsOpenerPos: openerPos, raiseToBB: 2.5, effBB: 100 }).get(key)
-  return a === '3bet' ? '3bet' : a === 'call' ? 'call' : 'fold'
+  if (scenario === 'open') return trainerAction('open', buildRangeMap('rfi', position).get(key))
+  return trainerAction('vsopen', buildRangeMap('vsopen', position, undefined, { vsOpenerPos: openerPos, raiseToBB: 2.5, effBB: 100 }).get(key))
 }
 function standardMap(scenario: TScenario, position: string): RangeMap {
   const m: RangeMap = {}
@@ -114,7 +110,7 @@ export default function HandTrainerPage() {
     }
     for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
       const k = cellKey(i, j); const a = full.get(k)
-      m[k] = scenario === 'open' ? (a === 'raise' ? 'open' : 'fold') : (a === '3bet' || a === '4bet' ? '3bet' : a === 'call' ? 'call' : 'fold')
+      m[k] = trainerAction(scenario, a)
     }
     return { map: m, proLabel }
   }
@@ -201,7 +197,7 @@ export default function HandTrainerPage() {
       : buildRangeMap('vsopen', q.position, undefined, { vsOpenerPos: q.openerPos, raiseToBB: 2.5, effBB: 100 })
     for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
       const k = cellKey(i, j); const a = full.get(k)
-      m[k] = q.scenario === 'open' ? (a === 'raise' ? 'open' : 'fold') : (a === '3bet' ? '3bet' : a === 'call' ? 'call' : 'fold')
+      m[k] = trainerAction(q.scenario, a)
     }
     return m
   }
