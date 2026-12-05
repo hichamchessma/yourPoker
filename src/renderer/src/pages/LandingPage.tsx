@@ -1,9 +1,9 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Sparkles, ArrowRight, Check, X, Spade, Crown, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame } from 'lucide-react'
-import { PRICE } from '../lib/entitlements'
+import { Sparkles, Check, X, Spade, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame } from 'lucide-react'
+import PricingCards from '../components/PricingCards'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 
 // The live demo runs the real coach engine → its own chunk, the landing stays light.
@@ -87,12 +87,9 @@ function Preview({ kind }: { kind: 0 | 1 | 2 | 3 }) {
 
 export default function LandingPage() {
   const navigate = useNavigate()
-  const { t, i18n } = useTranslation()
-  const [cycle, setCycle] = useState<'yearly' | 'monthly'>('yearly')
+  const { t } = useTranslation()
   const cta = () => navigate('/auth')
   const toDemo = () => document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  const money = (x: number) => x.toLocaleString(i18n.language, { minimumFractionDigits: Number.isInteger(x) ? 0 : 2, maximumFractionDigits: 2 })
-  const save = Math.round((1 - PRICE.yearly / (PRICE.monthly * 12)) * 100)
 
   const pillars = [
     { icon: <Grid3x3 size={18} />, c: '#f97316', t: t('landing.p1T'), d: t('landing.p1D') },
@@ -189,41 +186,7 @@ export default function LandingPage() {
       {/* PRICING */}
       <section className="relative z-10 max-w-3xl mx-auto px-4 md:px-6 pb-16">
         <h2 className="text-2xl md:text-3xl font-black text-center mb-4">{t('landing.pricingTitle')}</h2>
-        <div className="flex justify-center mb-6">
-          <div className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-1 text-[12px] font-black">
-            {(['yearly', 'monthly'] as const).map(c => (
-              <button key={c} onClick={() => setCycle(c)} className="px-4 py-2 rounded-lg transition-all"
-                style={cycle === c ? { background: GOLD, color: '#0a0a0a' } : { color: 'rgba(255,255,255,0.6)' }}>
-                {c === 'yearly' ? t('landing.cycleYearly', { save }) : t('landing.cycleMonthly')}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 flex flex-col">
-            <p className="text-[11px] uppercase tracking-widest text-white/45 font-black">{t('landing.freeName')}</p>
-            <p className="text-3xl font-black mt-1 mb-4">0 {PRICE.currency}</p>
-            <ul className="space-y-2 flex-1">
-              {[1, 2, 3, 4].map(i => <li key={i} className="flex items-start gap-2 text-[12.5px] text-white/65"><Check size={14} className="text-white/35 mt-0.5 shrink-0" />{t(`landing.freeF${i}`)}</li>)}
-            </ul>
-            <button onClick={cta} className="mt-5 w-full py-3 rounded-xl border border-white/20 text-[12.5px] font-black uppercase tracking-wide hover:bg-white/10 active:scale-95 transition-all">{t('landing.freeCta')}</button>
-          </div>
-          <div className="relative rounded-2xl border-2 border-[#c9a227]/60 p-5 flex flex-col" style={{ background: 'linear-gradient(170deg, rgba(201,162,39,0.14), transparent)' }}>
-            <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-wider whitespace-nowrap" style={{ background: GOLD, color: '#0a0a0a' }}>{t('landing.popular')}</span>
-            <p className="text-[11px] uppercase tracking-widest text-[#c9a227] font-black flex items-center gap-1.5"><Crown size={13} /> {t('landing.proName')}</p>
-            <p className="text-3xl font-black mt-1">
-              {money(cycle === 'yearly' ? PRICE.yearly : PRICE.monthly)} {PRICE.currency}
-              <span className="text-[13px] text-white/45 font-semibold">{cycle === 'yearly' ? t('landing.perYear') : t('landing.perMonth')}</span>
-            </p>
-            <p className="text-[11.5px] text-[#f0d060]/80 mb-4 h-4">{cycle === 'yearly' ? t('landing.yearlyEquiv', { price: money(Math.round(PRICE.yearly / 12 * 100) / 100), currency: PRICE.currency }) : ''}</p>
-            <ul className="space-y-2 flex-1">
-              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[12.5px] text-white/85"><Check size={14} className="text-[#c9a227] mt-0.5 shrink-0" />{t(`landing.proF${i}`)}</li>)}
-            </ul>
-            <button onClick={cta} className="mt-5 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-[12.5px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
-              {t('landing.proCta')} <ArrowRight size={15} />
-            </button>
-          </div>
-        </div>
+        <PricingCards onFree={cta} onPro={cta} />
       </section>
 
       {/* FINAL CTA */}

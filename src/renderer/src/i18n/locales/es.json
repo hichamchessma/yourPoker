@@ -32,7 +32,7 @@
   "landing": {
     "signIn": "Iniciar sesión",
     "footerDisclaimer": "Herramienta de entrenamiento de póker — sin juego con dinero real, sin ganancias monetarias.",
-    "badge": "🔥 NUEVO · EL DUOLINGO DEL PÓKER EXPLOTADOR (LIVE & ONLINE)",
+    "badge": "🔥 NUEVO · EL ENTRENAMIENTO DIARIO DEL PÓKER EXPLOTADOR (LIVE & ONLINE)",
     "heroTitle1": "Deja de jugar como un robot GTO.",
     "heroTitle2": "Aprende a arrasar en las mesas reales.",
     "heroSub": "Entrena 3 minutos al día en spots reales contra Calling Stations, Nits y Maniacs. El coach analiza tus sizings, tu SPR y cuántas BB dejas sobre la mesa.",
@@ -40,7 +40,7 @@
     "ctaDemoShort": "Probar un spot",
     "ctaDemoNote": "10 segundos · sin registro · el coach real de la app",
     "baTitle": "Antes / Después: por qué los jugadores pierden en Live y Turbo",
-    "baBeforeTitle": "❌ Lo que hace el 90 % de los jugadores",
+    "baBeforeTitle": "❌ Los errores que más caros salen en las mesas",
     "baBefore1": "Farolean a las Calling Stations en 3 calles",
     "baBefore2": "Hacen c-bet sin plan, en piloto automático",
     "baBefore3": "Sufren los torneos Turbo a 20 BB",
@@ -127,7 +127,7 @@
   "pricing": {
     "back": "Volver",
     "title": "Sube al nivel Pro",
-    "sub": "Desbloquea la simulación, los escenarios y el coach avanzado. Conviértete en un jugador +EV.",
+    "sub": "Entrenamiento ilimitado, 🔥 PRO EXPLOIT completo, Barrel Mastery y Marrakech ilimitados, balances en BB.",
     "monthly": "Mensual",
     "yearly": "Anual",
     "free": "Gratis",
@@ -140,9 +140,6 @@
     "popular": "Popular",
     "goPro": "Hazte Pro",
     "youArePro": "Eres Pro 🎉",
-    "proActivated": "Acceso Pro activado. ¡Disfrútalo!",
-    "backToFree": "(prueba: volver a gratis)",
-    "betaNote": "Beta: Pro es gratis por ahora — los pagos llegan pronto.",
     "disclaimer": "Herramienta de entrenamiento de póker — sin dinero real. Cancela cuando quieras.",
     "free1": "Hand Trainer (lectura de spot y decisiones)",
     "free2": "Cash game con coach en directo",
@@ -155,15 +152,15 @@
     "pro4": "Coach de torneo avanzado (ICM, re-shove, burbuja)",
     "pro5": "Historial completo + repetición ilimitada",
     "pro6": "Soporte prioritario",
-    "betaOffered": "Durante la beta, el Pro es gratis.",
     "gateSimTitle": "Simulación",
     "gateSimDesc": "El banco de pruebas que mide el EV del coach en miles de manos. Solo miembros Pro.",
     "gateScenTitle": "Escenario a medida",
-    "gateScenDesc": "Recrea cualquier spot (cartas, board, stacks) para probar el coach. Solo miembros Pro."
+    "gateScenDesc": "Recrea cualquier spot (cartas, board, stacks) para probar el coach. Solo miembros Pro.",
+    "freeGo": "Entrenar gratis",
+    "checkoutOff": "El pago aún no está abierto en esta versión — inténtalo pronto."
   },
   "lobby": {
     "launchTraining": "Iniciar un entrenamiento",
-    "online": "{{count}} en línea",
     "viewProfile": "Ver mi perfil",
     "balance": "Saldo",
     "balanceUnit": "fichas de práctica",
@@ -230,7 +227,6 @@
     "colRating": "Rating",
     "colItm": "ITM",
     "colRoi": "ROI",
-    "online": "En línea",
     "noPlayer": "Ningún jugador encontrado.",
     "players": "{{count}} jugadores",
     "top100": "Top 100 mostrado",
@@ -1942,5 +1938,27 @@
     "nextHand": "Siguiente mano ({{n}} restantes)",
     "signup": "Crea tu cuenta gratis para continuar",
     "saveProgress": "Crear mi cuenta para guardar mi progreso"
+  },
+  "status": {
+    "pro": "MIEMBRO PRO",
+    "free": "{{left}}/{{n}} manos gratis hoy",
+    "freeTip": "Manos de entrenamiento gratis restantes hoy — se reinicia a medianoche. Pásate a PRO para ilimitado.",
+    "streak_one": "{{count}} día",
+    "streak_other": "{{count}} días"
+  },
+  "upg": {
+    "quotaTitle": "Tus {{n}} manos gratis de hoy están jugadas",
+    "quotaDesc": "Vuelve después de medianoche para {{n}} manos nuevas, o hazte MIEMBRO PRO para entrenar sin límite, ya.",
+    "premiumTitle": "Tus {{trials}} manos de prueba de Barrel Mastery / Marrakech están jugadas",
+    "premiumDesc": "En gratis, estos dos simuladores dan {{trials}} manos al día (contadas en tus {{n}} manos). Los demás módulos siguen abiertos; en PRO todo es ilimitado.",
+    "proModeTitle": "🔥 PRO EXPLOIT es para miembros PRO",
+    "proModeDesc": "El modo que explota cada perfil (STATION, NIT, MANIAC, REG) en vez de jugar como un robot. En gratis entrenas en GTO.",
+    "rangesTitle": "My Ranges: una chart personalizable en gratis",
+    "rangesDesc": "Ya personalizaste una chart (escenario × posición). Restáurala al estándar para editar otra, o pásate a PRO para editar todos tus rangos.",
+    "rangesHint": "Gratis: {{n}} chart (escenario × posición) personalizable — 🔒 = PRO.",
+    "proWouldPlay": "Lo que 🔥 PRO EXPLOIT juega en este spot",
+    "seePro": "Ver lo que PRO EXPLOIT habría jugado en esta mano",
+    "later": "Más tarde",
+    "laterQuota": "Volver mañana"
   }
 }

@@ -85,18 +85,6 @@ export function getRoster(): RosterPlayer[] {
   return cached
 }
 
-// "Players online" — feels alive: a daily sine curve (more in the evening) + a small
-// deterministic wobble that drifts over minutes. Always > 0.
-export function playersOnline(): number {
-  const now = new Date()
-  const h = now.getHours() + now.getMinutes() / 60
-  // peak ~21h, trough ~5h
-  const daily = 0.5 + 0.5 * Math.cos(((h - 21) / 24) * 2 * Math.PI)
-  const base = 180 + daily * 940
-  const wobble = Math.sin((now.getTime() / 60000) * 1.3) * 18 + Math.sin((now.getTime() / 17000)) * 7
-  return Math.max(120, Math.round(base + wobble))
-}
-
 // A rolling feed of recent notable wins (generated from the roster).
 export interface WinEvent { name: string; flag: string; amount: number; kind: 'tournoi' | 'cash' }
 export function recentWins(count = 6): WinEvent[] {

@@ -1,4 +1,5 @@
 import { useRef, useState, useMemo } from 'react'
+import { useUsage } from '../store/usageStore'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Play, ChevronLeft, Trophy, Check } from 'lucide-react'
@@ -42,6 +43,7 @@ export default function SpotReadTrainer({ onBack }: { onBack: () => void }) {
   }
 
   function start() {
+    if (!useUsage.getState().tryStartHand('spotread')) return        // daily free quota
     scoreRef.current = { correct: 0, total: 0 }
     kindRef.current = { texture: { c: 0, t: 0 }, rangehit: { c: 0, t: 0 }, equity: { c: 0, t: 0 }, bucket: { c: 0, t: 0 } }
     bagRef.current = []; nextSpotRef.current = null
@@ -64,6 +66,7 @@ export default function SpotReadTrainer({ onBack }: { onBack: () => void }) {
     setPicked(null)
     if (qi + 1 < questions.length) { setQi(qi + 1); return }
     if (handNo + 1 >= numHands) { setPhase('result'); return }
+    if (!useUsage.getState().tryStartHand('spotread')) { setPhase('result'); return }   // quota reached → the session's results
     const s = takeSpot(context)
     setSpot(s); setQi(0); setHandNo(h => h + 1)
   }

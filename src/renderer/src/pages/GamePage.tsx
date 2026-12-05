@@ -40,6 +40,8 @@ import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
 import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
 import { useFxStore } from '../store/fxStore'
+import { useIsPro } from '../lib/entitlements'
+import { useUpgrade } from '../store/upgradeStore'
 import { loadPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
@@ -642,7 +644,13 @@ export default function GamePage(): JSX.Element {
   const profileCountsRef = useRef<Record<string, ProfileCounts>>({})
   const [, setProfileVersion] = useState(0)
   const coachMode = useFxStore(s => s.coachMode)
-  const toggleCoachMode = useFxStore(s => s.toggleCoachMode)
+  const toggleCoach = useFxStore(s => s.toggleCoachMode)
+  const proMember = useIsPro()
+  // 🔥 PRO EXPLOIT is a PRO feature: a free player gets the upgrade modal instead
+  const toggleCoachMode = () => {
+    if (!proMember && useFxStore.getState().coachMode === 'gto') { useUpgrade.getState().open({ reason: 'proMode' }); return }
+    toggleCoach()
+  }
   // The read of every opponent at this table (hidden profiles: the hero's note, else a reg prior).
   const exploitReads = (seats: Seat[]): Record<number, ExploitRead> => {
     const out: Record<number, ExploitRead> = {}

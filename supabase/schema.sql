@@ -84,3 +84,49 @@ begin
     execute format('create policy "own rows delete" on public.%I for delete using (auth.uid() = user_id)', t);
   end loop;
 end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- FREEMIUM: the free player's daily Hand Trainer counters (lib/freemium.ts:
+-- 8 hands / day, of which 2 in Barrel Mastery / Marrakech). Written by the client
+-- (own rows, RLS) but the counters can only GO UP (trigger) and rows can't be
+-- deleted — clearing the browser or switching device never hands out a fresh quota.
+-- The days with hands > 0 also give the training streak (🔥 X jours).
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.daily_usage (
+  user_id    uuid        not null references auth.users(id) on delete cascade,
+  day        date        not null,                  -- the player's LOCAL calendar day
+  hands      int         not null default 0,
+  premium    int         not null default 0,        -- Barrel Mastery + Marrakech hands
+  updated_at timestamptz not null default now(),
+  primary key (user_id, day)
+);
+alter table public.daily_usage enable row level security;
+
+drop policy if exists "usage select own" on public.daily_usage;
+create policy "usage select own" on public.daily_usage for select using (auth.uid() = user_id);
+drop policy if exists "usage insert own" on public.daily_usage;
+create policy "usage insert own" on public.daily_usage for insert with check (auth.uid() = user_id);
+drop policy if exists "usage update own" on public.daily_usage;
+create policy "usage update own" on public.daily_usage for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+-- no delete policy on purpose
+
+create or replace function public.daily_usage_monotonic() returns trigger language plpgsql as $$
+begin
+  new.hands      := greatest(new.hands, old.hands);
+  new.premium    := greatest(new.premium, old.premium);
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists daily_usage_monotonic on public.daily_usage;
+create trigger daily_usage_monotonic before update on public.daily_usage
+  for each row execute function public.daily_usage_monotonic();
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- ADMIN / DEV ACCOUNTS: permanent PRO (status 'active', no end date). Put your own
+-- login email(s) below, then run. Idempotent; the webhook never targets these rows
+-- (no Lemon Squeezy subscription carries their user_id).
+-- ─────────────────────────────────────────────────────────────────────────────
+insert into public.subscriptions (user_id, status, plan, current_period_end)
+  select id, 'active', 'admin', null from auth.users
+  where lower(email) in ('ton-email@exemple.com')
+on conflict (user_id) do update set status = 'active', plan = 'admin', current_period_end = null, updated_at = now();

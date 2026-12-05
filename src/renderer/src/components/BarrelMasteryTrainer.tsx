@@ -6,6 +6,10 @@ import { MiniTable, HandLog, TAG_KEY, SeverityBadge, DebriefSummary, whyText } f
 import { debriefHand } from '../lib/handDebrief'
 import { MobileTrainerShell } from './MobileTrainerShell'
 import { useDevice } from '../lib/useDevice'
+import { useIsPro } from '../lib/entitlements'
+import { useUsage } from '../store/usageStore'
+import { useUpgrade } from '../store/upgradeStore'
+import { canUseMode } from '../lib/freemium'
 import { useFxStore } from '../store/fxStore'
 import { classifyTurn, turnBoxImpact, type TurnWhy } from '../lib/turnProjection'
 import { optAmount, handGrade, boardAt, sprOf, opponentsOf, type MScenario, type MState, type MOpt, type MStreet } from '../lib/marrakechSim'
@@ -51,7 +55,9 @@ const fmt = (x: number) => `${Math.round(x * 10) / 10}`
 export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: () => void; onTurnDrill: () => void }) {
   const { t } = useTranslation()
   const coachMode = useFxStore(s => s.coachMode)
-  const [mode, setMode] = useState<BMMode>(coachMode === 'exploit' ? 'pro' : 'gto')
+  const isPro = useIsPro()
+  const [mode, setMode] = useState<BMMode>(coachMode === 'exploit' && isPro ? 'pro' : 'gto')
+  const [hist, setHist] = useState<MState[]>([])            // the state before each decision (PRO replay)
   const [format, setFormat] = useState<BMFormat>('mixed')
   const [scn, setScn] = useState<MScenario | null>(null)
   const [st, setSt] = useState<MState | null>(null)
@@ -61,13 +67,15 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
   const phone = useDevice().width < 768
 
   const deal = () => {
+    if (!useUsage.getState().tryStartHand('barrel')) return       // daily quota / premium trials
     const { scn: s } = generateBalancedSpot({ format, mode })
     const s0 = startBarrel(s)
-    setScn(s); setSt(s0); setFlop0(s0); setPlan(null)
+    setScn(s); setSt(s0); setFlop0(s0); setPlan(null); setHist([])
   }
   const choose = (o: MOpt) => {
     if (!scn || !st || st.over) return
     const next = playBarrel(scn, st, o, mode)
+    setHist(h => [...h, st])
     setSt(next)
     if (next.over) {
       if (phone) window.scrollTo({ top: 0 })
@@ -90,7 +98,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
   const switchOf = (compact: boolean) => (
     <div className="flex rounded-lg overflow-hidden border border-white/10 text-[10px] font-black">
       {(['gto', 'pro'] as BMMode[]).map(m => (
-        <button key={m} onClick={() => setMode(m)} className={`${compact ? 'px-2 py-1' : 'px-2.5 py-1.5'} transition-colors whitespace-nowrap`}
+        <button key={m} onClick={() => pickMode(m)} className={`${compact ? 'px-2 py-1' : 'px-2.5 py-1.5'} transition-colors whitespace-nowrap`}
           style={mode === m ? { background: m === 'pro' ? '#f97316' : '#00d4ff', color: '#0b0716' } : { color: 'rgba(255,255,255,0.55)' }}>
           {m === 'gto' ? 'GTO' : compact ? '🔥 PRO' : '🔥 PRO EXPLOIT'}
         </button>
@@ -98,6 +106,14 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
     </div>
   )
   const modeSwitch = switchOf(false)
+  // 🔥 PRO EXPLOIT is PRO: a free player sees what it would play on THIS spot, then the upgrade
+  function pickMode(m: BMMode) {
+    if (canUseMode(isPro, m)) { setMode(m); return }
+    const v = scn && st && !st.over ? judgeBarrel(scn, st, 'pro') : null
+    useUpgrade.getState().open({ reason: 'proMode', detail: v && scn && st ? (
+      <p className="text-[12px] text-white/85 leading-relaxed"><b className="text-orange-200">{t(OPT_KEY[v.best], { bb: fmt(optAmount(scn, st, v.best)) })}</b> — {whyText(t, v.why)}</p>
+    ) : undefined })
+  }
 
   if (!scn || !st) {
     return (
@@ -207,6 +223,18 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
           </div>
         </div>
         <DebriefSummary steps={st.steps} modeLabel={mode === 'pro' ? 'PRO EXPLOIT' : 'GTO'} label={(s, x) => optLabel(x, s.amts[x] ?? 0)} />
+        {/* free player who missed a spot: what 🔥 PRO EXPLOIT would have played, decision by decision */}
+        {!isPro && st.steps.some(s => s.score < 100) && (
+          <button onClick={() => useUpgrade.getState().open({ reason: 'proMode', detail: (
+            <div className="space-y-1.5">
+              {st.steps.map((s, i) => { const h = hist[i]; if (!h) return null; const v = judgeBarrel(scn, h, 'pro'); return (
+                <p key={i} className="text-[11.5px] leading-relaxed text-white/80"><b className="text-white/60 uppercase">{t(STREET_KEY[s.street])}</b> → <b className="text-orange-200">{t(OPT_KEY[v.best], { bb: fmt(optAmount(scn, h, v.best)) })}</b> — {whyText(t, v.why)}</p>
+              ) })}
+            </div>
+          ) })} className="w-full mb-3 rounded-xl border border-orange-400/40 bg-orange-500/10 hover:bg-orange-500/15 px-3 py-2 text-[11.5px] font-black text-orange-200 transition-colors">
+            🔥 {t('upg.seePro')}
+          </button>
+        )}
         {/* the villains' hands */}
         <div className="space-y-0.5 mb-3">
           {st.ps.filter(p => !p.hero).map(p => (

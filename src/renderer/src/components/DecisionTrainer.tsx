@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect } from 'react'
+import { useUsage } from '../store/usageStore'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import { Play, ChevronLeft, Trophy, Check, Timer } from 'lucide-react'
@@ -43,6 +44,7 @@ export default function DecisionTrainer({ onBack }: { onBack: () => void }) {
   }
 
   function start() {
+    if (!useUsage.getState().tryStartHand('decision')) return        // daily free quota
     scoreRef.current = { correct: 0, total: 0 }
     kindRef.current = { FOLD: { c: 0, t: 0 }, CALL: { c: 0, t: 0 }, RAISE: { c: 0, t: 0 }, BET: { c: 0, t: 0 }, CHECK: { c: 0, t: 0 } }
     bagRef.current = []; nextSpotRef.current = null
@@ -62,6 +64,7 @@ export default function DecisionTrainer({ onBack }: { onBack: () => void }) {
   function next() {
     if (!spot) return
     if (handNo + 1 >= numHands) { setPhase('result'); return }
+    if (!useUsage.getState().tryStartHand('decision')) { setPhase('result'); return }   // quota reached → the session's results
     const s = takeSpot(context)
     setSpot(s); setPicked(null); setHandNo(h => h + 1); setSecsLeft(CHRONO_SECS)
   }

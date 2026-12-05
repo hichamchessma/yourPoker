@@ -11,6 +11,8 @@ import { useAuthStore } from './store/authStore'
 import { refreshProFromServer } from './lib/entitlements'
 import { pullSessionsFromCloud } from './lib/historyStore'
 import { pullPerfsFromCloud } from './lib/perfStore'
+import { useUsage } from './store/usageStore'
+import { useEntitlements } from './lib/entitlements'
 // Clean URLs on the WEB (/welcome, not /#/welcome): shareable, canonical-able and
 // prerender-able later — vercel.json already rewrites every non-/api path to
 // index.html. Electron loads from file:// where only the hash router works.
@@ -33,6 +35,9 @@ supabase.auth.onAuthStateChange((event, session) => {
     refreshProFromServer()
     void pullSessionsFromCloud()
     void pullPerfsFromCloud()
+    void useUsage.getState().pullFromCloud()       // the free quota can't be reset by clearing the browser
+  } else if (event === 'SIGNED_OUT') {
+    useEntitlements.getState().setPro(false)
   }
 })
 

@@ -18,6 +18,7 @@ import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptio
 import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop, signatureSpot } from '../src/renderer/src/lib/barrelMastery'
 import { handClass as mkHandClass, playWith, opponentsOf } from '../src/renderer/src/lib/marrakechSim'
 import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
+import { canStartHand, consumeHand, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
 import locEs from '../src/renderer/src/i18n/locales/es.json'
@@ -1257,6 +1258,34 @@ console.log('Z. Bilan quantifié:')
   const sc = (o: 'check' | 'bet33' | 'shove') => playWith(scn, st0, o, v, 'pro', ['check', 'bet33', 'shove']).steps[0].score
   t(st0.street === 'flop' && opponentsOf(st0).length === 2 && v.best === 'check' && v.why.key === 'mb.wMwCheck' && sc('check') === 100 && sc('bet33') === 0 && sc('shove') === 0,
     'démo landing : A♦J♣ sur 9♥8♥5♠ en 3-way (STATION) → PRO EXPLOIT check-back (c-bet 33 % et tapis = 0/100)')
+}
+
+// ════ AA. FREEMIUM : les droits GRATUIT vs MEMBRE PRO ════
+console.log('AA. Freemium (gratuit vs PRO):')
+{
+  const day = '2026-12-05'
+  let u = usageOn(null, day)
+  // 8 hands a day, of which at most 2 in Barrel Mastery / Marrakech
+  const played: string[] = []
+  for (const mod of ['barrel', 'marrakech', 'barrel', 'spotread', 'decision', 'turnproj', 'spotread', 'decision', 'spotread', 'decision'] as TrainerModule[]) {
+    const b = canStartHand(false, mod, u)
+    played.push(b ?? 'ok')
+    if (!b) u = consumeHand(u, mod)
+  }
+  t(played.join(',') === 'ok,ok,premium,ok,ok,ok,ok,ok,ok,quota' && u.hands === FREE_DAILY_HANDS && u.premium === FREE_PREMIUM_TRIALS,
+    'gratuit : 8 mains / jour, dont 2 d’essai Barrel Mastery / Marrakech (la 3e est bloquée, la 9e main aussi)')
+  t(canStartHand(true, 'barrel', { day, hands: 500, premium: 300 }) === null && handsLeft(true, u) === Infinity, 'PRO : illimité partout')
+  t(usageOn(u, '2026-12-06').hands === 0 && canStartHand(false, 'barrel', usageOn(u, '2026-12-06')) === null, 'le quota repart à zéro le lendemain (minuit local)')
+  t(dayKey(new Date(2026, 11, 5, 23, 59)) === '2026-12-05' && dayKey(new Date(2026, 11, 6, 0, 1)) === '2026-12-06', 'le jour du quota = le calendrier LOCAL du joueur')
+  t(mergeUsage({ day, hands: 2, premium: 0 }, { day, hands: 7, premium: 2 }).hands === 7 && mergeUsage({ day, hands: 5, premium: 1 }, { day, hands: 3, premium: 0 }).hands === 5,
+    'fusion local ⇄ cloud : les compteurs ne font que monter (navigateur vidé ≠ quota neuf)')
+  t(!canUseMode(false, 'pro') && !canUseMode(false, 'exploit') && canUseMode(false, 'gto') && canUseMode(false, 'mine') && canUseMode(true, 'pro'),
+    '🔥 PRO EXPLOIT réservé au PRO ; GTO et MY RANGES restent gratuits')
+  t(canEditChart(false, [], 'open:BTN') && canEditChart(false, ['open:BTN'], 'open:BTN') && !canEditChart(false, ['open:BTN'], 'vsopen:BB') && canEditChart(true, ['open:BTN', 'open:CO'], 'vsopen:BB'),
+    'My Ranges : 1 seule chart modifiable en gratuit (celle déjà changée reste éditable), toutes en PRO')
+  t(streakOf(['2026-12-03', '2026-12-04', '2026-12-05'], day) === 3 && streakOf(['2026-12-03', '2026-12-04'], day) === 2 && streakOf(['2026-12-01', '2026-12-05'], day) === 1 && streakOf([], day) === 0,
+    'série 🔥 : jours consécutifs jusqu’à aujourd’hui (ou hier tant qu’aujourd’hui n’est pas joué)')
+  t(Math.round((1 - PRICE.yearly / (PRICE.monthly * 12)) * 100) === 51 && Math.round(PRICE.yearly / 12 * 100) / 100 === 7.42, 'tarifs : 14,99 €/mois · 89 €/an = −51 %, soit 7,42 €/mois')
 }
 
 console.log('\n' + '═'.repeat(52))

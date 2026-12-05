@@ -3,6 +3,9 @@ import { useState, useEffect, Suspense } from 'react'
 import Sidebar from '../components/layout/Sidebar'
 import TopBar from '../components/layout/TopBar'
 import { useDevice } from '../lib/useDevice'
+import UpgradeModal from '../components/UpgradeModal'
+import { useIsPro } from '../lib/entitlements'
+import { useFxStore } from '../store/fxStore'
 
 // The lazy pages suspend INSIDE the layout: with the boundary above it (around <Routes>),
 // opening a not-yet-loaded page hid the whole layout mid-transition — the phone drawer's
@@ -31,6 +34,10 @@ export default function AppLayout(): JSX.Element {
   // Phone menu pages: the sidebar collapses into a hamburger drawer (auto-closes on nav).
   const [drawerOpen, setDrawerOpen] = useState(false)
   useEffect(() => { setDrawerOpen(false) }, [path])
+  // 🔥 PRO EXPLOIT is a PRO feature: a free account (or an expired subscription) is back to GTO
+  const isPro = useIsPro()
+  const coachMode = useFxStore(s => s.coachMode)
+  useEffect(() => { if (!isPro && coachMode === 'exploit') useFxStore.getState().setCoachMode('gto') }, [isPro, coachMode])
 
   if (immersiveSurface) {
     return (
@@ -39,6 +46,7 @@ export default function AppLayout(): JSX.Element {
         <main className="flex-1 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-hidden"><Page /></div>
         </main>
+        <UpgradeModal />
       </div>
     )
   }
@@ -49,6 +57,7 @@ export default function AppLayout(): JSX.Element {
         <TopBar onMenu={() => setDrawerOpen(true)} />
         <div className="flex-1 overflow-hidden"><Page /></div>
         <Sidebar drawer drawerOpen={drawerOpen} onCloseDrawer={() => setDrawerOpen(false)} />
+        <UpgradeModal />
       </div>
     )
   }
@@ -61,6 +70,7 @@ export default function AppLayout(): JSX.Element {
         <TopBar />
         <div className="flex-1 overflow-hidden"><Page /></div>
       </main>
+      <UpgradeModal />
     </div>
   )
 }

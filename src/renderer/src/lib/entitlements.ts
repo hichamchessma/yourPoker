@@ -1,17 +1,17 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Free vs Pro entitlements. The whole paywall UX is built around `isPro`.
 //
-// SOURCE OF TRUTH (later): a server-validated subscription flag written by the
-// Stripe/MoR webhook into the user's row in Supabase. Until that backend is wired,
-// `isPro` is a LOCAL stub persisted in localStorage. During the open beta the Pricing
-// page grants Pro for free (one click) so nothing is actually locked away — but the
-// full gating UX is real and visible. When payments go live, only the source flips:
-// `isPro` reads the server flag and "Passer Pro" opens checkout.
+// SOURCE OF TRUTH: the server-validated `subscriptions` row (written ONLY by the Lemon
+// Squeezy webhook with the service role — or by the admin SQL grant in supabase/schema.sql).
+// localStorage only CACHES the last server answer (instant start, offline). There is no
+// client-side unlock any more: the beta "free Pro" button is gone. The free-vs-PRO rules
+// themselves live in lib/freemium.ts.
 // ─────────────────────────────────────────────────────────────────────────────
 import { create } from 'zustand'
 import { supabase } from './supabase'
 
-const LS_PRO = 'yourpoker_pro'
+// v2: the old beta key (set by the free-unlock button) is ignored on purpose
+const LS_PRO = 'yourpoker_pro_v2'
 
 interface EntitlementsState {
   isPro: boolean
@@ -27,10 +27,9 @@ export function useIsPro(): boolean {
   return useEntitlements((s) => s.isPro)
 }
 
-// Read the REAL Pro status from the server (the subscriptions table, written by the
-// webhook). If the table/row doesn't exist yet (beta, payments not wired), we leave the
-// local stub untouched — so the beta "free unlock" keeps working. Once a real row
-// exists, the server is authoritative (handles renewals AND cancellations).
+// Read the REAL Pro status from the server (the subscriptions table). No row → FREE. A
+// network / config error keeps the cached answer (offline start). Renewals, cancellations
+// and expiries all come through here.
 export async function refreshProFromServer(): Promise<void> {
   try {
     const { data: auth } = await supabase.auth.getUser()
@@ -41,7 +40,8 @@ export async function refreshProFromServer(): Promise<void> {
       .select('status,current_period_end')
       .eq('user_id', user.id)
       .maybeSingle()
-    if (error || data == null) return // not configured / no subscription → keep local stub
+    if (error) return                                   // offline / not configured → keep the cached answer
+    if (data == null) { useEntitlements.getState().setPro(false); return }   // no subscription → free
     const active = data.status === 'active' &&
       (!data.current_period_end || new Date(data.current_period_end as string) > new Date())
     useEntitlements.getState().setPro(active)
@@ -86,4 +86,4 @@ export const PLAN_PRO = [
   'Support prioritaire',
 ]
 
-export const PRICE = { monthly: 14.99, yearly: 89, currency: '€' }
+export { PRICE } from './freemium'

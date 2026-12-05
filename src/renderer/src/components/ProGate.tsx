@@ -23,7 +23,6 @@ export default function ProGate({ title, desc }: { title: string; desc: string }
           style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)', color: '#0a0a0a' }}>
           <Sparkles size={16} /> {t('pricing.goPro')} <ArrowRight size={16} />
         </button>
-        <p className="text-[10px] text-white/30 mt-3">{t('pricing.betaOffered')}</p>
       </motion.div>
     </div>
   )

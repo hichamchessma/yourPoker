@@ -14,6 +14,9 @@ import { getExploitPreflopRange } from '../lib/proExploitCoach'
 import { EXPLOIT_TAG_KEY } from '../lib/postflopAdvisor'
 import { borderlineCells, TRAP_HANDS, whyFamily, trainerAction } from '../lib/borderline'
 import { useDevice } from '../lib/useDevice'
+import { useIsPro } from '../lib/entitlements'
+import { useUpgrade } from '../store/upgradeStore'
+import { canUseMode, canEditChart, FREE_RANGE_CHARTS } from '../lib/freemium'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type TScenario = 'open' | 'vsopen'
@@ -69,6 +72,7 @@ function cardsForKey(key: string): [Card, Card] {
 export default function HandTrainerPage() {
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
+  const isPro = useIsPro()
   const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision' | 'turnproj' | 'marrakech' | 'postflop' | 'barrel'>('landing')
   const [mode, setMode] = useState<'standard' | 'custom'>('standard')
   const [numHands, setNumHands] = useState(20)
@@ -217,6 +221,7 @@ export default function HandTrainerPage() {
   function openEditor() { setCustom(custom ?? loadCustom()); setMode('custom'); setScreen('editor') }
   /** Preflop pillar source: the reference charts (GTO), the PRO EXPLOIT charts, or MY RANGES. */
   function chooseSource(src: 'gto' | 'pro' | 'mine') {
+    if (!canUseMode(isPro, src)) { useUpgrade.getState().open({ reason: 'proMode' }); return }   // 🔥 PRO charts = PRO
     if (src === 'mine') { setCustom(c => c ?? loadCustom()); setMode('custom') } else { setMode('standard'); setStrategy(src) }
   }
 
@@ -704,6 +709,17 @@ function OptionCard({ icon, title, desc, onClick, accent, idx, onHover }: { icon
 }
 
 // ── Range editor (click a cell to cycle its action) ──────────────────────────
+/** The charts (`scenario:position`) that differ from the standard ranges. */
+function editedCharts(custom: Custom): string[] {
+  const out: string[] = []
+  for (const s of ['open', 'vsopen'] as TScenario[]) for (const p of POSITIONS) {
+    const std = standardMap(s, p), cur = custom[s][p] ?? {}
+    const keys = new Set([...Object.keys(std), ...Object.keys(cur)])
+    if ([...keys].some(k => (cur[k] ?? 'fold') !== (std[k] ?? 'fold'))) out.push(`${s}:${p}`)
+  }
+  return out
+}
+
 function RangeEditor({ custom, setCustom, onValidate }: { custom: Custom; setCustom: (c: Custom) => void; onValidate: () => void }) {
   const { t } = useTranslation()
   const [scenario, setScenario] = useState<TScenario>('open')
@@ -713,8 +729,13 @@ function RangeEditor({ custom, setCustom, onValidate }: { custom: Custom; setCus
   //   Open (RFI)      → OPEN ⇄ FOLD
   //   Facing a raise  → CALL (green) → 3-BET (red) → FOLD (black)
   const cycleActs: TAction[] = scenario === 'open' ? ['open', 'fold'] : ['call', '3bet', 'fold']
+  // free: ONE customised chart (scenario × position) — the one already changed stays editable
+  const isPro = useIsPro()
+  const edited = useMemo(() => editedCharts(custom), [custom])
+  const lockedChart = (s: TScenario, p: string) => !canEditChart(isPro, edited, `${s}:${p}`)
 
   function cycle(key: string) {
+    if (lockedChart(scenario, position)) { useUpgrade.getState().open({ reason: 'ranges' }); return }
     const cur = map[key] ?? 'fold'
     const nextAct = cycleActs[(cycleActs.indexOf(cur) + 1) % cycleActs.length]
     const next: Custom = { ...custom, [scenario]: { ...custom[scenario], [position]: { ...custom[scenario][position], [key]: nextAct } } }
@@ -739,9 +760,10 @@ function RangeEditor({ custom, setCustom, onValidate }: { custom: Custom; setCus
           {/* position */}
           <div className="flex gap-1 flex-wrap">
             {POSITIONS.map(p => (
-              <button key={p} onClick={() => setPosition(p)} className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold border ${position === p ? 'bg-[#c9a227] text-black border-[#c9a227]' : 'bg-white/5 text-white/50 border-white/10'}`}>{p}</button>
+              <button key={p} onClick={() => setPosition(p)} className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold border ${position === p ? 'bg-[#c9a227] text-black border-[#c9a227]' : 'bg-white/5 text-white/50 border-white/10'}`}>{lockedChart(scenario, p) && <Lock size={9} className="inline -mt-0.5 mr-0.5" />}{p}</button>
             ))}
           </div>
+          {!isPro && <p className="text-[10px] leading-snug text-[#f0d060]/80">{t('upg.rangesHint', { n: FREE_RANGE_CHARTS })}</p>}
           {/* click-to-cycle sequence */}
           <div>
             <span className="text-[9px] uppercase tracking-widest text-white/40 font-bold">{t('htr.clickToCycle')}</span>

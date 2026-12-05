@@ -31,7 +31,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
-| **Coach** (290) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité) | `npm run bench:coach` |
+| **Coach** (299) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité) | `npm run bench:coach` |
 | **Moteur** (118) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`), **bots préflop : AK/QQ+ jamais foldés vs 3-bet/4-bet tapis (≤ 120 BB) + call-off à la cote du pot** | `npm run bench:engine` |
 | **Fuzzer d'invariants** (1 000 mains, ~45 s, DANS `check`) | `tools/coach-invariants.ts` | 1 000 mains jouées (500 Barrel Mastery + 500 Marrakech, héros qui suit le coach ou dévie) + bancs dédiés ; 7 règles vérifiées à chaque décision : passage multiway → HU, doublette basse, outs exacts (recomptés indépendamment) + STATION, board couleur sans bloqueur, JJ/TT sous une overcard sur flop sec, panneaux synchronisés (encadré turn ⇄ action, aucun texte copié d'une street à l'autre, Decision Map), mix 30/30/20/20 Barrel Mastery. Rapport règle par règle, code 1 si anomalie (`HANDS=…`, `SEED=…`) | `npm run bench:fuzz` |
 | **PRO vs GTO** (hors `check`, ~2 min) | `tools/pro-bench.ts` | 100 MTT coach GTO vs 100 MTT coach 🔥 PRO EXPLOIT contre un pool STATION / NIT / REG / MANIAC : ITM, tables finales, stack au niveau 8, red line (`N=…`, `ITERS=…`, `STRICT=1` → code 1 si PRO < GTO) | `npm run bench:pro` |
@@ -109,6 +109,12 @@ franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Mon
   réécrite autour de la nouvelle carte (`streetAware`, variantes `*_again`) — jamais copiée mot pour mot.
   Le lobby Hand Trainer = 4 piliers : Preflop Ranges (GTO / PRO / MY RANGES + éditeur) · Postflop Reflex (Spot Reading +
   Le bon coup) · Barrel Mastery (+ drill Turn Projection) · Marrakech Turbo Sim.
+- **`src/renderer/src/lib/freemium.ts`** — les droits GRATUIT vs MEMBRE PRO (purs, section AA du banc) : 8 mains Hand Trainer
+  par jour (minuit local) dont 2 d'essai Barrel Mastery / Marrakech, 🔥 PRO EXPLOIT réservé au PRO, éditeur My Ranges = 1 chart,
+  série de jours, `PRICE` (14,99 €/mois · 89 €/an). Compteurs : `store/usageStore.ts` (`tryStartHand(module)` à CHAQUE nouveau
+  spot ; localStorage + miroir Supabase `daily_usage` dont les compteurs ne font que monter). Modale unique `UpgradeModal`
+  (montée dans AppLayout, ouverte via `store/upgradeStore`). `isPro` = la ligne `subscriptions` côté serveur (webhook Lemon
+  Squeezy ou grant admin SQL) — plus AUCUN déblocage côté client. La grille tarifaire `PricingCards` est partagée landing ⇄ app.
 - **`src/renderer/src/lib/simEngine.ts`** — moteur de SIMULATION séparé (Monte-Carlo équité/tournois),
   pur lui aussi. À ne pas confondre avec le moteur live (GamePage/pokerEngine).
 - **`src/renderer/src/components/RangeAssistant.tsx`** — le panneau coach (onglets Range / 🧠 histoire).

@@ -1,25 +1,22 @@
-import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import { Crown, Menu } from 'lucide-react'
 import { useAuthStore } from '../../store/authStore'
 import { useIsPro } from '../../lib/entitlements'
-import { playersOnline } from '../../lib/leaderboard'
+import UserStatusBadge from '../UserStatusBadge'
 import LanguageSwitcher from '../LanguageSwitcher'
 import SoundToggle from '../SoundToggle'
 import WindowControls from './WindowControls'
 
-// Persistent top bar shown on every menu page (via AppLayout): players-online social
-// proof, language + sound, and the profile chip with the Pro crown — so the crown and
-// controls stay visible no matter which page you're on.
+// Persistent top bar shown on every menu page (via AppLayout): the player's REAL status
+// (👑 MEMBRE PRO or free hands left today + streak), language + sound, and the profile chip
+// with the Pro crown — so the crown and controls stay visible no matter which page you're on.
 export default function TopBar({ onMenu }: { onMenu?: () => void }): JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { user } = useAuthStore()
   const isPro = useIsPro()
-  const [online, setOnline] = useState(() => playersOnline())
-  useEffect(() => { const id = setInterval(() => setOnline(playersOnline()), 4000); return () => clearInterval(id) }, [])
   const displayName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split('@')[0] || 'Joueur'
   const avatarUrl = user?.user_metadata?.avatar_url || user?.user_metadata?.picture || null
 
@@ -37,11 +34,8 @@ export default function TopBar({ onMenu }: { onMenu?: () => void }): JSX.Element
         </button>
       )}
 
-      {/* Players online — social proof (stays on every page) */}
-      <div className="app-drag-none hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 shadow-[0_0_18px_-8px_rgba(16,185,129,0.6)]">
-        <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" /><span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" /></span>
-        <span className="text-[11px] text-white/75 font-medium">{t('lobby.online', { count: online.toLocaleString() })}</span>
-      </div>
+      {/* the player's real status (no fake "online" counter) */}
+      <UserStatusBadge />
 
       <div className="flex-1" />
 

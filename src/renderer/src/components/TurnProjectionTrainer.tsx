@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useUsage } from '../store/usageStore'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import { ChevronLeft, Play, ArrowRight } from 'lucide-react'
@@ -32,6 +33,7 @@ export default function TurnProjectionTrainer({ onBack }: { onBack: () => void }
   const [recent, setRecent] = useState<TPSpot[]>([])   // feeds the SPR / structure rotation
 
   const start = () => {
+    if (!useUsage.getState().tryStartHand('turnproj')) return      // daily free quota
     const sp = generateTurnSpot(format, Math.random, recent)
     setRecent(r => [...r.slice(-4), sp]); setSpot(sp); setStep(1); setAns({})
   }

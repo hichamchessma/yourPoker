@@ -3,13 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import { Trophy, Search, Crown, Flame, TrendingUp, Users, Spade } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
-import { getRoster, playersOnline, recentWins, heroRank, type RosterPlayer } from '../lib/leaderboard'
+import { getRoster, recentWins, heroRank, type RosterPlayer } from '../lib/leaderboard'
 import { computePlayerStats } from '../lib/playerStats'
 
 const fmt = (n: number) => Math.round(n).toLocaleString('fr-FR')
 
-// Deterministic "online" flag per player, drifting slowly so dots feel alive.
-function isOnline(id: number, bucket: number) { return ((id * 7 + bucket) % 5) < 2 }
 
 export default function LeaderboardPage() {
   const { t } = useTranslation()
@@ -21,15 +19,12 @@ export default function LeaderboardPage() {
   const heroRating = Math.round(1200 + Math.min(720, stats.totalHands * 2) + (stats.tourItmPct - 15) * 8 + (stats.cashNetBB > 0 ? 60 : 0))
   const hero = useMemo(() => heroRank(heroRating), [heroRating])
 
-  const [online, setOnline] = useState(() => playersOnline())
   const [wins, setWins] = useState(() => recentWins(8))
   const [query, setQuery] = useState('')
-  const bucket = Math.floor(Date.now() / 20000)
 
   useEffect(() => {
-    const a = setInterval(() => setOnline(playersOnline()), 4000)
     const b = setInterval(() => setWins(recentWins(8)), 8000)
-    return () => { clearInterval(a); clearInterval(b) }
+    return () => clearInterval(b)
   }, [])
 
   const list = useMemo(() => {
@@ -49,10 +44,6 @@ export default function LeaderboardPage() {
         <div className="flex items-center gap-3 mb-1">
           <Trophy className="text-[#c9a227]" size={24} />
           <h1 className="text-xl font-black text-[#c9a227] uppercase tracking-[0.2em]">{t('nav.leaderboard')}</h1>
-          <span className="ml-auto flex items-center gap-2 text-[12px] text-white/55">
-            <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" /><span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" /></span>
-            {t('lobby.online', { count: fmt(online) })}
-          </span>
         </div>
         <p className="text-[11px] text-white/35 mb-4">{t('lb.ranked', { count: fmt(roster.length + 1) })}</p>
 
@@ -117,7 +108,6 @@ export default function LeaderboardPage() {
               <div key={p.id} className="grid grid-cols-[48px_1fr_70px_70px_80px] gap-2 px-4 py-2 items-center hover:bg-white/[0.03] transition-colors">
                 <span className={`font-mono font-bold text-[12px] ${p.rank <= 3 ? 'text-[#c9a227]' : 'text-white/40'}`}>{p.rank}</span>
                 <span className="flex items-center gap-2 min-w-0">
-                  {isOnline(p.id, bucket) && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" title={t('lb.online')} />}
                   <span className="text-[12px] text-white/80 truncate">{p.flag} {p.name}</span>
                   <span className="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide flex-shrink-0" style={{ background: p.tierColor + '1f', color: p.tierColor }}>{t(p.tier)}</span>
                 </span>

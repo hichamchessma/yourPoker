@@ -11,6 +11,7 @@ interface FxState {
   /** Coach strategy: GTO baseline, or EXPLOIT (deviates vs each opponent's live profile). */
   coachMode: 'gto' | 'exploit'
   toggleCoachMode: () => void
+  setCoachMode: (m: 'gto' | 'exploit') => void
 }
 
 function initial(): boolean {
@@ -26,6 +27,10 @@ export const useFxStore = create<FxState>((set, get) => ({
   coachMode: initialMode(),
   toggleCoachMode: () => {
     const coachMode = get().coachMode === 'gto' ? 'exploit' : 'gto'
+    try { localStorage.setItem(LS_COACH_MODE, coachMode) } catch { /* private mode */ }
+    set({ coachMode })
+  },
+  setCoachMode: (coachMode) => {
     try { localStorage.setItem(LS_COACH_MODE, coachMode) } catch { /* private mode */ }
     set({ coachMode })
   },

@@ -32,7 +32,7 @@
   "landing": {
     "signIn": "Sign in",
     "footerDisclaimer": "Poker training tool — no real-money gambling, no monetary winnings.",
-    "badge": "🔥 NEW · THE DUOLINGO OF EXPLOITATIVE POKER (LIVE & ONLINE)",
+    "badge": "🔥 NEW · DAILY TRAINING FOR EXPLOITATIVE POKER (LIVE & ONLINE)",
     "heroTitle1": "Stop playing like a GTO robot.",
     "heroTitle2": "Learn to crush real tables.",
     "heroSub": "Train 3 minutes a day on real spots against Calling Stations, Nits and Maniacs. The coach analyses your sizings, your SPR and how many BB you leave on the table.",
@@ -40,7 +40,7 @@
     "ctaDemoShort": "Try a spot",
     "ctaDemoNote": "10 seconds · no sign-up · the app's real coach",
     "baTitle": "Before / After: why players lose in Live & Turbo",
-    "baBeforeTitle": "❌ What 90% of players do",
+    "baBeforeTitle": "❌ The mistakes that cost the most at the tables",
     "baBefore1": "Bluff Calling Stations over 3 streets",
     "baBefore2": "C-bet with no plan, on autopilot",
     "baBefore3": "Get run over in Turbo tournaments at 20 BB",
@@ -127,7 +127,7 @@
   "pricing": {
     "back": "Back",
     "title": "Level up to Pro",
-    "sub": "Unlock simulation, scenarios and the advanced coach. Become a +EV player.",
+    "sub": "Unlimited training, full 🔥 PRO EXPLOIT, unlimited Barrel Mastery & Marrakech, debriefs priced in BB.",
     "monthly": "Monthly",
     "yearly": "Yearly",
     "free": "Free",
@@ -140,9 +140,6 @@
     "popular": "Popular",
     "goPro": "Go Pro",
     "youArePro": "You're Pro 🎉",
-    "proActivated": "Pro access activated. Enjoy!",
-    "backToFree": "(test: back to free)",
-    "betaNote": "Beta: Pro is free for now — payments coming soon.",
     "disclaimer": "Poker training tool — no real-money gambling. Cancel anytime.",
     "free1": "Hand Trainer (spot reading & decisions)",
     "free2": "Cash game with a live coach",
@@ -155,15 +152,15 @@
     "pro4": "Advanced tournament coach (ICM, re-shove, bubble)",
     "pro5": "Full history + unlimited replay",
     "pro6": "Priority support",
-    "betaOffered": "During the beta, Pro is free.",
     "gateSimTitle": "Simulation",
     "gateSimDesc": "The test bench that measures the coach's EV over thousands of hands. Pro members only.",
     "gateScenTitle": "Custom scenario",
-    "gateScenDesc": "Re-create any spot (cards, board, stacks) to test the coach. Pro members only."
+    "gateScenDesc": "Re-create any spot (cards, board, stacks) to test the coach. Pro members only.",
+    "freeGo": "Train for free",
+    "checkoutOff": "Checkout isn't open on this version yet — try again soon."
   },
   "lobby": {
     "launchTraining": "Start a training",
-    "online": "{{count}} online",
     "viewProfile": "View my profile",
     "balance": "Balance",
     "balanceUnit": "practice chips",
@@ -230,7 +227,6 @@
     "colRating": "Rating",
     "colItm": "ITM",
     "colRoi": "ROI",
-    "online": "Online",
     "noPlayer": "No player found.",
     "players": "{{count}} players",
     "top100": "Top 100 shown",
@@ -1942,5 +1938,27 @@
     "nextHand": "Next hand ({{n}} left)",
     "signup": "Create your free account to continue",
     "saveProgress": "Create my account to keep my progress"
+  },
+  "status": {
+    "pro": "PRO MEMBER",
+    "free": "{{left}}/{{n}} free hands today",
+    "freeTip": "Free training hands left today — resets at midnight. Go PRO for unlimited.",
+    "streak_one": "{{count}} day",
+    "streak_other": "{{count}} days"
+  },
+  "upg": {
+    "quotaTitle": "Your {{n}} free hands for today are played",
+    "quotaDesc": "Come back after midnight for {{n}} new hands, or become a PRO MEMBER to train without limits, right now.",
+    "premiumTitle": "Your {{trials}} Barrel Mastery / Marrakech trial hands are played",
+    "premiumDesc": "On the free plan these two simulators give {{trials}} hands a day (counted in your {{n}} hands). The other modules stay open; PRO makes everything unlimited.",
+    "proModeTitle": "🔥 PRO EXPLOIT is for PRO members",
+    "proModeDesc": "The mode that exploits every profile (STATION, NIT, MANIAC, REG) instead of playing like a robot. On the free plan you train in GTO.",
+    "rangesTitle": "My Ranges: one custom chart on the free plan",
+    "rangesDesc": "You already customised one chart (scenario × position). Reset it to standard to edit another one, or go PRO to edit all your ranges.",
+    "rangesHint": "Free: {{n}} customisable chart (scenario × position) — 🔒 = PRO.",
+    "proWouldPlay": "What 🔥 PRO EXPLOIT plays on this spot",
+    "seePro": "See what PRO EXPLOIT would have played on this hand",
+    "later": "Later",
+    "laterQuota": "Come back tomorrow"
   }
 }
