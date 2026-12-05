@@ -220,14 +220,14 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
   }
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="w-full max-w-5xl mt-2">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="w-full max-w-[1500px] mt-2">
       <div className="rounded-2xl border border-white/10 bg-black/40 px-3 py-2 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
         <button onClick={onBack} className="flex items-center gap-1 text-[10px] text-white/40 hover:text-white/70 uppercase tracking-widest"><ChevronLeft size={13} /> {t('mk.quit')}</button>
         <span className="font-black" style={{ color: ACCENT }}>{t('mb.title')} · {scn.phase === 2 ? 'MTT' : 'CASH'} {depth} BB</span>
         <span className="ml-auto">{modeSwitch}</span>
         <span className="w-full sm:w-auto text-white/45 text-[10.5px]">{t('mb.sess', { n: sess.spots, rate, fe: fmt(sess.fe), streak: sess.streak })}</span>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[62fr_38fr] gap-4 items-start">
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
           <p className="text-[11px] text-white/70 mb-1">{t('mb.recap', { count: scn.seats.filter(x => x.role === 'vill').length, pos: scn.heroPos, bb: fmt(scn.openBB), callers })}</p>
           {scn.multiway && <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">3-WAY</span>}
