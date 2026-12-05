@@ -321,3 +321,17 @@ export function optimalPlan(scn: MScenario, flopState: MState, mode: BMMode): { 
 export type VRead = 'monster' | 'strong' | 'medium' | 'draw' | 'weak' | 'air'
 export const villainRead = (scn: MScenario, hole: Card[], street: MStreet): VRead => handClass(hole, boardAt(scn, street))
 export { scoreOf }
+
+const C = (s: string): Card => ({ rank: s[0], suit: ({ s: '♠', h: '♥', d: '♦', c: '♣' } as Record<string, string>)[s[1]] } as Card)
+/** The landing page's live demo spot: A♦ J♣ opened from the CO, the BTN (STATION) and the BB (REG) call; 9♥ 8♥ 5♠ — the c-bet trap. */
+export function signatureSpot(): MScenario {
+  const vill: Record<string, [MTag, [Card, Card]]> = { BTN: ['station', [C('7s'), C('7c')]], BB: ['reg', [C('Th'), C('9c')]] }
+  const seats: MSeat[] = SEATS.map(pos => pos === 'CO'
+    ? { pos, tag: 'reg', stack0: 100, role: 'hero', hole: [C('Ad'), C('Jc')] }
+    : vill[pos] ? { pos, tag: vill[pos][0], stack0: 100, role: 'vill', hole: vill[pos][1], always: true }
+    : { pos, tag: 'reg', stack0: 100, role: 'other' })
+  return {
+    id: 'landing-signature', arch: 0, multiway: true, phase: 1, level: 0, sb: 1, bb: 2, playersLeft: 0, itm: 0, seats, heroPos: 'CO',
+    hole: [C('Ad'), C('Jc')], board: ['9h', '8h', '5s', '2c', 'Kd'].map(C), openBB: 2.5,
+  }
+}

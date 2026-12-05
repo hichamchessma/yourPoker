@@ -15,8 +15,8 @@ import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
 import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptions, judge as mkJudge, play as mkPlay, handGrade as mkGrade, type MMode } from '../src/renderer/src/lib/marrakechSim'
-import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop } from '../src/renderer/src/lib/barrelMastery'
-import { handClass as mkHandClass } from '../src/renderer/src/lib/marrakechSim'
+import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop, signatureSpot } from '../src/renderer/src/lib/barrelMastery'
+import { handClass as mkHandClass, playWith, opponentsOf } from '../src/renderer/src/lib/marrakechSim'
 import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
@@ -1252,6 +1252,11 @@ console.log('Z. Bilan quantifié:')
     && reflexOf(step({ choice: 'bet33', best: 'bet66' })) === 'rxSizing' && reflexOf(null) === 'rxClean', 'le réflexe suit l’erreur clé (bluff sans histoire, multiway, hero-call, sizing)')
   const d = debriefHand([step({ street: 'flop', choice: 'bet33', best: 'bet33', score: 100 }), step({}), step({ street: 'river', choice: 'check', best: 'bet100', score: 30, amts: { check: 0, bet100: 30 }, pot: 30 })])
   t(d.align === 43 && d.worst?.street === 'river' && d.evLoss === 34.2, 'l’erreur clé = la plus coûteuse en BB (river 100 % manquée), alignement = moyenne des scores')
+  // the landing page's live demo: what it promises must stay true
+  const scn = signatureSpot(), st0 = startBarrel(scn), v = judgeBarrel(scn, st0, 'pro')
+  const sc = (o: 'check' | 'bet33' | 'shove') => playWith(scn, st0, o, v, 'pro', ['check', 'bet33', 'shove']).steps[0].score
+  t(st0.street === 'flop' && opponentsOf(st0).length === 2 && v.best === 'check' && v.why.key === 'mb.wMwCheck' && sc('check') === 100 && sc('bet33') === 0 && sc('shove') === 0,
+    'démo landing : A♦J♣ sur 9♥8♥5♠ en 3-way (STATION) → PRO EXPLOIT check-back (c-bet 33 % et tapis = 0/100)')
 }
 
 console.log('\n' + '═'.repeat(52))

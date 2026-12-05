@@ -86,4 +86,4 @@ export const PLAN_PRO = [
   'Support prioritaire',
 ]
 
-export const PRICE = { monthly: 9.99, yearly: 79, currency: '€' }
+export const PRICE = { monthly: 14.99, yearly: 89, currency: '€' }
