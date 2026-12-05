@@ -1899,5 +1899,10 @@
     "rxMissedBet": "Cuando la carta o el perfil te dan ventaja, apuesta: pasar deja EV (fold equity o valor) sobre la mesa.",
     "rxSizing": "Un tamaño por intención: 33 % en board seco, 66 % para un 2-barrel o valor, 100 % polarizado en el river.",
     "rxGeneric": "Relee la textura y el perfil antes de cada calle: el plan cambia cuando cambia el board o el número de jugadores."
+  },
+  "mob": {
+    "log": "Log",
+    "yourAction": "¿Tu acción?",
+    "toCall": "{{bb}} BB para pagar"
   }
 }

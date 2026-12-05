@@ -1899,5 +1899,10 @@
     "rxMissedBet": "Quand la carte ou le profil te donnent l'avantage, mise : checker laisse de l'EV (fold equity ou value) sur la table.",
     "rxSizing": "Une taille par intention : 33 % sur board sec, 66 % pour un 2-barrel ou la value, 100 % polarisé à la river.",
     "rxGeneric": "Relis la texture et le profil avant chaque street : le plan change quand le board ou le nombre de joueurs change."
+  },
+  "mob": {
+    "log": "Log",
+    "yourAction": "Ton action ?",
+    "toCall": "{{bb}} BB à payer"
   }
 }

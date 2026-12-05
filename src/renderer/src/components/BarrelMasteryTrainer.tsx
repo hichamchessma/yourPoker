@@ -4,6 +4,8 @@ import { motion } from 'framer-motion'
 import { ChevronLeft, Play, ArrowRight, Route } from 'lucide-react'
 import { MiniTable, HandLog, TAG_KEY, SeverityBadge, DebriefSummary, whyText } from './PokerMiniTable'
 import { debriefHand } from '../lib/handDebrief'
+import { MobileTrainerShell } from './MobileTrainerShell'
+import { useDevice } from '../lib/useDevice'
 import { useFxStore } from '../store/fxStore'
 import { classifyTurn, turnBoxImpact, type TurnWhy } from '../lib/turnProjection'
 import { optAmount, handGrade, boardAt, sprOf, opponentsOf, type MScenario, type MState, type MOpt, type MStreet } from '../lib/marrakechSim'
@@ -56,6 +58,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
   const [flop0, setFlop0] = useState<MState | null>(null)
   const [plan, setPlan] = useState<BMPlan | null>(null)
   const [sess, setSess] = useState({ spots: 0, ok: 0, total: 0, fe: 0, streak: 0 })
+  const phone = useDevice().width < 768
 
   const deal = () => {
     const { scn: s } = generateBalancedSpot({ format, mode })
@@ -67,6 +70,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
     const next = playBarrel(scn, st, o, mode)
     setSt(next)
     if (next.over) {
+      if (phone) window.scrollTo({ top: 0 })
       setPlan(optimalPlan(scn, flop0!, mode).plan)
       const g = handGrade(next)
       const ok = next.steps.filter(x => x.score >= 90).length
@@ -83,16 +87,17 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const modeSwitch = (
+  const switchOf = (compact: boolean) => (
     <div className="flex rounded-lg overflow-hidden border border-white/10 text-[10px] font-black">
       {(['gto', 'pro'] as BMMode[]).map(m => (
-        <button key={m} onClick={() => setMode(m)} className="px-2.5 py-1.5 transition-colors"
+        <button key={m} onClick={() => setMode(m)} className={`${compact ? 'px-2 py-1' : 'px-2.5 py-1.5'} transition-colors whitespace-nowrap`}
           style={mode === m ? { background: m === 'pro' ? '#f97316' : '#00d4ff', color: '#0b0716' } : { color: 'rgba(255,255,255,0.55)' }}>
-          {m === 'gto' ? 'GTO' : '🔥 PRO EXPLOIT'}
+          {m === 'gto' ? 'GTO' : compact ? '🔥 PRO' : '🔥 PRO EXPLOIT'}
         </button>
       ))}
     </div>
   )
+  const modeSwitch = switchOf(false)
 
   if (!scn || !st) {
     return (
@@ -134,6 +139,32 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
     const turnInfo = st.street === 'turn' ? { ...classifyTurn(scn.hole, board.slice(0, 3), board[3]), impact: turnBoxImpact(scn.hole, board.slice(0, 3), board[3], judgeBarrel(scn, st, mode).best) } : null
     const toCall = Math.max(0, Math.max(...st.ps.map(p => p.bet)) - heroP.bet)
     const opps = opponentsOf(st).length
+    // phone: the whole hand on one screen, zero scroll (the debrief goes back to the scrolling page)
+    if (phone) {
+      const spr = sprOf(st)
+      return (
+        <MobileTrainerShell
+          status={<>
+            <button onClick={onBack} className="flex items-center text-[10px] uppercase tracking-wider text-white/50 active:scale-95"><ChevronLeft size={15} /><span className="max-[380px]:hidden">{t('mk.quit')}</span></button>
+            <span className="font-black truncate min-w-0" style={{ color: ACCENT }}>{t('mb.title')} · {depth} BB</span>
+            <span className="ml-auto shrink-0">{switchOf(true)}</span>
+            <span className="shrink-0 text-[10px] text-white/50">{sess.spots} · {rate}% · 🔥{sess.streak}</span>
+          </>}
+          pill={[opps >= 2 ? `${opps + 1}-Way` : 'Heads-up', `${t('mk.pot')} ${fmt(st.pot)} BB`, `SPR ${fmt(spr)}`].join(' · ')}
+          table={<MiniTable scn={scn} st={st} compact />}
+          info={turnInfo && (
+            <p className="text-[10px] leading-snug text-white/70 mb-1.5 line-clamp-3 border-l-2 pl-2"
+              style={{ borderColor: turnInfo.impact === 'aggro' ? '#22c55e' : turnInfo.impact === 'stop' ? '#ef4444' : turnInfo.impact === 'blocked' ? '#f59e0b' : '#eab308' }}>
+              <b className="text-white/85">{t('mk.turnImpact', { card: board[3].rank + board[3].suit })}</b> {turnInfo.impact === 'blocked' ? t('mk.impactBlocked') : t(WHY_KEY[turnInfo.why])}
+            </p>
+          )}
+          prompt={`${t(STREET_KEY[st.street]).toUpperCase()} · SPR ${fmt(spr)} · ${t('mk.pot')} ${fmt(st.pot)} BB — ${toCall > 0 ? t('mob.toCall', { bb: fmt(toCall) }) : t('mob.yourAction')}`}
+          options={opts.map(o => ({ o, label: optLabel(o, optAmount(scn, st, o)) }))}
+          onChoose={choose}
+          log={<HandLog st={st} accent={ACCENT} />}
+        />
+      )
+    }
     panel = (
       <div className="rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
         <p className="text-[10px] uppercase tracking-widest font-bold mb-1" style={{ color: ACCENT }}>{t(STEP_KEY[st.street])}</p>
@@ -150,7 +181,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
         <div className="grid grid-cols-2 gap-2">
           {opts.map(o => (
             <button key={o} onClick={() => choose(o)}
-              className={`py-2.5 px-2 rounded-xl text-[11.5px] font-black uppercase tracking-wide border transition-all hover:scale-[1.02] ${o === 'fold' ? 'border-red-500/30 text-red-300 bg-red-500/10' : o === 'check' || o === 'call' ? 'border-white/15 text-white/85 bg-white/5' : 'border-violet-400/40 text-violet-200 bg-violet-500/10'}`}>
+              className={`py-2.5 px-2 rounded-xl text-[11.5px] font-black uppercase tracking-wide border transition-all hover:scale-[1.02] active:scale-95 ${o === 'fold' ? 'border-red-500/30 text-red-300 bg-red-500/10' : o === 'check' || o === 'call' ? 'border-white/15 text-white/85 bg-white/5' : 'border-violet-400/40 text-violet-200 bg-violet-500/10'}`}>
               {optLabel(o, optAmount(scn, st, o))}
             </button>
           ))}
@@ -165,7 +196,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
     const resKey = o.how === 'showdown' ? RESULT_KEY[o.result] : RESULT_KEY[o.how]
     const dbf = debriefHand(st.steps)
     panel = (
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
+      <motion.div initial={{ opacity: 0, x: 48 }} animate={{ opacity: 1, x: 0 }} transition={{ type: 'spring', damping: 26, stiffness: 220 }} className="order-first lg:order-none rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
         <div className="flex items-center gap-4 mb-3">
           <div className="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl font-black border-2"
             style={{ color: GRADE_COLOR[g.grade], borderColor: GRADE_COLOR[g.grade], background: GRADE_COLOR[g.grade] + '18' }}>{g.grade}</div>

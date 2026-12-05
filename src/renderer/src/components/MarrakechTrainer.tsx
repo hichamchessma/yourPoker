@@ -4,6 +4,8 @@ import { motion } from 'framer-motion'
 import { ChevronLeft, Play, ArrowRight, Trophy } from 'lucide-react'
 import { MiniTable, HandLog, SeverityBadge, DebriefSummary, whyText } from './PokerMiniTable'
 import { debriefHand } from '../lib/handDebrief'
+import { MobileTrainerShell } from './MobileTrainerShell'
+import { useDevice } from '../lib/useDevice'
 import { useFxStore } from '../store/fxStore'
 import { classifyTurn, turnBoxImpact, type TurnWhy } from '../lib/turnProjection'
 import {
@@ -37,6 +39,7 @@ const RAISE_LABEL: Record<PreCtx, string> = { rfi: 'mk.gOpen', iso: 'mk.gIso', v
 const GRID_COLOR: Record<GridAct, string> = { raise: '#dc2626', call: '#16a34a', fold: '#1f2937' }
 const GRADE_COLOR: Record<string, string> = { S: '#f5c542', A: '#4ade80', B: '#38bdf8', C: '#fb923c', D: '#f87171' }
 const MODE_LABEL: Record<MMode, string> = { gto: 'GTO', pro: '🔥 PRO EXPLOIT', mine: '👤 MY RANGES' }
+const MODE_SHORT: Record<MMode, string> = { gto: 'GTO', pro: '🔥 PRO', mine: '👤 MINE' }
 const MODE_COLOR: Record<MMode, string> = { gto: '#00d4ff', pro: '#f97316', mine: '#c9a227' }
 const R = 'AKQJT98765432'
 const gkey = (i: number, j: number) => i === j ? R[i] + R[j] : i < j ? R[i] + R[j] + 's' : R[j] + R[i] + 'o'
@@ -54,6 +57,7 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
   const [scn, setScn] = useState<MScenario | null>(null)
   const [st, setSt] = useState<MState | null>(null)
   const [sess, setSess] = useState({ hands: 0, sum: 0, streak: 0, net: 0 })
+  const phone = useDevice().width < 768
 
   const deal = () => {
     const s = generateMarrakechScenario({ avoidArch: scn?.arch })
@@ -65,6 +69,7 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
     const next = play(scn, st, o, mode, { myRanges })
     setSt(next)
     if (next.over) {
+      if (phone) window.scrollTo({ top: 0 })
       const g = handGrade(next)
       setSess(x => ({ hands: x.hands + 1, sum: x.sum + g.score, streak: g.score >= 75 ? x.streak + 1 : 0, net: Math.round((x.net + next.over!.net) * 10) / 10 }))
     }
@@ -79,16 +84,17 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const modeSwitch = (
+  const switchOf = (compact: boolean) => (
     <div className="flex rounded-lg overflow-hidden border border-white/10 text-[10px] font-black">
       {(['gto', 'pro', 'mine'] as MMode[]).map(m => (
-        <button key={m} onClick={() => setMode(m)} className="px-2 py-1.5 transition-colors whitespace-nowrap"
+        <button key={m} onClick={() => setMode(m)} className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} transition-colors whitespace-nowrap`}
           style={mode === m ? { background: MODE_COLOR[m], color: '#0b0716' } : { color: 'rgba(255,255,255,0.55)' }}>
-          {MODE_LABEL[m]}
+          {compact ? MODE_SHORT[m] : MODE_LABEL[m]}
         </button>
       ))}
     </div>
   )
+  const modeSwitch = switchOf(false)
 
   if (!scn || !st) {
     return (
@@ -150,6 +156,31 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
     const turnInfo = st.street === 'turn' ? { ...classifyTurn(scn.hole, board.slice(0, 3), board[3]), impact: turnBoxImpact(scn.hole, board.slice(0, 3), board[3], judge(scn, st, mode, { myRanges }).best) } : null
     const toCall = Math.max(0, Math.max(...st.ps.map(p => p.bet)) - heroP.bet)
     const opps = st.ps.filter(p => !p.folded && !p.hero).length
+    // phone: the whole hand on one screen, zero scroll (the debrief goes back to the scrolling page)
+    if (phone) {
+      return (
+        <MobileTrainerShell
+          status={<>
+            <button onClick={onBack} className="flex items-center text-[10px] uppercase tracking-wider text-white/50 active:scale-95"><ChevronLeft size={15} /><span className="max-[380px]:hidden">{t('mk.quit')}</span></button>
+            <span className="font-black truncate min-w-0" style={{ color: ACCENT }}>{t('mk.lvl', { n: scn.level })} · {fmt(heroP.stack + heroP.bet)} BB</span>
+            <span className="ml-auto shrink-0">{switchOf(true)}</span>
+            <span className="shrink-0 text-[10px] text-white/50">{sess.hands} · {avg} · 🔥{sess.streak}</span>
+          </>}
+          pill={[opps >= 2 ? `${opps + 1}-Way` : 'Heads-up', `${t('mk.pot')} ${fmt(st.pot)} BB`, st.street !== 'pre' ? `SPR ${fmt(spr)}` : ''].filter(Boolean).join(' · ')}
+          table={<MiniTable scn={scn} st={st} compact />}
+          info={turnInfo && (
+            <p className="text-[10px] leading-snug text-white/70 mb-1.5 line-clamp-3 border-l-2 pl-2"
+              style={{ borderColor: turnInfo.impact === 'aggro' ? '#22c55e' : turnInfo.impact === 'stop' ? '#ef4444' : turnInfo.impact === 'blocked' ? '#f59e0b' : '#eab308' }}>
+              <b className="text-white/85">{t('mk.turnImpact', { card: board[3].rank + board[3].suit })}</b> {turnInfo.impact === 'blocked' ? t('mk.impactBlocked') : t(WHY_KEY[turnInfo.why])}
+            </p>
+          )}
+          prompt={[t(STREET_KEY[st.street]).toUpperCase(), st.street !== 'pre' ? `SPR ${fmt(spr)}` : '', `${t('mk.pot')} ${fmt(st.pot)} BB`].filter(Boolean).join(' · ') + ` — ${toCall > 0 ? t('mob.toCall', { bb: fmt(toCall) }) : t('mob.yourAction')}`}
+          options={opts.map(o => ({ o, label: optLabel(o, optAmount(scn, st, o), ctxNow) }))}
+          onChoose={choose}
+          log={log}
+        />
+      )
+    }
     panel = (
       <div className="rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
         <p className="text-[10px] uppercase tracking-widest font-bold mb-1" style={{ color: ACCENT }}>{t(STEP_KEY[st.street])}</p>
@@ -166,7 +197,7 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
         <div className="grid grid-cols-2 gap-2">
           {opts.map(o => (
             <button key={o} onClick={() => choose(o)}
-              className={`py-2.5 px-2 rounded-xl text-[11.5px] font-black uppercase tracking-wide border transition-all hover:scale-[1.02] ${o === 'fold' ? 'border-red-500/30 text-red-300 bg-red-500/10' : o === 'check' || o === 'call' || o === 'limp' ? 'border-white/15 text-white/85 bg-white/5' : 'border-orange-400/40 text-orange-200 bg-orange-500/10'}`}>
+              className={`py-2.5 px-2 rounded-xl text-[11.5px] font-black uppercase tracking-wide border transition-all hover:scale-[1.02] active:scale-95 ${o === 'fold' ? 'border-red-500/30 text-red-300 bg-red-500/10' : o === 'check' || o === 'call' || o === 'limp' ? 'border-white/15 text-white/85 bg-white/5' : 'border-orange-400/40 text-orange-200 bg-orange-500/10'}`}>
               {optLabel(o, optAmount(scn, st, o), ctxNow)}
             </button>
           ))}
@@ -181,7 +212,7 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
     const resKey = o.how === 'showdown' ? RESULT_KEY[o.result] : RESULT_KEY[o.how]
     const dbf = debriefHand(st.steps)
     panel = (
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
+      <motion.div initial={{ opacity: 0, x: 48 }} animate={{ opacity: 1, x: 0 }} transition={{ type: 'spring', damping: 26, stiffness: 220 }} className="order-first lg:order-none rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
         <div className="flex items-center gap-4 mb-3">
           <div className="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl font-black border-2"
             style={{ color: GRADE_COLOR[g.grade], borderColor: GRADE_COLOR[g.grade], background: GRADE_COLOR[g.grade] + '18' }}>{g.grade}</div>

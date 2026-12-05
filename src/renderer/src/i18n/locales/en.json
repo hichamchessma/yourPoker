@@ -1899,5 +1899,10 @@
     "rxMissedBet": "When the card or the profile gives you the edge, bet: checking leaves EV (fold equity or value) on the table.",
     "rxSizing": "One size per intention: 33% on dry boards, 66% for a 2-barrel or value, 100% polarised on the river.",
     "rxGeneric": "Re-read the texture and the profile before each street: the plan changes when the board or the number of players changes."
+  },
+  "mob": {
+    "log": "Log",
+    "yourAction": "Your action?",
+    "toCall": "{{bb}} BB to call"
   }
 }

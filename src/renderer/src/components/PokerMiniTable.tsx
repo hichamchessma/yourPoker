@@ -23,73 +23,131 @@ const fmt = (x: number) => `${Math.round(x * 10) / 10}`
 
 /** 8 seats around an oval, the hero at the bottom (his cards just under the felt): position, profile,
  *  exact stack; the players still in the hand glow, the folded ones fade (still readable). The felt
- *  leaves the board + pot an empty centre, so no seat ever overlaps them. */
-export function MiniTable({ scn, st }: { scn: MScenario; st: MState }) {
+ *  leaves the board + pot an empty centre, so no seat ever overlaps them. Bets slide as chips from
+ *  the seat toward the pot, the pot flashes gold when it grows, the board is dealt card by card.
+ *  `compact` = the phone layout: fills its parent (wide horizontal oval), big board (≤ 48 px),
+ *  big fanned hero cards, folded seats as minimal pills. */
+export function MiniTable({ scn, st, compact = false }: { scn: MScenario; st: MState; compact?: boolean }) {
   const { t } = useTranslation()
   const board = boardAt(scn, st.street)
   const heroSeatIdx = SEATS.indexOf(scn.heroPos)
-  // felt: 14 % from the top, 24 % from the bottom (room for the hero's cards under it)
-  const CX = 50, CY = 45, RX = 41, RY = 35
-  // everything (cards, labels, chips) grows with the table's real width: 1 at 560 px
+  // desktop felt: 14 % from the top, 24 % from the bottom · phone: 12 % / 26 %, almost full width
+  const G = compact
+    ? { CX: 50, CY: 43, RX: 42, RY: 31, heroY: 71, topMin: 8, felt: { left: '3%', right: '3%', top: '12%', bottom: '26%' } }
+    : { CX: 50, CY: 45, RX: 41, RY: 35, heroY: 77, topMin: 9, felt: { left: '9%', right: '9%', top: '14%', bottom: '24%' } }
+  const { CX, CY, RX, RY } = G
+  // desktop: everything grows with the table's real width (1 at 560 px) · phone: the box is measured
   const ref = useRef<HTMLDivElement>(null)
-  const [k, setK] = useState(1)
+  const [box, setBox] = useState({ w: 560, h: 400 })
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const ro = new ResizeObserver(([e]) => setK(Math.min(1.7, Math.max(0.8, e.contentRect.width / 560))))
+    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }))
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+  const k = compact ? 1 : Math.min(1.7, Math.max(0.8, box.w / 560))
   const z = (n: number) => Math.round(n * k)
   const fs = (n: number) => ({ fontSize: `${(n * k).toFixed(1)}px` })
-  return (
-    <div ref={ref} className="relative w-full mx-auto min-h-[380px]" style={{ aspectRatio: '16 / 11', maxWidth: 1000 }}>
+  // phone: a seat label (~64 px) never leaves the screen, and the board takes all the room left
+  // between the two side seats (46–48 px cards on a 375–390 px screen)
+  const SIDE = 35
+  const bw = compact ? Math.max(36, Math.min(48, Math.floor((box.w - 4 * SIDE - 8) / 5))) : z(34)
+  const bh = Math.round(bw * 1.4)
+  const seatXY = (pos: string) => {
+    const rel = (SEATS.indexOf(pos) - heroSeatIdx + 8) % 8
+    const ang = (90 + rel * 45) * Math.PI / 180
+    const hero = pos === scn.heroPos
+    let x = CX + RX * Math.cos(ang)
+    if (compact && box.w > 0) x = Math.min(100 - SIDE / box.w * 100, Math.max(SIDE / box.w * 100, x))
+    return { ang, x, y: hero ? G.heroY : Math.max(G.topMin, CY + (RY + 4) * Math.sin(ang)) }
+  }
+  const inner = (
+    <>
       <div className="absolute rounded-[50%] border-[6px] border-[#5b3a1a]"
-        style={{ left: '9%', right: '9%', top: '14%', bottom: '24%', background: 'radial-gradient(ellipse at center, #1f6b45 0%, #0f3f28 78%)', boxShadow: 'inset 0 0 28px rgba(0,0,0,0.6), 0 10px 30px rgba(0,0,0,0.45)' }} />
+        style={{ ...G.felt, background: 'radial-gradient(ellipse at center, #1f6b45 0%, #0f3f28 78%)', boxShadow: 'inset 0 0 28px rgba(0,0,0,0.6), 0 10px 30px rgba(0,0,0,0.45)' }} />
       {/* board + pot, alone in the centre */}
-      <div className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5" style={{ left: `${CX}%`, top: `${CY}%` }}>
-        <div className="flex gap-1">
+      <div className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5 z-10" style={{ left: `${CX}%`, top: `${CY}%` }}>
+        <div data-board className="flex gap-[2px]">
           {[0, 1, 2, 3, 4].map(i => board[i]
-            ? <motion.div key={i + board[i].rank + board[i].suit} initial={{ rotateY: 90, opacity: 0 }} animate={{ rotateY: 0, opacity: 1 }} transition={{ delay: i < 3 ? i * 0.08 : 0 }}><PlayingCard rank={board[i].rank} suit={board[i].suit} w={z(34)} h={z(48)} /></motion.div>
-            : <EmptySlot key={i} w={z(34)} h={z(48)} />)}
+            ? <motion.div key={i + board[i].rank + board[i].suit} initial={{ opacity: 0, y: -14, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ delay: i < 3 ? i * 0.08 : 0, type: 'spring', stiffness: 380, damping: 24 }}>
+                <PlayingCard rank={board[i].rank} suit={board[i].suit} w={bw} h={bh} />
+              </motion.div>
+            : <EmptySlot key={i} w={bw} h={bh} />)}
         </div>
-        <span className="font-black text-[#f5c542] bg-black/50 rounded-full px-2.5 py-0.5" style={fs(12)}>{t('mk.pot')} {fmt(st.pot)} BB</span>
+        <motion.span key={st.pot} initial={{ scale: 1.18, boxShadow: '0 0 18px rgba(245,197,66,0.9)' }} animate={{ scale: 1, boxShadow: '0 0 0px rgba(245,197,66,0)' }} transition={{ duration: 0.5 }}
+          className="font-black text-[#f5c542] bg-black/60 rounded-full px-2.5 py-0.5" style={fs(12)}>{t('mk.pot')} {fmt(st.pot)} BB</motion.span>
       </div>
+      {/* the bets: a chip slides from the seat toward the pot */}
+      {st.ps.filter(p => p.bet > 0 && !p.folded).map(p => {
+        const { x, y, ang } = seatXY(p.pos)
+        const bx = x + (CX - x) * 0.3
+        let by = y + (CY - y) * 0.3
+        if (p.hero) by = G.heroY - 7
+        else if (Math.abs(Math.sin(ang)) < 0.5) by += 11          // side seats: under the board's line
+        return (
+          <motion.div key={`${p.pos}-${p.bet}`} className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-1 pointer-events-none"
+            initial={{ left: `${x}%`, top: `${y}%`, opacity: 0, scale: 0.6 }} animate={{ left: `${bx}%`, top: `${by}%`, opacity: 1, scale: 1 }} transition={{ duration: 0.35, ease: 'easeOut' }}>
+            <span className="w-3 h-3 rounded-full border-2 border-dashed border-white/70 bg-[#d4a017] shadow-[0_1px_3px_rgba(0,0,0,0.6)]" />
+            <span className="font-black text-[#f5c542] bg-black/70 rounded px-1" style={fs(10)}>{fmt(p.bet)}</span>
+          </motion.div>
+        )
+      })}
       {scn.seats.map(seat => {
-        const rel = (SEATS.indexOf(seat.pos) - heroSeatIdx + 8) % 8
-        const ang = (90 + rel * 45) * Math.PI / 180
         const isHero = seat.role === 'hero'
-        // the hero sits ON the bottom rail, his cards hang just under it
-        const x = CX + RX * Math.cos(ang), y = isHero ? 77 : Math.max(9, CY + (RY + 4) * Math.sin(ang))
+        const { x, y } = seatXY(seat.pos)
         const p = st.ps.find(q => q.pos === seat.pos)
         const active = !!p && !p.folded
-        const stack = p ? p.stack : seat.stack0 - (seat.pos === 'SB' ? 0.5 : seat.pos === 'BB' ? 2 : 0)
-        const label = <p className="font-black leading-tight whitespace-nowrap" style={fs(10.5)}>{isHero ? `${t('mk.you')} · ` : ''}{seat.pos} · {fmt(Math.max(0, stack))} BB</p>
+        const stack = fmt(Math.max(0, p ? p.stack : seat.stack0 - (seat.pos === 'SB' ? 0.5 : seat.pos === 'BB' ? 2 : 0)))
         if (isHero) {
           return (
-            <div key={seat.pos} className="absolute -translate-x-1/2 flex flex-col items-center gap-1" style={{ left: `${x}%`, top: `${y}%` }}>
-              <div className="rounded-lg px-2 py-0.5 text-center border border-orange-400/80 bg-orange-500/25 text-white shadow-[0_0_12px_rgba(249,115,22,0.35)]">{label}</div>
-              <div className="flex gap-1">{scn.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={z(42)} h={z(59)} />)}</div>
-              {p && p.bet > 0 && <span className="font-black text-[#f5c542] bg-black/60 rounded px-1" style={fs(10)}>{fmt(p.bet)}</span>}
+            <div key={seat.pos} className="absolute -translate-x-1/2 flex flex-col items-center gap-1 z-10" style={{ left: `${x}%`, top: `${y}%` }}>
+              <div className="rounded-lg px-2 py-0.5 text-center border border-orange-400/80 bg-orange-500/25 text-white shadow-[0_0_12px_rgba(249,115,22,0.35)]">
+                <p className="font-black leading-tight whitespace-nowrap" style={fs(compact ? 11 : 10.5)}>{t('mk.you')} · {seat.pos} · {stack} BB</p>
+              </div>
+              {compact
+                ? <div className="flex -space-x-2.5">{scn.hole.map((c, i) => (
+                    <div key={i} className="drop-shadow-[0_6px_8px_rgba(0,0,0,0.65)]" style={{ transform: `rotate(${i ? 4 : -4}deg) translateY(${i ? 1 : 0}px)` }}>
+                      <PlayingCard rank={c.rank} suit={c.suit} w={54} h={74} />
+                    </div>))}</div>
+                : <div className="flex gap-1">{scn.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={z(42)} h={z(59)} />)}</div>}
             </div>
           )
         }
+        // phone: a folded seat is a minimal pill — all the room goes to the hero and the live villains
+        if (compact && !active) {
+          return <span key={seat.pos} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-white/40 rounded-full border border-white/10 bg-black/50 px-1.5 py-px" style={{ left: `${x}%`, top: `${y}%` }}>{seat.pos}</span>
+        }
         return (
-          <div key={seat.pos} className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%`, opacity: active ? 1 : 0.45 }}>
+          <div key={seat.pos} className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10" style={{ left: `${x}%`, top: `${y}%`, opacity: active ? 1 : 0.45 }}>
             {active && p && (
               <div className="flex -space-x-2 mb-0.5">
-                {st.over ? p.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={z(26)} h={z(37)} />) : <><FaceDown w={z(24)} h={z(34)} /><FaceDown w={z(24)} h={z(34)} /></>}
+                {st.over ? p.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={z(26)} h={z(37)} />)
+                  : <><FaceDown w={compact ? 20 : z(24)} h={compact ? 28 : z(34)} /><FaceDown w={compact ? 20 : z(24)} h={compact ? 28 : z(34)} /></>}
               </div>
             )}
             <div className={`rounded-lg px-1.5 py-0.5 text-center border ${active ? 'border-white/40 bg-black/80 text-white shadow-[0_0_10px_rgba(56,189,248,0.35)]' : 'border-white/15 bg-black/60 text-slate-300'}`}>
-              {label}
+              {compact
+                ? <><p className="font-black leading-tight whitespace-nowrap text-[10px]">{seat.pos}</p><p className="font-bold leading-tight whitespace-nowrap text-[9.5px] text-white/80">{stack} BB</p></>
+                : <p className="font-black leading-tight whitespace-nowrap" style={fs(10.5)}>{seat.pos} · {stack} BB</p>}
               <p className="font-bold leading-tight whitespace-nowrap" style={{ color: TAG_COLOR[seat.tag], ...fs(9) }}>{t(TAG_KEY[seat.tag])}</p>
             </div>
-            {p && p.bet > 0 && <span className="mt-0.5 font-black text-[#f5c542] bg-black/60 rounded px-1" style={fs(10)}>{fmt(p.bet)}</span>}
           </div>
         )
       })}
-    </div>
+    </>
+  )
+  if (compact) {
+    // the box: full width, as tall as the screen leaves (≤ 1.3 × the width → the felt stays a horizontal oval)
+    return (
+      <div ref={ref} className="absolute inset-0 flex items-center">
+        <div className="relative w-full" style={{ height: Math.min(box.h, box.w * 1.3) }}>{inner}</div>
+      </div>
+    )
+  }
+  return (
+    <div ref={ref} className="relative w-full mx-auto min-h-[380px]" style={{ aspectRatio: '16 / 11', maxWidth: 1000 }}>{inner}</div>
   )
 }
 
