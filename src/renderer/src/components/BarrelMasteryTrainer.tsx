@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import { ChevronLeft, Play, ArrowRight, Route } from 'lucide-react'
-import { MiniTable, HandLog, TAG_KEY } from './PokerMiniTable'
+import { MiniTable, HandLog, TAG_KEY, SeverityBadge, DebriefSummary, whyText } from './PokerMiniTable'
+import { debriefHand } from '../lib/handDebrief'
 import { useFxStore } from '../store/fxStore'
-import { classifyTurn, type TurnWhy } from '../lib/turnProjection'
+import { classifyTurn, turnBoxImpact, type TurnWhy } from '../lib/turnProjection'
 import { optAmount, handGrade, boardAt, sprOf, opponentsOf, type MScenario, type MState, type MOpt, type MStreet } from '../lib/marrakechSim'
 import {
-  generateBalancedSpot, startBarrel, barrelOptions, playBarrel, optimalPlan, villainRead,
+  generateBalancedSpot, startBarrel, barrelOptions, playBarrel, judgeBarrel, optimalPlan, villainRead,
   type BMFormat, type BMMode, type BMPlan, type VRead,
 } from '../lib/barrelMastery'
 
@@ -43,7 +44,6 @@ function cmpKey(choice: MOpt, best: MOpt): string | null {
   if (a === 0) return 'mb.cmpShouldBet'
   return a < b ? 'mb.cmpTooSmall' : 'mb.cmpTooBig'
 }
-const verdictOf = (score: number) => score >= 90 ? '✅' : score >= 40 ? '⚠️' : '❌'
 const fmt = (x: number) => `${Math.round(x * 10) / 10}`
 
 export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: () => void; onTurnDrill: () => void }) {
@@ -130,7 +130,8 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
 
   let panel: JSX.Element
   if (!st.over) {
-    const turnInfo = st.street === 'turn' ? classifyTurn(scn.hole, board.slice(0, 3), board[3]) : null
+    // the turn box reads the card IN CONTEXT of the coach's advice (never "aggression" next to a check)
+    const turnInfo = st.street === 'turn' ? { ...classifyTurn(scn.hole, board.slice(0, 3), board[3]), impact: turnBoxImpact(scn.hole, board.slice(0, 3), board[3], judgeBarrel(scn, st, mode).best) } : null
     const toCall = Math.max(0, Math.max(...st.ps.map(p => p.bet)) - heroP.bet)
     const opps = opponentsOf(st).length
     panel = (
@@ -142,8 +143,8 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
         <p className="text-[10.5px] text-white/45 mb-3">{opps >= 2 ? t('mk.multiway', { n: opps + 1 }) : t('mk.headsUp')} · SPR {fmt(sprOf(st))} · {t('mk.stack')} {fmt(heroP.stack)} BB</p>
         {turnInfo && (
           <div className="rounded-lg border px-3 py-2 mb-3 text-[11px] leading-relaxed"
-            style={{ borderColor: turnInfo.cat === 'aggro' ? '#22c55e55' : turnInfo.cat === 'stop' ? '#ef444455' : '#eab30855', background: 'rgba(0,0,0,0.25)' }}>
-            <b className="text-white/80">{t('mk.turnImpact', { card: board[3].rank + board[3].suit })}</b> <span className="text-white/65">{t(WHY_KEY[turnInfo.why])}</span>
+            style={{ borderColor: turnInfo.impact === 'aggro' ? '#22c55e55' : turnInfo.impact === 'stop' ? '#ef444455' : turnInfo.impact === 'blocked' ? '#f59e0b88' : '#eab30855', background: 'rgba(0,0,0,0.25)' }}>
+            <b className="text-white/80">{t('mk.turnImpact', { card: board[3].rank + board[3].suit })}</b> <span className="text-white/65">{t(WHY_KEY[turnInfo.why])}</span>{turnInfo.impact === 'blocked' && <span className="block mt-1 text-amber-300/90 font-semibold">🟡 {t('mk.impactBlocked')}</span>}
           </div>
         )}
         <div className="grid grid-cols-2 gap-2">
@@ -154,7 +155,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
             </button>
           ))}
         </div>
-        {last && <p className="mt-3 text-[10.5px] text-white/45">{t('mk.lastChoice')} {verdictOf(last.score)} {optLabel(last.choice, last.amts[last.choice] ?? 0)}</p>}
+        {last && <p className="mt-3 text-[10.5px] text-white/45">{t('mk.lastChoice')} {last.score >= 100 ? '✅' : last.score >= 40 ? '⚠️' : '❌'} {optLabel(last.choice, last.amts[last.choice] ?? 0)}</p>}
         <div className="mt-4 border-t border-white/10 pt-3"><HandLog st={st} accent={ACCENT} /></div>
       </div>
     )
@@ -162,6 +163,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
     const g = handGrade(st)
     const o = st.over
     const resKey = o.how === 'showdown' ? RESULT_KEY[o.result] : RESULT_KEY[o.how]
+    const dbf = debriefHand(st.steps)
     panel = (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-white/10 bg-white/[0.05] backdrop-blur-md p-4">
         <div className="flex items-center gap-4 mb-3">
@@ -173,6 +175,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
             <p className="text-[11px] text-white/60">{t(resKey)} · <b style={{ color: o.net >= 0 ? '#4ade80' : '#f87171' }}>{o.net >= 0 ? '+' : ''}{fmt(o.net)} BB</b></p>
           </div>
         </div>
+        <DebriefSummary steps={st.steps} modeLabel={mode === 'pro' ? 'PRO EXPLOIT' : 'GTO'} label={(s, x) => optLabel(x, s.amts[x] ?? 0)} />
         {/* the villains' hands */}
         <div className="space-y-0.5 mb-3">
           {st.ps.filter(p => !p.hero).map(p => (
@@ -193,14 +196,14 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
             return (
               <div key={i} className="rounded-xl border border-white/10 bg-black/25 p-2.5">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-                  <span className="text-base leading-none">{verdictOf(s.score)}</span>
                   <b className="uppercase tracking-wider text-white/70">{t(STREET_KEY[s.street])}</b>
+                  <SeverityBadge d={dbf.steps[i]} />
                   <span className="text-white/35">SPR {fmt(s.spr)} · {t('mk.pot')} {fmt(s.pot)} BB · {s.opps >= 2 ? t('mk.multiway', { n: s.opps + 1 }) : t('mk.headsUp')}</span>
                   <span className="ml-auto text-white/40">{s.score}/100</span>
                 </div>
                 <p className="text-[11px] mt-1"><span className="text-white/45">{t('mk.yourChoice')}</span> <b className="text-white/85">{optLabel(s.choice, s.amts[s.choice] ?? 0)}</b>
                   {s.choice !== s.best && <> · <span className="text-white/45">{t('mk.bestChoice', { mode: mode === 'pro' ? 'PRO EXPLOIT' : 'GTO' })}</span> <b className="text-[#4ade80]">{optLabel(s.best, s.amts[s.best] ?? 0)}</b></>}</p>
-                <p className="text-[11px] text-white/65 mt-1 leading-relaxed">{t(s.why.key, s.why.p)}</p>
+                <p className="text-[11px] text-white/65 mt-1 leading-relaxed">{whyText(t, s.why)}</p>
                 {cmp && <p className="text-[10.5px] text-violet-200/75 mt-1 leading-relaxed">📏 {t(cmp)}</p>}
               </div>
             )

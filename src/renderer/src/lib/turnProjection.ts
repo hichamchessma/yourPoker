@@ -218,3 +218,12 @@ export function generateTurnSpot(format: 'cash' | 'mtt', rnd: () => number = Mat
   }
   throw new Error('generateTurnSpot: no spot')
 }
+
+/** The turn box of the Barrel Mastery / Marrakech panels, IN CONTEXT of the coach's advice: an
+ *  aggression card while the advice is check / fold (STATION, multiway, showdown value…) reads
+ *  "blocked" — the box can never say "2-barrel" next to a check. */
+export function turnBoxImpact(hole: Card[], flop: Card[], turn: Card, best: string): 'aggro' | 'blocked' | 'neutral' | 'stop' {
+  const cat = classifyTurn(hole, flop, turn).cat
+  const fires = ['bet33', 'bet66', 'bet80', 'bet100', 'shove', 'raise'].includes(best)
+  return cat === 'aggro' && !fires ? 'blocked' : cat
+}

@@ -1799,7 +1799,18 @@
     "wFlushBoardCheck": "4 cartes de la même couleur au board et tu n'en as aucune : check-back — une mise ne se fait payer que par mieux (n'importe quelle carte de la couleur te bat).",
     "wFlushPotControl": "La couleur est possible (3 cartes de la même couleur au board) et tu n'as pas de bloqueur : vs un NIT qui a payé, check / contrôle du pot — sa range est faite de mains qui te battent ou qui ne paient plus.",
     "wFlushThin": "La couleur est possible et tu n'as pas de bloqueur : petite mise de value (33 %) ou check — plus de grosse value, les mains qui paient cher te battent.",
-    "o_bet100": "Mise 100 % · {{bb}} BB"
+    "o_bet100": "Mise 100 % · {{bb}} BB",
+    "wUnderpairDeny": "{{pp}} sous UNE seule overcard sur un flop sec rainbow : petit c-bet 33 % — tu deny l'équité de ses deux cartes hautes (Ax, Qx, broadways) et tu gardes ses paires inférieures dedans ; ta paire est souvent devant, pas besoin de miser gros.",
+    "againPrefix": "{{nc}} ne change pas la lecture :",
+    "impactBlocked": "Carte d'agression en théorie — mais ici le contexte (profil, nombre de joueurs, valeur d'abattage) commande le contrôle : pas de 2-barrel.",
+    "wValue_again": "{{nc}} ne change pas la hiérarchie : tu es toujours devant ce qui paie — on continue ~66 % pour la value.",
+    "wMwControl_again": "{{nc}} et toujours {{n}} joueurs : ta paire moyenne n'a pas progressé — check, on garde le pot petit.",
+    "wGiveUp_again": "{{nc}} ne t'apporte ni équité ni histoire crédible : on reste sur l'abandon, check.",
+    "wMwCheck_again": "{{nc}} tombe et vous êtes encore {{n}} : au moins une range adverse tient toujours — check, pas de bluff multiway.",
+    "wControl_again": "{{nc}} ne change rien à ta main moyenne : check, contrôle du pot jusqu'à l'abattage.",
+    "wMwValue_again": "{{nc}} : toujours {{n}} joueurs et ta main reste en tête — on mise encore pour la value, plus gros en multiway.",
+    "wNoBluffStation_again": "{{nc}} ne crée pas de fold equity face à la STATION : toujours pas de bluff — check.",
+    "wValueMax_again": "{{nc}} : la station paie toujours trop large — on continue gros (75–90 %) pour la value."
   },
   "mb": {
     "title": "Barrel Mastery",
@@ -1858,6 +1869,35 @@
     "wRiverGiveUp": "River sans histoire (pas de tirage raté évident, pas de bloqueur) : abandon après 2 barrels — il a payé deux fois, il a quelque chose.",
     "recap_one": "Préflop : tu ouvres {{pos}} à {{bb}} BB · {{callers}} paie.",
     "recap_other": "Préflop : tu ouvres {{pos}} à {{bb}} BB · {{callers}} paient.",
-    "wRiverMissed": "Le tirage couleur de la turn a raté ({{card}}) : sa range qui a payé deux fois est pleine de tirages brûlés — 3e barrel polarisé 100 %, ils ne peuvent pas payer."
+    "wRiverMissed": "Le tirage couleur de la turn a raté ({{card}}) : sa range qui a payé deux fois est pleine de tirages brûlés — 3e barrel polarisé 100 %, ils ne peuvent pas payer.",
+    "wStationNoBluff_again": "{{nc}} ne change rien face à la STATION : aucune fold equity — check, on abandonne si elle mise.",
+    "wMwCheck_again": "{{nc}} tombe et vous êtes encore {{n}} : deux ranges à faire folder, toujours sans équité — check-back.",
+    "wMediumCheck_again": "{{nc}} n'améliore pas ta paire : elle reste une main d'abattage — check, on ne la transforme pas en bluff.",
+    "wValueStation_again": "{{nc}} : la STATION paie toujours avec n'importe quelle paire — on continue à 100 % pour la value.",
+    "wValue_again": "{{nc}} ne change pas la hiérarchie : on continue ~66 % pour la value.",
+    "wGiveUp_again": "{{nc}} n'apporte ni équité ni histoire : on reste sur l'abandon, check."
+  },
+  "dbf": {
+    "sevOptimal": "✅ OPTIMAL (0 % d'écart)",
+    "sevLight": "⚠️ DÉVIATION LÉGÈRE (~{{dev}} %)",
+    "sevLightSize": "⚠️ DÉVIATION LÉGÈRE (~{{dev}} % — sizing imprécis)",
+    "sevModerate": "🟠 ERREUR MODÉRÉE (~{{dev}} %)",
+    "sevMajor": "🚨 DÉVIATION MAJEURE / SPEW ({{dev}} %)",
+    "align": "Alignement {{mode}} : {{pct}} %",
+    "evGap": "Écart : {{ev}} BB d'EV",
+    "keyErrTitle": "Ton erreur clé :",
+    "keyError": "{{street}} — tu as joué {{choice}} au lieu de {{best}} (coût estimé −{{cost}} BB).",
+    "noError": "Aucune erreur : chaque décision est optimale.",
+    "reflexTitle": "Le réflexe à ancrer :",
+    "evNote": "Coût estimé = écart × max(½ pot, différence de mise) — un ordre de grandeur, pas un calcul solver.",
+    "rxClean": "Garde cette discipline : un plan par street, une taille par intention.",
+    "rxPre": "Préflop, la chart d'abord : position + profondeur + action devant toi décident, pas les cartes seules.",
+    "rxHeroCall": "Face à une mise sans la cote ni la main : on lâche — payer « pour voir » est la fuite la plus chère.",
+    "rxOverfold": "Avant de folder, compare ton équité à la cote du pot : si elle suffit, on continue.",
+    "rxMwBluff": "Multiway sans équité = check : il faut faire folder plusieurs ranges, le bluff ne passe plus.",
+    "rxNoStory": "Pas de barrel sans histoire : une overcard, 8+ outs ou un bloqueur — sinon check.",
+    "rxMissedBet": "Quand la carte ou le profil te donnent l'avantage, mise : checker laisse de l'EV (fold equity ou value) sur la table.",
+    "rxSizing": "Une taille par intention : 33 % sur board sec, 66 % pour un 2-barrel ou la value, 100 % polarisé à la river.",
+    "rxGeneric": "Relis la texture et le profil avant chaque street : le plan change quand le board ou le nombre de joueurs change."
   }
 }

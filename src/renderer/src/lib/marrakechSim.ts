@@ -62,7 +62,8 @@ export interface MScenario {
   openBB: number                  // size of a scripted open
 }
 
-export interface MWhy { key: string; p: Record<string, string | number>; extra?: string[] }
+/** `base` + `again`: the same reasoning as an earlier street, rewritten for the new card (see streetAware). */
+export interface MWhy { key: string; p: Record<string, string | number>; extra?: string[]; base?: string; again?: boolean }
 export interface MStep {
   street: MStreet; ctx?: PreCtx; choice: MOpt; best: MOpt; score: number; spr: number; pot: number; opps: number
   why: MWhy; mode: MMode; amts: Partial<Record<MOpt, number>>
@@ -611,6 +612,27 @@ export function flushDanger(hole: Card[], board: Card[]): 0 | 3 | 4 {
   return sc[s] >= 4 ? 4 : 3
 }
 
+/** A pocket pair under exactly ONE overcard on a dry rainbow flop (K-6-3 with JJ / TT): no set. */
+export function underpairDeny(hole: Card[], board: Card[]): boolean {
+  if (board.length !== 3 || hole[0].rank !== hole[1].rank || !isDry(board)) return false
+  const r = RV[hole[0].rank]
+  return r >= 9 && !board.some(c => c.rank === hole[0].rank) && board.filter(c => RV[c.rank] > r).length === 1 && new Set(board.map(c => c.rank)).size === 3
+}
+
+/** Reasons that get their own "same plan, new card" sentence on a later street. */
+const AGAIN = new Set(['mb.wStationNoBluff', 'mb.wMwCheck', 'mb.wMediumCheck', 'mb.wValueStation', 'mb.wValue', 'mb.wGiveUp',
+  'mk.wValue', 'mk.wMwControl', 'mk.wGiveUp', 'mk.wMwCheck', 'mk.wControl', 'mk.wMwValue', 'mk.wNoBluffStation', 'mk.wValueMax'])
+/** The turn / river reuses a reason already given on an earlier street → the sentence is rewritten
+ *  around the new card (`nc`), never copied word for word (the board changed in between). */
+export function streetAware(st: MState, board: Card[], v: Verdict): Verdict {
+  if (st.street === 'pre' || st.street === 'flop' || v.why.again) return v
+  const seen = st.steps.some(s => s.street !== 'pre' && s.street !== st.street && (s.why.base ?? s.why.key) === v.why.key)
+  if (!seen) return v
+  const c = board[board.length - 1]
+  const key = AGAIN.has(v.why.key) ? v.why.key + '_again' : v.why.key
+  return { ...v, why: { ...v.why, key, base: v.why.key, again: true, p: { ...v.why.p, nc: c.rank + c.suit } } }
+}
+
 function judgePost(scn: MScenario, st: MState, mode: MMode): Verdict {
   const h = hero(st)
   const opp = opponents(st)
@@ -629,6 +651,8 @@ function judgePost(scn: MScenario, st: MState, mode: MMode): Verdict {
   const V = (best: MOpt, key: string, alts: Partial<Record<MOpt, number>> = {}): Verdict => ({ best, alts, why: { key, p } })
   const heroAgg = st.aggressor === heroIdx(st)
   const heroFirstVsPFR = st.aggressor !== null && !heroAgg && !st.villActed
+  // JJ / TT under ONE overcard on a dry rainbow flop: a small c-bet denies the overcards' equity
+  if (toCall <= 0 && heroAgg && underpairDeny(scn.hole, board)) { p.pp = scn.hole[0].rank + scn.hole[1].rank; return V('bet33', 'mk.wUnderpairDeny', { check: 60, bet66: 40 }) }
 
   if (nOpp >= 2) {
     // ── MULTIWAY: no automatic c-bet, value bets bigger, draws need a price ──
@@ -735,7 +759,7 @@ function judgePost(scn: MScenario, st: MState, mode: MMode): Verdict {
 /** The verdict for the hero's decision in this state (mode = the strategy that judges;
  *  MY RANGES judges the preflop with the user's charts, the postflop like GTO). */
 export function judge(scn: MScenario, st: MState, mode: MMode, o: JudgeOpts = {}): Verdict {
-  const v = st.street === 'pre' ? judgePre(scn, st, mode, o) : judgePost(scn, st, mode)
+  const v = st.street === 'pre' ? judgePre(scn, st, mode, o) : streetAware(st, boardAt(scn, st.street), judgePost(scn, st, mode))
   const opts = heroOptions(scn, st)
   if (!opts.includes(v.best)) {
     // fit the verdict to what's on offer (a big bet that is really a shove, a raise that is all-in…)

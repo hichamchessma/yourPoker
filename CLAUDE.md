@@ -10,7 +10,7 @@ Application d'entraînement au poker (Texas Hold'em) : bots IA, coach d'équité
 Vite **ne typecheck pas**. Lance ces trois étapes, dans l'ordre, après toute modif de logique :
 
 ```bash
-npm run check          # typecheck + i18n:lint + les deux bancs  ← le raccourci
+npm run check          # typecheck + i18n:lint + les bancs + le fuzzer  ← le raccourci
 npm run build:web      # vite build — vérifie que ça bundle (à lancer à part)
 ```
 
@@ -20,7 +20,7 @@ npm run build:web      # vite build — vérifie que ça bundle (à lancer à pa
 - **`npm run i18n:lint`** — parité stricte FR/EN/ES. ⚠️ **Ce n'est plus optionnel** : les locales sont
   chargées à la demande et il n'y a plus de fallback croisé (cf. i18n ci-dessous), donc une clé
   manquante dans UNE langue s'affiche brute à l'écran. Le linter EST la garantie.
-- **`npm run bench`** — les deux bancs de non-régression.
+- **`npm run bench`** — le fuzzer d'invariants (1 000 mains, ~45 s) + les deux bancs de non-régression.
 
 ---
 
@@ -31,8 +31,9 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 
 | Banc | Fichier | Couvre | Commande |
 |------|---------|--------|----------|
-| **Coach** (285) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité) | `npm run bench:coach` |
+| **Coach** (289) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité) | `npm run bench:coach` |
 | **Moteur** (118) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`), **bots préflop : AK/QQ+ jamais foldés vs 3-bet/4-bet tapis (≤ 120 BB) + call-off à la cote du pot** | `npm run bench:engine` |
+| **Fuzzer d'invariants** (1 000 mains, ~45 s, DANS `check`) | `tools/coach-invariants.ts` | 1 000 mains jouées (500 Barrel Mastery + 500 Marrakech, héros qui suit le coach ou dévie) + bancs dédiés ; 7 règles vérifiées à chaque décision : passage multiway → HU, doublette basse, outs exacts (recomptés indépendamment) + STATION, board couleur sans bloqueur, JJ/TT sous une overcard sur flop sec, panneaux synchronisés (encadré turn ⇄ action, aucun texte copié d'une street à l'autre, Decision Map), mix 30/30/20/20 Barrel Mastery. Rapport règle par règle, code 1 si anomalie (`HANDS=…`, `SEED=…`) | `npm run bench:fuzz` |
 | **PRO vs GTO** (hors `check`, ~2 min) | `tools/pro-bench.ts` | 100 MTT coach GTO vs 100 MTT coach 🔥 PRO EXPLOIT contre un pool STATION / NIT / REG / MANIAC : ITM, tables finales, stack au niveau 8, red line (`N=…`, `ITERS=…`, `STRICT=1` → code 1 si PRO < GTO) | `npm run bench:pro` |
 | **Divergence PRO/GTO** (hors `check`, ~20 s) | `tools/pro-divergence.ts` | mains cash 9-max, styles des bots CACHÉS (profiler en direct) : % de décisions préflop / postflop où PRO ≠ GTO, VPIP / PFR / AF (`HANDS=…`, `BREAKDOWN=1` par spot) | `npm run bench:diverge` |
 > ⚠️ `bench:pro` : à 100 MTT l'ITM bruite de ±4 pts — conclure à partir de `N=1000` (±1,3 pt).
@@ -103,6 +104,9 @@ franches (pas d'équités au ras du rasoir) pour ne pas flotter sur le bruit Mon
   premium ratée (héros PFR, adversaires qui ont seulement payé, HU ~65 % / 3-way ~35 %), du flop à la river. Tourne SUR le moteur
   `marrakechSim` (`startBarrel` → `playWith` avec le juge `judgeBarrel`) ; `optimalPlan` rejoue la ligne optimale pour le
   diagnostic (1 / 2 / 3 barrels, check-back 3-way). Mini-table + journal partagés : `components/PokerMiniTable.tsx`.
+  Bilan quantifié des deux trainers : `lib/handDebrief.ts` (gravité par décision, coût estimé en BB, alignement, erreur clé +
+  réflexe) rendu par `DebriefSummary` / `SeverityBadge` (PokerMiniTable). Une raison déjà donnée sur une street précédente est
+  réécrite autour de la nouvelle carte (`streetAware`, variantes `*_again`) — jamais copiée mot pour mot.
   Le lobby Hand Trainer = 4 piliers : Preflop Ranges (GTO / PRO / MY RANGES + éditeur) · Postflop Reflex (Spot Reading +
   Le bon coup) · Barrel Mastery (+ drill Turn Projection) · Marrakech Turbo Sim.
 - **`src/renderer/src/lib/simEngine.ts`** — moteur de SIMULATION séparé (Monte-Carlo équité/tournois),
@@ -182,7 +186,7 @@ Ne commit/push **que** si demandé. Ne jamais `--no-verify`.
 
 ## ✅ Checklist avant de livrer
 
-- [ ] `npm run check` vert (typecheck + i18n + les 2 bancs)
+- [ ] `npm run check` vert (typecheck + i18n + les 2 bancs + le fuzzer)
 - [ ] `npm run build:web` vert
 - [ ] si tu as touché au démarrage (i18n, router, auth) : **smoke test navigateur** — la landing doit
       s'afficher, le sélecteur de langue basculer, et une partie reprendre après un rechargement

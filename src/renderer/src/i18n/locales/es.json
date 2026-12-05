@@ -1799,7 +1799,18 @@
     "wFlushBoardCheck": "4 cartas del mismo palo en el board y no tienes ninguna: check — una apuesta solo la paga algo mejor (cualquier carta del palo te gana).",
     "wFlushPotControl": "El color es posible (3 cartas del mismo palo en el board) y no tienes bloqueador: vs un NIT que pagó, check / control del bote — su rango son manos que te ganan o que ya no pagan.",
     "wFlushThin": "El color es posible y no tienes bloqueador: apuesta pequeña de value (33 %) o check — se acabó el value grande, las manos que pagan mucho te ganan.",
-    "o_bet100": "Apuesta 100 % · {{bb}} BB"
+    "o_bet100": "Apuesta 100 % · {{bb}} BB",
+    "wUnderpairDeny": "{{pp}} bajo UNA sola overcard en un flop seco rainbow: c-bet pequeña 33 % — niegas la equidad de sus dos cartas altas (Ax, Qx, broadways) y mantienes dentro sus parejas inferiores; tu pareja suele ir por delante, no hace falta apostar fuerte.",
+    "againPrefix": "{{nc}} no cambia la lectura:",
+    "impactBlocked": "Carta de agresión en teoría — pero aquí el contexto (perfil, número de jugadores, valor de showdown) pide control: sin 2-barrel.",
+    "wValue_again": "{{nc}} no cambia la jerarquía: sigues por delante de lo que paga — seguimos ~66 % por valor.",
+    "wMwControl_again": "{{nc}} y todavía {{n}} jugadores: tu pareja media no ha mejorado — check, pot pequeño.",
+    "wGiveUp_again": "{{nc}} no te da ni equidad ni una historia creíble: seguimos abandonando, check.",
+    "wMwCheck_again": "Cae {{nc}} y seguís siendo {{n}}: al menos un rango aún aguanta — check, sin farol multiway.",
+    "wControl_again": "{{nc}} no cambia nada para tu mano media: check, control del bote hasta el showdown.",
+    "wMwValue_again": "{{nc}}: todavía {{n}} jugadores y tu mano sigue delante — apostamos de nuevo por valor, más grande en multiway.",
+    "wNoBluffStation_again": "{{nc}} no crea fold equity contra la STATION: sigue sin farol — check.",
+    "wValueMax_again": "{{nc}}: la station sigue pagando demasiado — seguimos grande (75–90 %) por valor."
   },
   "mb": {
     "title": "Barrel Mastery",
@@ -1858,6 +1869,35 @@
     "wRiverGiveUp": "River sin historia (sin proyecto fallado evidente, sin bloqueador): abandona tras 2 barrels — pagó dos veces, tiene algo.",
     "recap_one": "Preflop: abres {{pos}} a {{bb}} BB · {{callers}} paga.",
     "recap_other": "Preflop: abres {{pos}} a {{bb}} BB · {{callers}} pagan.",
-    "wRiverMissed": "El proyecto de color del turn falló ({{card}}): su rango que pagó dos veces está lleno de proyectos fallados — 3.er barrel polarizado 100 %, no pueden pagar."
+    "wRiverMissed": "El proyecto de color del turn falló ({{card}}): su rango que pagó dos veces está lleno de proyectos fallados — 3.er barrel polarizado 100 %, no pueden pagar.",
+    "wStationNoBluff_again": "{{nc}} no cambia nada contra la STATION: cero fold equity — check, abandonamos si apuesta.",
+    "wMwCheck_again": "Cae {{nc}} y seguís siendo {{n}}: dos rangos que foldear, todavía sin equidad — check back.",
+    "wMediumCheck_again": "{{nc}} no mejora tu pareja: sigue siendo una mano de showdown — check, no la conviertas en farol.",
+    "wValueStation_again": "{{nc}}: la STATION sigue pagando con cualquier pareja — seguimos al 100 % por valor.",
+    "wValue_again": "{{nc}} no cambia la jerarquía: seguimos ~66 % por valor.",
+    "wGiveUp_again": "{{nc}} no aporta ni equidad ni historia: seguimos abandonando, check."
+  },
+  "dbf": {
+    "sevOptimal": "✅ ÓPTIMO (0 % de desvío)",
+    "sevLight": "⚠️ DESVÍO LEVE (~{{dev}} %)",
+    "sevLightSize": "⚠️ DESVÍO LEVE (~{{dev}} % — sizing impreciso)",
+    "sevModerate": "🟠 ERROR MODERADO (~{{dev}} %)",
+    "sevMajor": "🚨 DESVÍO MAYOR / SPEW ({{dev}} %)",
+    "align": "Alineación {{mode}}: {{pct}} %",
+    "evGap": "Desvío: {{ev}} BB de EV",
+    "keyErrTitle": "Tu error clave:",
+    "keyError": "{{street}} — jugaste {{choice}} en vez de {{best}} (coste estimado −{{cost}} BB).",
+    "noError": "Ningún error: cada decisión es óptima.",
+    "reflexTitle": "El reflejo a fijar:",
+    "evNote": "Coste estimado = desvío × max(½ bote, diferencia de apuesta) — un orden de magnitud, no un cálculo de solver.",
+    "rxClean": "Mantén esta disciplina: un plan por calle, un tamaño por intención.",
+    "rxPre": "Preflop, primero la chart: posición + profundidad + la acción previa deciden, no solo las cartas.",
+    "rxHeroCall": "Ante una apuesta sin odds ni mano: suelta — pagar «para ver» es la fuga más cara.",
+    "rxOverfold": "Antes de foldear, compara tu equidad con las odds del bote: si alcanza, sigue.",
+    "rxMwBluff": "Multiway sin equidad = check: hay que foldear varios rangos, el farol ya no funciona.",
+    "rxNoStory": "Sin historia no hay barrel: una overcard, 8+ outs o un bloqueador — si no, check.",
+    "rxMissedBet": "Cuando la carta o el perfil te dan ventaja, apuesta: pasar deja EV (fold equity o valor) sobre la mesa.",
+    "rxSizing": "Un tamaño por intención: 33 % en board seco, 66 % para un 2-barrel o valor, 100 % polarizado en el river.",
+    "rxGeneric": "Relee la textura y el perfil antes de cada calle: el plan cambia cuando cambia el board o el número de jugadores."
   }
 }

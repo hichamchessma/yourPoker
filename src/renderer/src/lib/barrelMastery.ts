@@ -13,7 +13,7 @@ import { drawOuts, turnAction } from './turnProjection'
 import { expandHands } from './proExploitCoach'
 import {
   SEATS, LEVELS, startHand, play, playWith, judge as mkJudge, optAmount, handClass, handKey, boardAt, sprOf, opponentsOf,
-  flushDanger, isDry, isVeryWet, scoreOf,
+  flushDanger, isDry, isVeryWet, scoreOf, streetAware, underpairDeny,
   type MScenario, type MSeat, type MState, type MOpt, type MTag, type Verdict, type MStreet,
 } from './marrakechSim'
 
@@ -207,6 +207,9 @@ const tag3 = (t: MTag): 'nit' | 'reg' | 'station' => t === 'maniac' ? 'reg' : t
 
 /** The barrel judge (the hero is the PFR who missed). Facing a bet → the Marrakech judge. */
 export function judgeBarrel(scn: MScenario, st: MState, mode: BMMode): Verdict {
+  return streetAware(st, boardAt(scn, st.street), judgeBarrelRaw(scn, st, mode))
+}
+function judgeBarrelRaw(scn: MScenario, st: MState, mode: BMMode): Verdict {
   const opts = barrelOptions(scn, st)
   const fit = (v: Verdict): Verdict => {
     if (opts.includes(v.best)) return v
@@ -225,6 +228,8 @@ export function judgeBarrel(scn: MScenario, st: MState, mode: BMMode): Verdict {
   const p: Record<string, string | number> = { outs, spr: r1(spr), eq: Math.min(99, outs * (st.street === 'flop' ? 4 : 2)), n: nOpp + 1 }
   const V = (best: MOpt, key: string, alts: Partial<Record<MOpt, number>> = {}): Verdict => fit({ best, alts, why: { key, p } })
   const barreled = (s: MStreet) => st.heroBarrels.includes(s)
+  // JJ / TT under ONE overcard on a dry rainbow flop: small c-bet, deny the overcards (HU or 3-way)
+  if (underpairDeny(scn.hole, board)) { p.pp = scn.hole[0].rank + scn.hole[1].rank; return V('bet33', 'mk.wUnderpairDeny', { check: 60, bet66: 40 }) }
 
   // the hero got there (an ace on the turn…): value, unless a flush is on board without a card of the suit
   if (hc === 'monster' || hc === 'strong') {
@@ -298,7 +303,7 @@ export function optimalPlan(scn: MScenario, flopState: MState, mode: BMMode): { 
     if (st.street === 'flop' && n === 0 && opponentsOf(st).length >= 2 && v.best === 'check') mwCheck = true
     if (['bet33', 'bet66', 'bet100', 'shove'].includes(v.best)) {
       bets.push(st.street)
-      if (v.why.key === 'mb.wValue' || v.why.key === 'mb.wValueStation') value = true
+      if (['mb.wValue', 'mb.wValueStation'].includes(v.why.base ?? v.why.key)) value = true
     }
     st = playBarrel(scn, st, v.best, mode)
   }

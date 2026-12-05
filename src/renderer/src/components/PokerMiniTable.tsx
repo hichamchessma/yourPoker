@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { motion } from 'framer-motion'
 import { PlayingCard, FaceDown, EmptySlot } from './tableVisuals'
-import { SEATS, boardAt, type MScenario, type MState, type MEvent, type MStreet, type MTag } from '../lib/marrakechSim'
+import { SEATS, boardAt, type MScenario, type MState, type MEvent, type MStreet, type MTag, type MStep, type MOpt, type MWhy } from '../lib/marrakechSim'
+import { debriefHand, type Severity, type StepDebrief } from '../lib/handDebrief'
 
 // The 8-max mini table + the street-by-street hand log, shared by the Marrakech Turbo Sim and
 // Barrel Mastery (both run on the marrakechSim engine).
@@ -116,6 +118,55 @@ export function HandLog({ st, accent }: { st: MState; accent: string }) {
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** The reason of a step — a reason already given on an earlier street is rewritten around the new card. */
+export const whyText = (t: TFunction, w: MWhy): string =>
+  w.again && w.key === w.base ? `${t('mk.againPrefix', { nc: w.p.nc })} ${t(w.key, w.p)}` : t(w.key, w.p)
+
+const SEV: Record<Severity, { key: string; color: string }> = {
+  optimal: { key: 'dbf.sevOptimal', color: '#4ade80' },
+  light: { key: 'dbf.sevLight', color: '#facc15' },
+  moderate: { key: 'dbf.sevModerate', color: '#fb923c' },
+  major: { key: 'dbf.sevMajor', color: '#f87171' },
+}
+const STREET_KEY: Record<MStreet, string> = { pre: 'crit.phasePreflop', flop: 'crit.phaseFlop', turn: 'crit.phaseTurn', river: 'crit.phaseRiver' }
+
+/** Severity badge of one decision + its estimated cost. */
+export function SeverityBadge({ d }: { d: StepDebrief }) {
+  const { t } = useTranslation()
+  const c = SEV[d.sev]
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[9.5px] font-black rounded-md px-1.5 py-0.5 border" style={{ color: c.color, borderColor: c.color + '55', background: c.color + '14' }}>
+      {t(d.sev === 'light' && d.sizing ? 'dbf.sevLightSize' : c.key, { dev: d.dev })}
+      {d.loss > 0 && <span className="text-white/55 font-bold">· −{fmt(d.loss)} BB</span>}
+    </span>
+  )
+}
+
+/** Alignment gauge, EV gap, the key mistake and the reflex to anchor. */
+export function DebriefSummary({ steps, modeLabel, label }: { steps: MStep[]; modeLabel: string; label: (s: MStep, o: MOpt) => string }) {
+  const { t } = useTranslation()
+  const d = debriefHand(steps)
+  const col = d.align >= 90 ? '#4ade80' : d.align >= 70 ? '#facc15' : d.align >= 40 ? '#fb923c' : '#f87171'
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/30 p-3 mb-3 space-y-2">
+      <div>
+        <div className="flex items-baseline justify-between text-[11px]">
+          <span className="font-black text-white/80">{t('dbf.align', { mode: modeLabel, pct: d.align })}</span>
+          <span className="font-black" style={{ color: d.evLoss > 0 ? '#f87171' : '#4ade80' }}>{t('dbf.evGap', { ev: d.evLoss > 0 ? `−${fmt(d.evLoss)}` : '0' })}</span>
+        </div>
+        <div className="mt-1 h-2 rounded-full bg-white/10 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${d.align}%`, background: col }} /></div>
+      </div>
+      {d.worst ? (
+        <p className="text-[11px] leading-relaxed"><b className="text-red-300">❌ {t('dbf.keyErrTitle')}</b> <span className="text-white/75">{t('dbf.keyError', {
+          street: t(STREET_KEY[d.worst.street]), choice: label(d.worst, d.worst.choice), best: label(d.worst, d.worst.best), cost: fmt(d.worstLoss),
+        })}</span></p>
+      ) : <p className="text-[11px] text-emerald-300 font-bold">✅ {t('dbf.noError')}</p>}
+      <p className="text-[11px] leading-relaxed"><b className="text-emerald-300">🎯 {t('dbf.reflexTitle')}</b> <span className="text-white/75">{t('dbf.' + d.reflex)}</span></p>
+      <p className="text-[9px] text-white/30">{t('dbf.evNote')}</p>
     </div>
   )
 }

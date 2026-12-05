@@ -90,6 +90,11 @@ const DYNAMIC = {
     ...['gOpen', 'gIso', 'g3bet', 'gSqueeze', 'g4bet', 'gCall', 'gFold'].map(x => 'mk.' + x),
     'mk.o_bet100',
   ],
+  'dbf.* (quantified debrief: reflexes)': ['rxClean', 'rxPre', 'rxHeroCall', 'rxOverfold', 'rxMwBluff', 'rxNoStory', 'rxMissedBet', 'rxSizing', 'rxGeneric'].map(x => 'dbf.' + x),
+  '*_again (same reason on a later street, rewritten around the new card)': [
+    ...['wStationNoBluff', 'wMwCheck', 'wMediumCheck', 'wValueStation', 'wValue', 'wGiveUp'].map(x => 'mb.' + x + '_again'),
+    ...['wValue', 'wMwControl', 'wGiveUp', 'wMwCheck', 'wControl', 'wMwValue', 'wNoBluffStation', 'wValueMax'].map(x => 'mk.' + x + '_again'),
+  ],
   'mb.* (Barrel Mastery: plans, reads, sizing comparison, formats, steps)': [
     ...['plan1', 'plan2', 'plan3', 'planDelayed', 'planCheckMw', 'planCheck', 'planValue'].map(x => 'mb.' + x),
     ...['vMonster', 'vStrong', 'vMedium', 'vDraw', 'vWeak', 'vAir'].map(x => 'mb.' + x),

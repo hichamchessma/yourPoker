@@ -17,6 +17,7 @@ import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/pro
 import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptions, judge as mkJudge, play as mkPlay, handGrade as mkGrade, type MMode } from '../src/renderer/src/lib/marrakechSim'
 import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop } from '../src/renderer/src/lib/barrelMastery'
 import { handClass as mkHandClass } from '../src/renderer/src/lib/marrakechSim'
+import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
 import locEs from '../src/renderer/src/i18n/locales/es.json'
@@ -1238,6 +1239,19 @@ console.log('Y. Barrel Mastery:')
     }
     t(folded, 'il touche brelan et relance / mise : le héros sait folder sans s’entêter')
   }
+}
+
+// ════ Z. BILAN QUANTIFIÉ (gravité, coût en BB, erreur clé, réflexe) ════
+console.log('Z. Bilan quantifié:')
+{
+  const step = (o: any) => ({ street: 'turn', choice: 'bet66', best: 'check', score: 0, spr: 4, pot: 20, opps: 1, why: { key: 'x', p: {} }, mode: 'gto', amts: { check: 0, bet66: 13.2 }, ...o }) as any
+  t(severityOf(100) === 'optimal' && severityOf(80) === 'light' && severityOf(50) === 'moderate' && severityOf(10) === 'major', 'gravité : 100 optimal · ≥ 70 légère · ≥ 40 modérée · < 40 spew')
+  t(evLossOf(step({})) === 13.2 && evLossOf(step({ score: 100, choice: 'check' })) === 0 && evLossOf(step({ choice: 'bet33', best: 'bet66', score: 75, amts: { bet33: 6.6, bet66: 13.2 } })) === 2.5,
+    'coût estimé = écart × max(½ pot, différence de mise) : bluff 66 % au lieu de check sur 20 BB → −13.2 BB, sizing 33 vs 66 → −2.5 BB')
+  t(reflexOf(step({})) === 'rxNoStory' && reflexOf(step({ opps: 2 })) === 'rxMwBluff' && reflexOf(step({ choice: 'call', best: 'fold' })) === 'rxHeroCall'
+    && reflexOf(step({ choice: 'bet33', best: 'bet66' })) === 'rxSizing' && reflexOf(null) === 'rxClean', 'le réflexe suit l’erreur clé (bluff sans histoire, multiway, hero-call, sizing)')
+  const d = debriefHand([step({ street: 'flop', choice: 'bet33', best: 'bet33', score: 100 }), step({}), step({ street: 'river', choice: 'check', best: 'bet100', score: 30, amts: { check: 0, bet100: 30 }, pot: 30 })])
+  t(d.align === 43 && d.worst?.street === 'river' && d.evLoss === 34.2, 'l’erreur clé = la plus coûteuse en BB (river 100 % manquée), alignement = moyenne des scores')
 }
 
 console.log('\n' + '═'.repeat(52))

@@ -1799,7 +1799,18 @@
     "wFlushBoardCheck": "4 cards of one suit on board and you hold none: check back — a bet only gets called by better (any card of the suit beats you).",
     "wFlushPotControl": "A flush is possible (3 suited cards on board) and you have no blocker: vs a NIT who called, check / pot control — his range is hands that beat you or won't pay anymore.",
     "wFlushThin": "A flush is possible and you have no blocker: small value bet (33%) or check — no more big value, the hands that pay big beat you.",
-    "o_bet100": "Bet 100% · {{bb}} BB"
+    "o_bet100": "Bet 100% · {{bb}} BB",
+    "wUnderpairDeny": "{{pp}} under ONE single overcard on a dry rainbow flop: small 33% c-bet — you deny the equity of his two high cards (Ax, Qx, broadways) and keep his lower pairs in; your pair is usually ahead, no need to bet big.",
+    "againPrefix": "{{nc}} doesn't change the read:",
+    "impactBlocked": "An aggression card in theory — but here the context (profile, number of players, showdown value) calls for control: no 2-barrel.",
+    "wValue_again": "{{nc}} doesn't change the pecking order: you're still ahead of what calls — keep betting ~66% for value.",
+    "wMwControl_again": "{{nc}} and still {{n}} players: your middle pair hasn't improved — check, keep the pot small.",
+    "wGiveUp_again": "{{nc}} brings you neither equity nor a credible story: stay in give-up mode, check.",
+    "wMwCheck_again": "{{nc}} falls and there are still {{n}} of you: at least one range still holds — check, no multiway bluff.",
+    "wControl_again": "{{nc}} changes nothing for your medium hand: check, pot control to showdown.",
+    "wMwValue_again": "{{nc}}: still {{n}} players and your hand is still ahead — bet again for value, bigger multiway.",
+    "wNoBluffStation_again": "{{nc}} creates no fold equity against the STATION: still no bluff — check.",
+    "wValueMax_again": "{{nc}}: the station still calls too wide — keep betting big (75–90%) for value."
   },
   "mb": {
     "title": "Barrel Mastery",
@@ -1858,6 +1869,35 @@
     "wRiverGiveUp": "A river with no story (no obvious missed draw, no blocker): give up after 2 barrels — he called twice, he has something.",
     "recap_one": "Preflop: you open {{pos}} to {{bb}} BB · {{callers}} calls.",
     "recap_other": "Preflop: you open {{pos}} to {{bb}} BB · {{callers}} call.",
-    "wRiverMissed": "The turn's flush draw missed ({{card}}): his range that called twice is full of busted draws — polarised 100% third barrel, they can't call."
+    "wRiverMissed": "The turn's flush draw missed ({{card}}): his range that called twice is full of busted draws — polarised 100% third barrel, they can't call.",
+    "wStationNoBluff_again": "{{nc}} changes nothing against the STATION: zero fold equity — check, give up if she bets.",
+    "wMwCheck_again": "{{nc}} falls and there are still {{n}} of you: two ranges to fold out, still no equity — check back.",
+    "wMediumCheck_again": "{{nc}} doesn't improve your pair: it's still a showdown hand — check, don't turn it into a bluff.",
+    "wValueStation_again": "{{nc}}: the STATION still calls with any pair — keep betting 100% for value.",
+    "wValue_again": "{{nc}} doesn't change the pecking order: keep betting ~66% for value.",
+    "wGiveUp_again": "{{nc}} brings neither equity nor a story: stay in give-up mode, check."
+  },
+  "dbf": {
+    "sevOptimal": "✅ OPTIMAL (0% gap)",
+    "sevLight": "⚠️ SLIGHT DEVIATION (~{{dev}}%)",
+    "sevLightSize": "⚠️ SLIGHT DEVIATION (~{{dev}}% — imprecise sizing)",
+    "sevModerate": "🟠 MODERATE ERROR (~{{dev}}%)",
+    "sevMajor": "🚨 MAJOR DEVIATION / SPEW ({{dev}}%)",
+    "align": "{{mode}} alignment: {{pct}}%",
+    "evGap": "Gap: {{ev}} BB of EV",
+    "keyErrTitle": "Your key mistake:",
+    "keyError": "{{street}} — you played {{choice}} instead of {{best}} (estimated cost −{{cost}} BB).",
+    "noError": "No mistake: every decision is optimal.",
+    "reflexTitle": "The reflex to anchor:",
+    "evNote": "Estimated cost = gap × max(½ pot, bet difference) — an order of magnitude, not a solver calculation.",
+    "rxClean": "Keep this discipline: one plan per street, one size per intention.",
+    "rxPre": "Preflop, the chart first: position + depth + the action in front decide, not the cards alone.",
+    "rxHeroCall": "Facing a bet without the odds or the hand: let it go — calling 'to see' is the most expensive leak.",
+    "rxOverfold": "Before folding, compare your equity to the pot odds: if it's enough, continue.",
+    "rxMwBluff": "Multiway without equity = check: you need several ranges to fold, the bluff no longer works.",
+    "rxNoStory": "No barrel without a story: an overcard, 8+ outs or a blocker — otherwise check.",
+    "rxMissedBet": "When the card or the profile gives you the edge, bet: checking leaves EV (fold equity or value) on the table.",
+    "rxSizing": "One size per intention: 33% on dry boards, 66% for a 2-barrel or value, 100% polarised on the river.",
+    "rxGeneric": "Re-read the texture and the profile before each street: the plan changes when the board or the number of players changes."
   }
 }
