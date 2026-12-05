@@ -15,7 +15,7 @@ import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
 import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptions, judge as mkJudge, play as mkPlay, handGrade as mkGrade, type MMode } from '../src/renderer/src/lib/marrakechSim'
-import { generateBarrelSpot, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop } from '../src/renderer/src/lib/barrelMastery'
+import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop } from '../src/renderer/src/lib/barrelMastery'
 import { handClass as mkHandClass } from '../src/renderer/src/lib/marrakechSim'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
@@ -1176,6 +1176,18 @@ console.log('Y. Barrel Mastery:')
   }
   t(bad.length === 0, `chaque explication Barrel Mastery existe en FR / EN / ES avec ses variables${bad.length ? ' — ' + [...new Set(bad)].slice(0, 4).join(', ') : ''}`)
 
+  // balanced optimal lines: 1 barrel 30 % · 2 barrels 30 % · 3 barrels 20 % · 3-way check-back 20 %
+  {
+    const got: Record<string, number> = {}
+    let hits = 0
+    const N = 120
+    for (let k = 0; k < N; k++) {
+      const r = generateBalancedSpot({ format: (['mixed', 'mtt', 'cash'] as const)[k % 3], mode: k % 2 ? 'gto' : 'pro' })
+      if (r.hit) { hits++; got[r.target] = (got[r.target] ?? 0) + 1 }
+    }
+    console.log(`   lignes optimales tirées : ${PLAN_MIX.map(([p, w]) => `${p.replace('mb.', '')} ${Math.round((got[p] ?? 0) / N * 100)} % (cible ${w * 100})`).join(' · ')}`)
+    t(hits / N >= 0.9 && PLAN_MIX.every(([p, w]) => (got[p] ?? 0) / N >= w - 0.12), 'répartition des lignes optimales ≈ 30 / 30 / 20 / 20 (1, 2, 3 barrels, check-back 3-way), chaque spot rejoué pour vérifier sa ligne')
+  }
   // scripted lines on a fixed board: AK on 9♦ 6♣ 2♠, BB calls with T9 (top pair)
   const fixed = (tag: 'nit' | 'reg' | 'station', vill: string, board: string, mwVill?: string) => {
     const scn = generateBarrelSpot({ format: 'cash', multiway: !!mwVill })

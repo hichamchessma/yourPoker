@@ -1811,7 +1811,6 @@
     "next": "Siguiente spot",
     "turnDrill": "Drill SPR y Turn Projection",
     "turnDrillD": "El SPR, el plan de apuestas y las cartas de turn que siguen o paran el farol — en 4 preguntas.",
-    "recap": "Preflop: abres {{pos}} a {{bb}} BB · {{callers}} paga(n).",
     "stFlop": "Flop — ¿c-bet o no? ¿Qué tamaño?",
     "stTurn": "Turn — ¿2.º barrel o stop?",
     "stRiver": "River — ¿3.er barrel, check o abandonar?",
@@ -1856,6 +1855,9 @@
     "wRiverBlocker": "Entra el color y tienes el bloqueador máximo ({{card}}): 3.er barrel polarizado 100 % — no puede tener las nuts, sus parejas deben foldear.",
     "wRiverNoBlocker": "Entra el color pero no tienes el bloqueador ({{card}}): abandona — tu 3.er barrel no tiene historia.",
     "wRiverNit": "Dos barrels pagados por un NIT y un river ladrillo: sus parejas medias odian este board — 3.er barrel 100 % para que suelten.",
-    "wRiverGiveUp": "River sin historia (sin proyecto fallado evidente, sin bloqueador): abandona tras 2 barrels — pagó dos veces, tiene algo."
+    "wRiverGiveUp": "River sin historia (sin proyecto fallado evidente, sin bloqueador): abandona tras 2 barrels — pagó dos veces, tiene algo.",
+    "recap_one": "Preflop: abres {{pos}} a {{bb}} BB · {{callers}} paga.",
+    "recap_other": "Preflop: abres {{pos}} a {{bb}} BB · {{callers}} pagan.",
+    "wRiverMissed": "El proyecto de color del turn falló ({{card}}): su rango que pagó dos veces está lleno de proyectos fallados — 3.er barrel polarizado 100 %, no pueden pagar."
   }
 }

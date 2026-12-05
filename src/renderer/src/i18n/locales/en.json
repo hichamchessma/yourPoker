@@ -1811,7 +1811,6 @@
     "next": "Next spot",
     "turnDrill": "SPR & Turn Projection drill",
     "turnDrillD": "SPR, the betting plan and the turn cards that keep or stop the bluff — in 4 questions.",
-    "recap": "Preflop: you open {{pos}} to {{bb}} BB · {{callers}} call.",
     "stFlop": "Flop — c-bet or not? Which size?",
     "stTurn": "Turn — second barrel or stop?",
     "stRiver": "River — third barrel, check or give up?",
@@ -1856,6 +1855,9 @@
     "wRiverBlocker": "The flush comes in and you hold the max blocker ({{card}}): polarised 100% third barrel — he can't have the nuts, his pairs must fold.",
     "wRiverNoBlocker": "The flush comes in but you don't hold the blocker ({{card}}): give up — your third barrel has no story.",
     "wRiverNit": "Two barrels called by a NIT and a brick river: his middle pairs hate this board — 100% third barrel to make them let go.",
-    "wRiverGiveUp": "A river with no story (no obvious missed draw, no blocker): give up after 2 barrels — he called twice, he has something."
+    "wRiverGiveUp": "A river with no story (no obvious missed draw, no blocker): give up after 2 barrels — he called twice, he has something.",
+    "recap_one": "Preflop: you open {{pos}} to {{bb}} BB · {{callers}} calls.",
+    "recap_other": "Preflop: you open {{pos}} to {{bb}} BB · {{callers}} call.",
+    "wRiverMissed": "The turn's flush draw missed ({{card}}): his range that called twice is full of busted draws — polarised 100% third barrel, they can't call."
   }
 }

@@ -66,11 +66,15 @@ export function missedFlop(hole: Card[], flop: Card[]): boolean {
   return hc === 'air' || hc === 'weak'
 }
 
-export interface BMGen { format?: BMFormat; rnd?: () => number; multiway?: boolean }
+/** Board shaping toward a target line: 'two' = dry flop + an overcard turn · 'three' = he calls with a
+ *  flush draw (2 of a suit on the flop), overcard turn, the draw MISSES on the river. */
+export type BMShape = 'free' | 'two' | 'three'
+export interface BMGen { format?: BMFormat; rnd?: () => number; multiway?: boolean; shape?: BMShape }
 export function generateBarrelSpot(o: BMGen = {}): MScenario {
   const rnd = o.rnd ?? Math.random
   const fmt: 'mtt' | 'cash' = o.format === 'mtt' || o.format === 'cash' ? o.format : rnd() < 0.5 ? 'mtt' : 'cash'
-  const mw = o.multiway ?? rnd() < BM_MULTIWAY_SHARE
+  const shape = o.shape ?? 'free'
+  const mw = shape !== 'free' ? false : o.multiway ?? rnd() < BM_MULTIWAY_SHARE
   for (let tries = 0; tries < 500; tries++) {
     const depth = pick(DEPTHS[fmt], rnd)
     // the line: hero opens, callers act after him (in position on the hero, or from the BB)
@@ -80,23 +84,27 @@ export function generateBarrelSpot(o: BMGen = {}): MScenario {
       cast = [{ pos: heroPos === 'HJ' ? pick(['CO', 'BTN'], rnd) : 'BTN', side: 'ip' }, { pos: 'BB', side: 'bb' }]
     } else if (rnd() < 0.7) { heroPos = pick(['CO', 'BTN', 'HJ'], rnd); cast = [{ pos: 'BB', side: 'bb' }] }
     else { heroPos = pick(['UTG', 'MP', 'HJ'], rnd); cast = [{ pos: 'BTN', side: 'ip' }] }
-    const tags: ('nit' | 'reg' | 'station')[] = cast.map((_, i) => mw && i === 0 ? pick(['station', 'reg'] as const, rnd) : pick(['nit', 'reg', 'station'] as const, rnd))
+    const tags: ('nit' | 'reg' | 'station')[] = cast.map((_, i) => shape === 'three' ? 'reg' : shape === 'two' ? pick(['nit', 'reg'] as const, rnd)
+      : mw && i === 0 ? pick(['station', 'reg'] as const, rnd) : pick(['nit', 'reg', 'station'] as const, rnd))
     if (mw && !tags.includes('station') && rnd() < 0.5) tags[1] = 'station'
-    const hole = cardsFor(pick(expandHands(HERO_HANDS), rnd), rnd, [])
+    const hole = cardsFor(pick(expandHands(shape === 'free' ? HERO_HANDS : 'AKo, AKs, AQo, AQs, AJs, KQs'), rnd), rnd, [])
     if (!hole) continue
     const dead: Card[] = [...hole]
     const holes: [Card, Card][] = []
     let ok = true
+    // 'three': he calls with a suited connector (the flush draw) in a suit the hero doesn't hold
+    const X = pick(SUITS.filter(x => !hole.some(h => h.suit === x)), rnd)
     for (let i = 0; i < cast.length; i++) {
-      const h = cardsFor(pick(expandHands(POOL[cast[i].side][tags[i]]), rnd), rnd, dead)
+      const h = shape === 'three'
+        ? cardsFor(pick(['T9', '98', '87', '76', '65', 'T8', '97'], rnd) + 's', () => SUITS.indexOf(X) / 4 + 0.01, dead)
+        : cardsFor(pick(expandHands(POOL[cast[i].side][tags[i]]), rnd), rnd, dead)
       if (!h || preflopStrength(h[0], h[1]) >= 11.5) { ok = false; break }    // a pure caller — never a 3-bet hand
       holes.push(h); dead.push(...h)
     }
     if (!ok) continue
     const deck = SUITS.flatMap(s => RANKS.map(r => ({ rank: r, suit: s } as Card))).filter(c => !dead.some(d => same(d, c)))
-    const d = [...deck]
-    const board = [0, 1, 2, 3, 4].map(() => d.splice(Math.floor(rnd() * d.length), 1)[0])
-    if (!missedFlop(hole, board.slice(0, 3))) continue
+    const board = shape === 'free' ? randomBoard(deck, rnd) : shapedBoard(shape, hole, holes[0], deck, X, rnd)
+    if (!board || !missedFlop(hole, board.slice(0, 3))) continue
     const level = fmt === 'mtt' ? pick([5, 6, 7, 8], rnd) : 0
     const [sb, bb] = fmt === 'mtt' ? LEVELS[level - 1] : [1, 2]
     const stackOf = () => Math.round(depth * (0.9 + rnd() * 0.8))
@@ -114,6 +122,53 @@ export function generateBarrelSpot(o: BMGen = {}): MScenario {
     }
   }
   throw new Error('generateBarrelSpot: no spot')
+}
+
+const randomBoard = (deck: Card[], rnd: () => number): Card[] => { const d = [...deck]; return [0, 1, 2, 3, 4].map(() => d.splice(Math.floor(rnd() * d.length), 1)[0]) }
+function maxInWindow(cs: Card[]): number {
+  const v = [...new Set(cs.map(c => RV[c.rank]))]; const w = v.includes(14) ? [...v, 1] : v
+  let best = 0
+  for (let lo = 1; lo <= 10; lo++) best = Math.max(best, w.filter(x => x >= lo && x < lo + 5).length)
+  return best
+}
+function shapedBoard(shape: BMShape, hole: Card[], vill: Card[], deck: Card[], X: string, rnd: () => number): Card[] | null {
+  const lowHero = Math.min(...hole.map(h => RV[h.rank]))
+  const pairsAny = (c: Card, cs: Card[]) => cs.some(x => x.rank === c.rank)
+  for (let k = 0; k < 400; k++) {
+    const flop = randomBoard(deck, rnd).slice(0, 3)
+    if (new Set(flop.map(c => c.rank)).size < 3 || flop.some(c => RV[c.rank] >= Math.min(lowHero, 11)) || maxInWindow(flop) > 2) continue
+    const suits = flop.filter(c => c.suit === X).length
+    if (shape === 'two' && (new Set(flop.map(c => c.suit)).size < 3)) continue                 // rainbow, dry
+    if (shape === 'three' && (suits !== 2 || drawOuts(vill, flop) < 8 || pairsAny(vill[0], flop) || pairsAny(vill[1], flop))) continue
+    const top = Math.max(...flop.map(c => RV[c.rank]))
+    const rest = deck.filter(c => !flop.some(f => same(f, c)))
+    const turns = rest.filter(c => RV[c.rank] > top && RV[c.rank] >= 11 && !pairsAny(c, hole) && c.suit !== X && !pairsAny(c, vill))
+    if (!turns.length) continue
+    const turn = pick(turns, rnd)
+    const b4 = [...flop, turn]
+    const rivers = rest.filter(c => !same(c, turn) && !pairsAny(c, hole) && !pairsAny(c, b4) && !pairsAny(c, vill) && c.suit !== X
+      && maxInWindow([...b4, c]) < 4 && (shape === 'two' || drawOuts(vill, b4) >= 8))
+    if (!rivers.length) continue
+    return [...b4, pick(rivers, rnd)]
+  }
+  return null
+}
+
+/** Target mix of the optimal lines: 1 barrel 30 % · 2 barrels 30 % · 3 barrels 20 % · 3-way check-back 20 %. */
+export const PLAN_MIX: [BMPlan, number][] = [['mb.plan1', 0.3], ['mb.plan2', 0.3], ['mb.plan3', 0.2], ['mb.planCheckMw', 0.2]]
+/** A spot whose OPTIMAL line (replayed with the villains' real hands) is the drawn target line. */
+export function generateBalancedSpot(o: { format?: BMFormat; rnd?: () => number; mode?: BMMode; target?: BMPlan } = {}): { scn: MScenario; target: BMPlan; hit: boolean } {
+  const rnd = o.rnd ?? Math.random
+  let target = o.target
+  if (!target) { let x = rnd(); target = PLAN_MIX.find(([, w]) => (x -= w) < 0)?.[0] ?? 'mb.plan1' }
+  const shape: BMShape = target === 'mb.plan2' ? 'two' : target === 'mb.plan3' ? 'three' : 'free'
+  let last: MScenario | null = null
+  for (let k = 0; k < 40; k++) {
+    const scn = generateBarrelSpot({ format: o.format, rnd, shape, multiway: target === 'mb.planCheckMw' ? true : target === 'mb.plan1' ? false : undefined })
+    last = scn
+    if (optimalPlan(scn, startBarrel(scn), o.mode ?? 'gto').plan === target) return { scn, target, hit: true }
+  }
+  return { scn: last!, target, hit: false }
 }
 
 /** Hand to the flop: the hero opens, the callers call (their ranges never 3-bet). */
@@ -216,6 +271,13 @@ export function judgeBarrel(scn: MScenario, st: MState, mode: BMMode): Verdict {
     p.card = (top ?? 'A') + X
     if (scn.hole.some(c => c.suit === X && c.rank === top)) return V('bet100', 'mb.wRiverBlocker', { bet66: 50, shove: 60 })
     return V('check', 'mb.wRiverNoBlocker')
+  }
+  // the flush draw of the turn MISSED: his calling range is full of busted draws — 3rd barrel, polarised
+  const sc4: Record<string, number> = {}; board.slice(0, 4).forEach(c => (sc4[c.suit] = (sc4[c.suit] ?? 0) + 1))
+  const drawSuit = Object.keys(sc4).find(x => sc4[x] === 2)
+  if (barreled('flop') && barreled('turn') && drawSuit && river.suit !== drawSuit && sc4[drawSuit] === 2 && board.slice(0, 3).filter(c => c.suit === drawSuit).length === 2) {
+    p.card = river.rank + river.suit
+    return V('bet100', 'mb.wRiverMissed', { bet66: 50, shove: 50, check: 10 })
   }
   // two barrels and a brick river vs a NIT: his pairs already hate this board — fire the 3rd
   if (barreled('flop') && barreled('turn') && tag === 'nit') return V('bet100', 'mb.wRiverNit', { bet66: 50, check: 20 })

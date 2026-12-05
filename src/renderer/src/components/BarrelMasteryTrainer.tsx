@@ -7,7 +7,7 @@ import { useFxStore } from '../store/fxStore'
 import { classifyTurn, type TurnWhy } from '../lib/turnProjection'
 import { optAmount, handGrade, boardAt, sprOf, opponentsOf, type MScenario, type MState, type MOpt, type MStreet } from '../lib/marrakechSim'
 import {
-  generateBarrelSpot, startBarrel, barrelOptions, playBarrel, optimalPlan, villainRead,
+  generateBalancedSpot, startBarrel, barrelOptions, playBarrel, optimalPlan, villainRead,
   type BMFormat, type BMMode, type BMPlan, type VRead,
 } from '../lib/barrelMastery'
 
@@ -58,7 +58,7 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
   const [sess, setSess] = useState({ spots: 0, ok: 0, total: 0, fe: 0, streak: 0 })
 
   const deal = () => {
-    const s = generateBarrelSpot({ format })
+    const { scn: s } = generateBalancedSpot({ format, mode })
     const s0 = startBarrel(s)
     setScn(s); setSt(s0); setFlop0(s0); setPlan(null)
   }
@@ -227,9 +227,9 @@ export default function BarrelMasteryTrainer({ onBack, onTurnDrill }: { onBack: 
         <span className="ml-auto">{modeSwitch}</span>
         <span className="w-full sm:w-auto text-white/45 text-[10.5px]">{t('mb.sess', { n: sess.spots, rate, fe: fmt(sess.fe), streak: sess.streak })}</span>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,460px)_1fr] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-4 items-start">
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-          <p className="text-[11px] text-white/70 mb-1">{t('mb.recap', { pos: scn.heroPos, bb: fmt(scn.openBB), callers })}</p>
+          <p className="text-[11px] text-white/70 mb-1">{t('mb.recap', { count: scn.seats.filter(x => x.role === 'vill').length, pos: scn.heroPos, bb: fmt(scn.openBB), callers })}</p>
           {scn.multiway && <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">3-WAY</span>}
           <MiniTable scn={scn} st={st} />
         </div>

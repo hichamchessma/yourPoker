@@ -18,45 +18,59 @@ const HERO_EV_KEY: Record<string, string> = {
 }
 const fmt = (x: number) => `${Math.round(x * 10) / 10}`
 
-/** 8 seats around an oval, the hero at the bottom: position, profile, exact stack, folded greyed. */
+/** 8 seats around an oval, the hero at the bottom (his cards just under the felt): position, profile,
+ *  exact stack; the players still in the hand glow, the folded ones fade (still readable). The felt
+ *  leaves the board + pot an empty centre, so no seat ever overlaps them. */
 export function MiniTable({ scn, st }: { scn: MScenario; st: MState }) {
   const { t } = useTranslation()
   const board = boardAt(scn, st.street)
   const heroSeatIdx = SEATS.indexOf(scn.heroPos)
+  // felt: 14 % from the top, 24 % from the bottom (room for the hero's cards under it)
+  const CX = 50, CY = 45, RX = 41, RY = 35
   return (
-    <div className="relative w-full mx-auto" style={{ aspectRatio: '16 / 11', maxWidth: 460 }}>
-      <div className="absolute inset-[13%_9%] rounded-[50%] border-[5px] border-[#5b3a1a]"
-        style={{ background: 'radial-gradient(ellipse at center, #1f6b45 0%, #0f3f28 75%)', boxShadow: 'inset 0 0 24px rgba(0,0,0,0.6)' }} />
-      {/* board + pot */}
-      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1">
+    <div className="relative w-full mx-auto min-h-[380px]" style={{ aspectRatio: '16 / 11', maxWidth: 720 }}>
+      <div className="absolute rounded-[50%] border-[6px] border-[#5b3a1a]"
+        style={{ left: '9%', right: '9%', top: '14%', bottom: '24%', background: 'radial-gradient(ellipse at center, #1f6b45 0%, #0f3f28 78%)', boxShadow: 'inset 0 0 28px rgba(0,0,0,0.6), 0 10px 30px rgba(0,0,0,0.45)' }} />
+      {/* board + pot, alone in the centre */}
+      <div className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5" style={{ left: `${CX}%`, top: `${CY}%` }}>
         <div className="flex gap-1">
           {[0, 1, 2, 3, 4].map(i => board[i]
-            ? <motion.div key={i + board[i].rank + board[i].suit} initial={{ rotateY: 90, opacity: 0 }} animate={{ rotateY: 0, opacity: 1 }} transition={{ delay: i < 3 ? i * 0.08 : 0 }}><PlayingCard rank={board[i].rank} suit={board[i].suit} w={30} h={42} /></motion.div>
-            : <EmptySlot key={i} w={30} h={42} />)}
+            ? <motion.div key={i + board[i].rank + board[i].suit} initial={{ rotateY: 90, opacity: 0 }} animate={{ rotateY: 0, opacity: 1 }} transition={{ delay: i < 3 ? i * 0.08 : 0 }}><PlayingCard rank={board[i].rank} suit={board[i].suit} w={32} h={45} /></motion.div>
+            : <EmptySlot key={i} w={32} h={45} />)}
         </div>
-        <span className="text-[10px] font-black text-[#f5c542] bg-black/40 rounded px-1.5">{t('mk.pot')} {fmt(st.pot)} BB</span>
+        <span className="text-[11px] font-black text-[#f5c542] bg-black/50 rounded-full px-2.5 py-0.5">{t('mk.pot')} {fmt(st.pot)} BB</span>
       </div>
       {scn.seats.map(seat => {
         const rel = (SEATS.indexOf(seat.pos) - heroSeatIdx + 8) % 8
         const ang = (90 + rel * 45) * Math.PI / 180
-        const x = 50 + 42 * Math.cos(ang), y = 50 + 41 * Math.sin(ang)
+        const isHero = seat.role === 'hero'
+        // the hero sits ON the bottom rail, his cards hang just under it
+        const x = CX + RX * Math.cos(ang), y = isHero ? 77 : Math.max(9, CY + (RY + 4) * Math.sin(ang))
         const p = st.ps.find(q => q.pos === seat.pos)
         const active = !!p && !p.folded
-        const isHero = seat.role === 'hero'
         const stack = p ? p.stack : seat.stack0 - (seat.pos === 'SB' ? 0.5 : seat.pos === 'BB' ? 2 : 0)
+        const label = <p className="text-[9px] sm:text-[10px] font-black leading-tight whitespace-nowrap">{isHero ? `${t('mk.you')} · ` : ''}{seat.pos} · {fmt(Math.max(0, stack))} BB</p>
+        if (isHero) {
+          return (
+            <div key={seat.pos} className="absolute -translate-x-1/2 flex flex-col items-center gap-1" style={{ left: `${x}%`, top: `${y}%` }}>
+              <div className="rounded-lg px-2 py-0.5 text-center border border-orange-400/80 bg-orange-500/25 text-white shadow-[0_0_12px_rgba(249,115,22,0.35)]">{label}</div>
+              <div className="flex gap-1">{scn.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={38} h={53} />)}</div>
+              {p && p.bet > 0 && <span className="text-[9px] font-black text-[#f5c542] bg-black/60 rounded px-1">{fmt(p.bet)}</span>}
+            </div>
+          )
+        }
         return (
-          <div key={seat.pos} className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%`, opacity: active ? 1 : 0.35 }}>
-            {p && active && !isHero && (
+          <div key={seat.pos} className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%`, opacity: active ? 1 : 0.45 }}>
+            {active && p && (
               <div className="flex -space-x-2 mb-0.5">
-                {st.over ? p.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={22} h={31} />) : <><FaceDown w={20} h={28} /><FaceDown w={20} h={28} /></>}
+                {st.over ? p.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={24} h={34} />) : <><FaceDown w={22} h={31} /><FaceDown w={22} h={31} /></>}
               </div>
             )}
-            {isHero && <div className="flex -space-x-1 mb-0.5">{scn.hole.map((c, i) => <PlayingCard key={i} rank={c.rank} suit={c.suit} w={30} h={42} />)}</div>}
-            <div className={`rounded-lg px-1.5 py-0.5 text-center border ${isHero ? 'border-orange-400/70 bg-orange-500/20' : active ? 'border-white/25 bg-black/70' : 'border-white/10 bg-black/50'}`}>
-              <p className="text-[9px] font-black leading-tight text-white/90 whitespace-nowrap">{isHero ? `${t('mk.you')} · ` : ''}{seat.pos} · {fmt(Math.max(0, stack))} BB</p>
-              {!isHero && <p className="text-[8px] font-bold leading-tight whitespace-nowrap" style={{ color: TAG_COLOR[seat.tag] }}>{t(TAG_KEY[seat.tag])}</p>}
+            <div className={`rounded-lg px-1.5 py-0.5 text-center border ${active ? 'border-white/40 bg-black/80 text-white shadow-[0_0_10px_rgba(56,189,248,0.35)]' : 'border-white/15 bg-black/60 text-slate-300'}`}>
+              {label}
+              <p className="text-[8.5px] font-bold leading-tight whitespace-nowrap" style={{ color: TAG_COLOR[seat.tag] }}>{t(TAG_KEY[seat.tag])}</p>
             </div>
-            {p && p.bet > 0 && <span className="mt-0.5 text-[8.5px] font-black text-[#f5c542] bg-black/60 rounded px-1">{fmt(p.bet)}</span>}
+            {p && p.bet > 0 && <span className="mt-0.5 text-[9px] font-black text-[#f5c542] bg-black/60 rounded px-1">{fmt(p.bet)}</span>}
           </div>
         )
       })}

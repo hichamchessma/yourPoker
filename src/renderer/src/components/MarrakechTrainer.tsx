@@ -232,7 +232,7 @@ export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {
         <span className="w-full sm:w-auto text-white/45 text-[10.5px]">{t('mk.sess', { n: sess.hands, avg, streak: sess.streak })} · <b style={{ color: sess.net >= 0 ? '#4ade80' : '#f87171' }}>{sess.net >= 0 ? '+' : ''}{fmt(sess.net)} BB</b></span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,460px)_1fr] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-4 items-start">
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
           <p className="text-[10px] uppercase tracking-widest text-white/45">{t(PHASE_KEY[scn.phase])}</p>
           <p className="text-[12px] font-bold text-white/85 mb-1">{t(ARCH_KEY[scn.arch])}{scn.multiway && <span className="ml-2 text-[9px] font-black px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">MULTIWAY</span>}</p>

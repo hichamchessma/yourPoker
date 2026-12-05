@@ -1811,7 +1811,6 @@
     "next": "Spot suivant",
     "turnDrill": "Drill SPR & Turn Projection",
     "turnDrillD": "Le calcul du SPR, le plan de mises et les cartes turn qui relancent ou stoppent le bluff — en 4 questions.",
-    "recap": "Préflop : tu ouvres {{pos}} à {{bb}} BB · {{callers}} paie(nt).",
     "stFlop": "Flop — c-bet ou pas ? Quelle taille ?",
     "stTurn": "Turn — 2e barrel ou stop ?",
     "stRiver": "River — 3e barrel, check ou abandon ?",
@@ -1856,6 +1855,9 @@
     "wRiverBlocker": "La couleur rentre et tu tiens le bloqueur max ({{card}}) : 3e barrel polarisé 100 % — il ne peut pas avoir la nuts, ses paires doivent folder.",
     "wRiverNoBlocker": "La couleur rentre mais tu n'as pas le bloqueur ({{card}}) : abandon — ton 3e barrel n'a pas d'histoire.",
     "wRiverNit": "Deux barrels payés par un NIT et une river brique : ses paires moyennes détestent ce board — 3e barrel 100 % pour les faire lâcher.",
-    "wRiverGiveUp": "River sans histoire (pas de tirage raté évident, pas de bloqueur) : abandon après 2 barrels — il a payé deux fois, il a quelque chose."
+    "wRiverGiveUp": "River sans histoire (pas de tirage raté évident, pas de bloqueur) : abandon après 2 barrels — il a payé deux fois, il a quelque chose.",
+    "recap_one": "Préflop : tu ouvres {{pos}} à {{bb}} BB · {{callers}} paie.",
+    "recap_other": "Préflop : tu ouvres {{pos}} à {{bb}} BB · {{callers}} paient.",
+    "wRiverMissed": "Le tirage couleur de la turn a raté ({{card}}) : sa range qui a payé deux fois est pleine de tirages brûlés — 3e barrel polarisé 100 %, ils ne peuvent pas payer."
   }
 }
