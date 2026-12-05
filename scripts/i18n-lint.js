@@ -88,6 +88,13 @@ const DYNAMIC = {
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(x => 'mk.a' + x), 'mk.ph1', 'mk.ph2', 'mk.ph3', 'mk.o_squeeze',
     ...['raiseTo', 'fold', 'check', 'call', 'callAllin', 'bet', 'allin'].map(x => 'mk.h_' + x),
     ...['gOpen', 'gIso', 'g3bet', 'gSqueeze', 'g4bet', 'gCall', 'gFold'].map(x => 'mk.' + x),
+    'mk.o_bet100',
+  ],
+  'mb.* (Barrel Mastery: plans, reads, sizing comparison, formats, steps)': [
+    ...['plan1', 'plan2', 'plan3', 'planDelayed', 'planCheckMw', 'planCheck', 'planValue'].map(x => 'mb.' + x),
+    ...['vMonster', 'vStrong', 'vMedium', 'vDraw', 'vWeak', 'vAir'].map(x => 'mb.' + x),
+    ...['cmpShouldCheck', 'cmpShouldBet', 'cmpTooSmall', 'cmpTooBig', 'cmpShouldFold', 'cmpShouldContinue'].map(x => 'mb.' + x),
+    'mb.fmtMixed', 'mb.fmtMtt', 'mb.fmtCash', 'mb.stFlop', 'mb.stTurn', 'mb.stRiver', 'trainer.pfrDiag', 'trainer.pfrReflex',
     'mk.stPre', 'mk.stFlop', 'mk.stTurn', 'mk.stRiver', 'mk.rHeroFold', 'mk.rVillFold', 'mk.rWin', 'mk.rLose', 'mk.rSplit',
   ],
 }

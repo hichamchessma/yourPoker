@@ -1,13 +1,14 @@
 import { useState, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Target, Sliders, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route, Flame } from 'lucide-react'
+import { Target, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route, Flame } from 'lucide-react'
 import WindowControls from '../components/layout/WindowControls'
 import { GRID_RANKS, cellKey, handKeyFromCards, buildRangeMap } from '../lib/preflopRanges'
 import SpotReadTrainer from '../components/SpotReadTrainer'
 import DecisionTrainer from '../components/DecisionTrainer'
 import TurnProjectionTrainer from '../components/TurnProjectionTrainer'
 import MarrakechTrainer from '../components/MarrakechTrainer'
+import BarrelMasteryTrainer from '../components/BarrelMasteryTrainer'
 import DecisionMap from '../components/DecisionMap'
 import { getExploitPreflopRange } from '../lib/proExploitCoach'
 import { EXPLOIT_TAG_KEY } from '../lib/postflopAdvisor'
@@ -68,7 +69,7 @@ function cardsForKey(key: string): [Card, Card] {
 export default function HandTrainerPage() {
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
-  const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision' | 'turnproj' | 'marrakech'>('landing')
+  const [screen, setScreen] = useState<'landing' | 'setup' | 'editor' | 'quiz' | 'result' | 'spotread' | 'decision' | 'turnproj' | 'marrakech' | 'postflop' | 'barrel'>('landing')
   const [mode, setMode] = useState<'standard' | 'custom'>('standard')
   const [numHands, setNumHands] = useState(20)
   const [scenFilter, setScenFilter] = useState<'open' | 'vsopen' | 'mixed'>('mixed')
@@ -204,14 +205,19 @@ export default function HandTrainerPage() {
   }
 
   // ── Editor: lazily seed standard ranges for all (scenario, position) ──────────
-  function openEditor() {
+  function loadCustom(): Custom {
     let seed: Custom
     try { seed = JSON.parse(localStorage.getItem(STORE_KEY) || 'null') } catch { seed = null as unknown as Custom }
     if (!seed) {
       seed = { open: {}, vsopen: {} }
       for (const p of POSITIONS) { seed.open[p] = standardMap('open', p); seed.vsopen[p] = standardMap('vsopen', p) }
     }
-    setCustom(seed); setMode('custom'); setScreen('editor')
+    return seed
+  }
+  function openEditor() { setCustom(custom ?? loadCustom()); setMode('custom'); setScreen('editor') }
+  /** Preflop pillar source: the reference charts (GTO), the PRO EXPLOIT charts, or MY RANGES. */
+  function chooseSource(src: 'gto' | 'pro' | 'mine') {
+    if (src === 'mine') { setCustom(c => c ?? loadCustom()); setMode('custom') } else { setMode('standard'); setStrategy(src) }
   }
 
   return (
@@ -261,23 +267,18 @@ export default function HandTrainerPage() {
             <motion.div key="landing" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               className="w-full max-w-6xl mt-4">
               <p className="text-center text-white/50 mb-6 text-sm">{t('trainer.howTrain')}</p>
-              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                <OptionCard idx={0} onHover={setPreviewIdx} icon={<Target size={28} />} title={t('trainer.standard')}
-                  desc={t('trainer.standardD')}
-                  onClick={() => { setMode('standard'); setScreen('setup') }} accent="#00d4ff" />
-                <OptionCard idx={1} onHover={setPreviewIdx} icon={<Sliders size={28} />} title={t('trainer.custom')}
-                  desc={t('trainer.customD')}
-                  onClick={openEditor} accent="#c9a227" />
-                <OptionCard idx={2} onHover={setPreviewIdx} icon={<ScanEye size={28} />} title={t('trainer.spotRead')}
-                  desc={t('trainer.spotReadD')}
-                  onClick={() => setScreen('spotread')} accent="#2dd4bf" />
-                <OptionCard idx={3} onHover={setPreviewIdx} icon={<Zap size={28} />} title={t('trainer.decision')}
-                  desc={t('trainer.decisionD')}
-                  onClick={() => setScreen('decision')} accent="#f0a830" />
-                <OptionCard icon={<Route size={28} />} title={t('trainer.turnProj')}
-                  desc={t('trainer.turnProjD')}
-                  onClick={() => setScreen('turnproj')} accent="#a78bfa" />
-                <OptionCard icon={<Flame size={28} />} title={t('trainer.marrakech')}
+              {/* 4 pillars: preflop ranges · postflop reflex · barrel mastery · the full MTT sim */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+                <OptionCard idx={0} onHover={setPreviewIdx} icon={<Target size={28} />} title={t('trainer.pPreflop')}
+                  desc={t('trainer.pPreflopD')}
+                  onClick={() => setScreen('setup')} accent="#00d4ff" />
+                <OptionCard idx={1} onHover={setPreviewIdx} icon={<ScanEye size={28} />} title={t('trainer.pPostflop')}
+                  desc={t('trainer.pPostflopD')}
+                  onClick={() => setScreen('postflop')} accent="#2dd4bf" />
+                <OptionCard idx={2} onHover={setPreviewIdx} icon={<Route size={28} />} title={t('trainer.pBarrel')}
+                  desc={t('trainer.pBarrelD')}
+                  onClick={() => setScreen('barrel')} accent="#a78bfa" />
+                <OptionCard idx={3} onHover={setPreviewIdx} icon={<Flame size={28} />} title={t('trainer.marrakech')}
                   desc={t('trainer.marrakechD')}
                   onClick={() => setScreen('marrakech')} accent="#f97316" />
               </div>
@@ -289,17 +290,38 @@ export default function HandTrainerPage() {
 
           {/* ── SPOT READING (postflop concept trainer) ── */}
           {screen === 'spotread' && (
-            <SpotReadTrainer key="spotread" onBack={() => setScreen('landing')} />
+            <SpotReadTrainer key="spotread" onBack={() => setScreen('postflop')} />
           )}
 
           {/* ── DECISION trainer ("Le bon coup") ── */}
           {screen === 'decision' && (
-            <DecisionTrainer key="decision" onBack={() => setScreen('landing')} />
+            <DecisionTrainer key="decision" onBack={() => setScreen('postflop')} />
           )}
 
           {/* ── TURN PROJECTION & SPR ── */}
           {screen === 'turnproj' && (
-            <TurnProjectionTrainer key="turnproj" onBack={() => setScreen('landing')} />
+            <TurnProjectionTrainer key="turnproj" onBack={() => setScreen('barrel')} />
+          )}
+
+          {/* ── POSTFLOP REFLEX: spot diagnostic or reflex decision ── */}
+          {screen === 'postflop' && (
+            <motion.div key="postflop" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+              className="w-full max-w-md mt-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-6">
+              <button onClick={() => setScreen('landing')} className="flex items-center gap-1 text-[10px] text-white/40 hover:text-white/70 uppercase tracking-widest mb-3"><ChevronLeft size={13} /> {t('mk.quit')}</button>
+              <h2 className="font-black uppercase tracking-widest text-sm mb-1 text-[#2dd4bf]">{t('trainer.pPostflop')}</h2>
+              <p className="text-[11px] text-white/50 mb-5 leading-relaxed">{t('trainer.pfrIntro')}</p>
+              {([['spotread', <ScanEye key="i" size={18} />, 'trainer.pfrDiag', 'trainer.spotReadD', '#2dd4bf'], ['decision', <Zap key="i" size={18} />, 'trainer.pfrReflex', 'trainer.decisionD', '#f0a830']] as const).map(([id, icon, title, desc, col]) => (
+                <button key={id} onClick={() => setScreen(id)} className="w-full mb-3 rounded-xl border bg-white/[0.03] hover:bg-white/[0.07] px-4 py-3 text-left transition-colors" style={{ borderColor: col + '55' }}>
+                  <p className="text-[12px] font-black uppercase tracking-wider flex items-center gap-2" style={{ color: col }}>{icon} {t(title)}</p>
+                  <p className="text-[10.5px] text-white/55 mt-1 leading-relaxed">{t(desc)}</p>
+                </button>
+              ))}
+            </motion.div>
+          )}
+
+          {/* ── BARREL MASTERY (missed premium, 1–3 streets) ── */}
+          {screen === 'barrel' && (
+            <BarrelMasteryTrainer key="barrel" onBack={() => setScreen('landing')} onTurnDrill={() => setScreen('turnproj')} />
           )}
 
           {/* ── MARRAKECH TURBO SIM (a whole hand, with branches) ── */}
@@ -335,14 +357,19 @@ export default function HandTrainerPage() {
                     className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${difficulty === id ? 'bg-[#00d4ff] text-black border-[#00d4ff]' : 'bg-white/5 text-white/50 border-white/10 hover:bg-white/10'}`}>{lbl}</button>
                 ))}
               </div>
+              <label className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('htr.source')}</label>
+              <div className="flex gap-1.5 mt-2 mb-2">
+                {([['gto', 'GTO', '#00d4ff'], ['pro', '🔥 PRO EXPLOIT', '#f59e0b'], ['mine', '👤 MY RANGES', '#c9a227']] as const).map(([id, lbl, col]) => {
+                  const on = (mode === 'custom' ? 'mine' : strategy) === id
+                  return (
+                    <button key={id} onClick={() => chooseSource(id)}
+                      className="flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all"
+                      style={on ? { background: col, color: '#000', borderColor: col } : { background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.5)', borderColor: 'rgba(255,255,255,0.1)' }}>{lbl}</button>
+                  )
+                })}
+              </div>
+              <button onClick={openEditor} className="w-full mb-5 py-2 rounded-lg text-[10px] font-bold border border-[#c9a227]/40 text-[#c9a227] bg-[#c9a227]/10 hover:bg-[#c9a227]/20 transition-colors">✏️ {t('htr.editMyRanges')}</button>
               {mode !== 'custom' && (<>
-                <label className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('htr.strategy')}</label>
-                <div className="flex gap-1.5 mt-2 mb-5">
-                  {([['gto', 'GTO'], ['pro', t('exploit.exploit')]] as const).map(([id, lbl]) => (
-                    <button key={id} onClick={() => setStrategy(id)}
-                      className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${strategy === id ? (id === 'pro' ? 'bg-amber-500 text-black border-amber-500' : 'bg-[#00d4ff] text-black border-[#00d4ff]') : 'bg-white/5 text-white/50 border-white/10 hover:bg-white/10'}`}>{lbl}</button>
-                  ))}
-                </div>
                 <label className="text-[10px] uppercase tracking-widest text-white/40 font-bold">{t('htr.depth')}</label>
                 <div className="flex gap-1.5 mt-2 mb-5">
                   {(['mixed', 100, 40, 22] as const).map(d => (
@@ -357,9 +384,6 @@ export default function HandTrainerPage() {
                 style={{ background: 'linear-gradient(135deg,#22d3ee,#0891b2)', color: '#04121a' }}>
                 <Play size={16} /> {t('htr.start')}
               </button>
-              {mode === 'custom' && (
-                <button onClick={() => setScreen('editor')} className="w-full mt-2 py-2 text-[10px] text-white/40 hover:text-white/70 uppercase tracking-widest">{t('htr.editRanges')}</button>
-              )}
             </motion.div>
           )}
 

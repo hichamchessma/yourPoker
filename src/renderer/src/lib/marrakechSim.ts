@@ -19,7 +19,7 @@ import { drawOuts, turnAction } from './turnProjection'
 export type MTag = 'station' | 'nit' | 'reg' | 'maniac'
 export type MMode = 'gto' | 'pro' | 'mine'
 export type MStreet = 'pre' | 'flop' | 'turn' | 'river'
-export type MOpt = 'fold' | 'check' | 'call' | 'limp' | 'open' | 'iso' | 'threeBet' | 'shove' | 'bet33' | 'bet66' | 'bet80' | 'raise'
+export type MOpt = 'fold' | 'check' | 'call' | 'limp' | 'open' | 'iso' | 'threeBet' | 'shove' | 'bet33' | 'bet66' | 'bet80' | 'bet100' | 'raise'
 export type PreCtx = 'rfi' | 'iso' | 'vsopen' | 'squeeze' | 'vs3bet' | 'vsallin'
 export type GridAct = 'raise' | 'call' | 'fold'
 type HClass = 'monster' | 'strong' | 'medium' | 'draw' | 'weak' | 'air'
@@ -118,8 +118,8 @@ function maxInWindow(cs: Card[]): number {
   for (let lo = 1; lo <= 10; lo++) best = Math.max(best, w.filter(x => x >= lo && x < lo + 5).length)
   return best
 }
-const isDry = (flop: Card[]) => Math.max(...Object.values(suitCount(flop))) <= 1 && maxInWindow(flop) <= 2
-const isVeryWet = (flop: Card[]) => Math.max(...Object.values(suitCount(flop))) >= 3 || (maxInWindow(flop) >= 3 && Math.max(...Object.values(suitCount(flop))) >= 2)
+export const isDry = (flop: Card[]) => Math.max(...Object.values(suitCount(flop))) <= 1 && maxInWindow(flop) <= 2
+export const isVeryWet = (flop: Card[]) => Math.max(...Object.values(suitCount(flop))) >= 3 || (maxInWindow(flop) >= 3 && Math.max(...Object.values(suitCount(flop))) >= 2)
 const ownPairOn = (hole: Card[], board: Card[]) => hole[0].rank === hole[1].rank || hole.some(h => board.some(b => b.rank === h.rank))
 
 export const boardAt = (scn: MScenario, street: MStreet): Card[] => scn.board.slice(0, street === 'pre' ? 0 : street === 'flop' ? 3 : street === 'turn' ? 4 : 5)
@@ -252,7 +252,8 @@ const ARCHS: Arch[] = [
         const flop = randomBoard(deck, rnd).slice(0, 3)
         if (flop.filter(c => c.suit === X).length !== 1 || Math.max(...Object.values(suitCount(flop))) > 1 || ownPairOn(hole, flop)
           || new Set(flop.map(c => c.rank)).size < 3 || Math.max(...flop.map(c => RV[c.rank])) > 10 || maxInWindow(flop) > 2) continue
-        const turn = take(deck, c => c.suit === X && RV[c.rank] >= 11 && !hole.some(h => h.rank === c.rank), rnd, [...used, ...flop])
+        // a low brick of the suit on the turn (no overcard: his one pair keeps calling to the river)
+        const turn = take(deck, c => c.suit === X && RV[c.rank] < Math.max(...flop.map(f => RV[f.rank])) && !flop.some(f => f.rank === c.rank) && !hole.some(h => h.rank === c.rank), rnd, [...used, ...flop])
         if (!turn) continue
         const river = take(deck, c => c.suit === X && !hole.some(h => h.rank === c.rank) && ![...flop, turn].some(f => f.rank === c.rank), rnd, [...used, ...flop, turn])
         if (!river) continue
@@ -384,6 +385,7 @@ export const heroInPosition = (st: MState): boolean => {
   const h = hero(st)
   return opponents(st).every(p => SEATS.indexOf(p.pos) < SEATS.indexOf(h.pos))
 }
+export const opponentsOf = (st: MState): MPlayer[] => st.ps.filter(p => !p.folded && !p.hero)
 export const sprOf = (st: MState): number => {
   const opp = opponents(st)
   if (!opp.length || st.pot <= 0) return 0
@@ -456,6 +458,7 @@ export function optAmount(scn: MScenario, st: MState, o: MOpt): number {
     case 'bet33': return cap(st.pot * 0.33)
     case 'bet66': return cap(st.pot * 0.66)
     case 'bet80': return cap(st.pot * 0.8)
+    case 'bet100': return cap(st.pot)
     case 'raise': return cap(mb * 3)
     default: return h.bet
   }
@@ -495,7 +498,7 @@ export function heroOptions(scn: MScenario, st: MState): MOpt[] {
 }
 
 // ── judging ──
-const AGGR: MOpt[] = ['open', 'iso', 'threeBet', 'shove', 'raise', 'bet33', 'bet66', 'bet80']
+const AGGR: MOpt[] = ['open', 'iso', 'threeBet', 'shove', 'raise', 'bet33', 'bet66', 'bet80', 'bet100']
 export interface Verdict { best: MOpt; alts: Partial<Record<MOpt, number>>; why: MWhy; grid?: Record<string, GridAct>; fallback?: boolean }
 export interface JudgeOpts { myRanges?: MyRanges | null }
 
@@ -737,7 +740,7 @@ export function judge(scn: MScenario, st: MState, mode: MMode, o: JudgeOpts = {}
   if (!opts.includes(v.best)) {
     // fit the verdict to what's on offer (a big bet that is really a shove, a raise that is all-in…)
     const chain: Partial<Record<MOpt, MOpt[]>> = {
-      bet80: ['shove', 'bet66'], bet66: ['shove', 'bet80', 'bet33'], bet33: ['bet66', 'shove'], raise: ['shove', 'call'],
+      bet100: ['shove', 'bet80', 'bet66'], bet80: ['shove', 'bet100', 'bet66'], bet66: ['shove', 'bet80', 'bet100', 'bet33'], bet33: ['bet66', 'shove'], raise: ['shove', 'call'],
       shove: ['raise', 'bet80', 'call'], threeBet: ['shove'], iso: ['shove'], open: ['shove'], limp: ['check', 'fold'], check: ['limp'], fold: ['check'],
     }
     const alt = (chain[v.best] ?? []).find(x => opts.includes(x))
@@ -807,7 +810,11 @@ function villainPost(scn: MScenario, st: MState, i: number, rng: () => number): 
       if (tag === 'nit') return vc === 'air' || vc === 'weak' ? { act: 'check' } : betTo(0.5)
       return vc === 'monster' || vc === 'strong' ? betTo(0.5) : { act: 'check' }
     }
-    if (st.aggressor !== null && st.aggressor !== i && st.street === 'flop' && tag !== 'maniac') return { act: 'check' }   // no donk into the raiser
+    // no donk into the raiser: on the flop always; later, while he keeps barrelling (only a monster leads)
+    const prev: MStreet = st.street === 'river' ? 'turn' : 'flop'
+    const agg = st.aggressor !== null ? st.ps[st.aggressor] : null
+    if (agg && st.aggressor !== i && tag !== 'maniac'
+      && (st.street === 'flop' || (vc !== 'monster' && (!agg.hero || st.heroBarrels.includes(prev))))) return { act: 'check' }
     // a passive monster traps… unless the hero checked the turn: then it bets the river for value
     if (vc === 'monster') return passive && !(river && !st.heroBarrels.includes('turn')) ? { act: 'check' } : betTo(0.6)
     if (vc === 'strong') return tag === 'nit' ? { act: 'check' } : passive && !river ? { act: 'check' } : betTo(0.55)
@@ -835,7 +842,9 @@ function villainPost(scn: MScenario, st: MState, i: number, rng: () => number): 
   if (vc === 'strong') return tag === 'maniac' && st.street === 'flop' ? raiseTo() : tag === 'nit' && river && f > 0.7 ? { act: 'fold' } : { act: 'call' }
   if (vc === 'medium') {
     if (tag === 'station' || tag === 'maniac') return { act: 'call' }
-    if (tag === 'reg') return f <= (river || multi ? 0.5 : 0.7) ? { act: 'call' } : { act: 'fold' }
+    // a big turn barrel on an OVERCARD folds the middle pairs (77–99) of a reg
+    const overTurn = st.street === 'turn' && RV[board[3].rank] > Math.max(...board.slice(0, 3).map(c => RV[c.rank]))
+    if (tag === 'reg') return f <= (river || multi ? 0.5 : overTurn ? 0.55 : 0.7) ? { act: 'call' } : { act: 'fold' }
     return f <= 0.4 && st.street === 'flop' && !multi ? { act: 'call' } : { act: 'fold' }
   }
   if (vc === 'draw') return tag === 'maniac' ? raiseTo() : tag === 'nit' && f > 0.5 ? { act: 'fold' } : { act: 'call' }
@@ -949,10 +958,14 @@ function advance(scn: MScenario, st: MState) {
 /** Play the hero's choice: records the judged step, then lets the villains react (and deals the
  *  next streets) until the hero must act again or the hand is over. */
 export function play(scn: MScenario, st0: MState, choice: MOpt, mode: MMode, o: JudgeOpts = {}): MState {
+  return playWith(scn, st0, choice, judge(scn, st0, mode, o), mode, heroOptions(scn, st0))
+}
+
+/** Records the step with a GIVEN verdict (another trainer's judge) and plays the choice. */
+export function playWith(scn: MScenario, st0: MState, choice: MOpt, v: Verdict, mode: MMode, offered: MOpt[]): MState {
   const st = clone(st0)
-  const v = judge(scn, st, mode, o)
   const amts: Partial<Record<MOpt, number>> = {}
-  for (const x of heroOptions(scn, st)) amts[x] = r1(optAmount(scn, st, x))
+  for (const x of offered) amts[x] = r1(optAmount(scn, st, x))
   amts[v.best] ??= r1(optAmount(scn, st, v.best))
   st.steps.push({
     street: st.street, ctx: st.street === 'pre' ? preCtx(st) : undefined, choice, best: v.best, score: scoreOf(v, choice),

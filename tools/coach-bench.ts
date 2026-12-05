@@ -15,6 +15,8 @@ import { critiqueHeroMove } from '../src/renderer/src/lib/handCritique'
 import { profileOf, accumulateHand, classify, emptyCounts } from '../src/renderer/src/lib/playerProfiler'
 import { getExploitPreflopRange, expandHands } from '../src/renderer/src/lib/proExploitCoach'
 import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptions, judge as mkJudge, play as mkPlay, handGrade as mkGrade, type MMode } from '../src/renderer/src/lib/marrakechSim'
+import { generateBarrelSpot, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop } from '../src/renderer/src/lib/barrelMastery'
+import { handClass as mkHandClass } from '../src/renderer/src/lib/marrakechSim'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
 import locEs from '../src/renderer/src/i18n/locales/es.json'
@@ -1125,6 +1127,105 @@ console.log('X. Marrakech Turbo Sim:')
   }
   console.log(`   préflop : GTO ≠ PRO sur ${diverge}/300 spots`)
   t(diverge >= 20, 'GTO et 🔥 PRO EXPLOIT divergent sur une part réelle des spots')
+}
+
+// ════ Y. BARREL MASTERY : la premium ratée, 1 / 2 / 3 barrels ════
+console.log('Y. Barrel Mastery:')
+{
+  const get = (o: any, k: string) => k.split('.').reduce((x, y) => x?.[y], o)
+  const LOC: unknown[] = [locFr, locEn, locEs]
+  let pfr = true, capped = true, missed = true, flop = true, offered = true, ends = true, mw = 0
+  const ids = new Set<string>(), whyKeys = new Map<string, Set<string>>(), plans: Record<string, number> = {}
+  const depths = new Set<number>()
+  for (let k = 0; k < 600; k++) {
+    const scn = generateBarrelSpot({ format: (['mixed', 'mtt', 'cash'] as const)[k % 3] })
+    ids.add(scn.id); depths.add(scn.seats.find(x => x.role === 'hero')!.stack0)
+    if (scn.multiway) mw++
+    if (!missedFlop(scn.hole, scn.board.slice(0, 3))) missed = false
+    let st = startBarrel(scn)
+    if (st.street !== 'flop' || st.over || st.ps.some(p => p.folded)) flop = false
+    // the hero is the only preflop raiser; the villains only called
+    const pre = st.events.filter(e => e.street === 'pre' && (e.act === 'raiseTo' || e.act === 'allin'))
+    if (pre.length !== 1 || !pre[0].hero) pfr = false
+    if (st.ps.some(p => !p.hero && p.raisedPre)) capped = false
+    const mode = k % 2 ? 'gto' as const : 'pro' as const
+    if (k < 200) { const pl = optimalPlan(scn, st, mode); plans[pl.plan] = (plans[pl.plan] ?? 0) + 1 }
+    let n = 0
+    while (!st.over && n++ < 12) {
+      const v = judgeBarrel(scn, st, mode)
+      if (!barrelOptions(scn, st).includes(v.best)) offered = false
+      if (!whyKeys.has(v.why.key)) whyKeys.set(v.why.key, new Set())
+      Object.keys(v.why.p).forEach(x => whyKeys.get(v.why.key)!.add(x))
+      const o = barrelOptions(scn, st)
+      st = playBarrel(scn, st, k % 3 === 0 ? o[(k + n) % o.length] : v.best, mode)
+    }
+    if (!st.over) ends = false
+  }
+  console.log(`   ${ids.size} spots uniques · ${Math.round(mw / 6)} % en 3-way · profondeurs ${[...depths].filter(d => [22, 35, 55, 100, 150].includes(d)).sort((a, b) => a - b).join('/')} · plans ${JSON.stringify(plans)}`)
+  t(pfr && capped, 'le héros est TOUJOURS le seul relanceur préflop, les adversaires ont seulement payé (jamais de 3-bet)')
+  t(missed && flop, 'chaque spot démarre au flop avec une premium qui a raté (ou JJ/TT sous un A/K), tous les payeurs dans le coup')
+  t(mw / 600 > 0.25 && mw / 600 < 0.45, '~35 % de spots 3-way')
+  t([22, 35, 55, 100, 150].every(d => depths.has(d)), 'profondeurs MTT 22 / 35 / 55 BB et cash 100 / 150 BB')
+  t(offered && ends, 'le coup optimal est toujours proposé, chaque main se termine')
+  t(['mb.plan1', 'mb.planCheckMw'].every(p => (plans[p] ?? 0) > 0), 'les plans optimaux varient (1 barrel, check-back 3-way…)')
+  const bad: string[] = []
+  for (const [key, prov] of whyKeys) for (const L of LOC) {
+    const str = get(L, key)
+    if (typeof str !== 'string') { bad.push(key); continue }
+    for (const m of str.matchAll(/\{\{\s*(\w+)/g)) if (!prov.has(m[1])) bad.push(`${key} {{${m[1]}}}`)
+  }
+  t(bad.length === 0, `chaque explication Barrel Mastery existe en FR / EN / ES avec ses variables${bad.length ? ' — ' + [...new Set(bad)].slice(0, 4).join(', ') : ''}`)
+
+  // scripted lines on a fixed board: AK on 9♦ 6♣ 2♠, BB calls with T9 (top pair)
+  const fixed = (tag: 'nit' | 'reg' | 'station', vill: string, board: string, mwVill?: string) => {
+    const scn = generateBarrelSpot({ format: 'cash', multiway: !!mwVill })
+    scn.hole = H('AsKd'); scn.board = BD(board)
+    const vs = scn.seats.filter(x => x.role === 'vill')
+    scn.seats.forEach(x => { if (x.role === 'hero') { x.hole = scn.hole; x.stack0 = 100 } })
+    vs[0].hole = H(vill); vs[0].tag = tag; vs[0].stack0 = 100
+    if (mwVill && vs[1]) { vs[1].hole = H(mwVill); vs[1].tag = 'station'; vs[1].stack0 = 100 }
+    return scn
+  }
+  // a dry flop heads-up vs a REG → small c-bet; an overcard turn → 2nd barrel 66 %, never 33 %
+  {
+    const scn = fixed('reg', 'Th9h', '9d 6c 2s Jc 3h')
+    let st = startBarrel(scn)
+    const v1 = judgeBarrel(scn, st, 'gto')
+    st = playBarrel(scn, st, 'bet33', 'gto')
+    const v2 = st.over ? null : judgeBarrel(scn, st, 'gto')
+    t(v1.best === 'bet33' && v2?.best === 'bet66' && (v2?.alts.bet33 ?? 0) < 50, 'AK sur 9♦6♣2♠ vs REG : c-bet 33 %, turn J♣ (overcard) → 2e barrel 66 % (33 % trop petit)')
+  }
+  // a big turn barrel on an overcard folds a REG's middle pair; a 33 % lets it call
+  {
+    const go = (size: 'bet33' | 'bet66') => {
+      const scn = fixed('reg', '8c8h', '9d 6c 2s Jc 3h')
+      let st = startBarrel(scn)
+      st = playBarrel(scn, st, 'bet33', 'gto')
+      if (st.over) return 'flopFold'
+      st = playBarrel(scn, st, size, 'gto')
+      return st.over?.how === 'villFold' ? 'fold' : 'continue'
+    }
+    t(go('bet66') === 'fold' && go('bet33') === 'continue', 'turn J♣ : le REG avec 88 folde sur 66 %, paie sur 33 %')
+  }
+  // 3-way on a connected flop with a STATION in: disciplined check (no automatic c-bet)
+  {
+    const scn = fixed('reg', '7c7d', 'Jh Th 8s 2c 4d', '9c9d')
+    const st = startBarrel(scn)
+    const v = judgeBarrel(scn, st, 'pro')
+    t(scn.multiway && v.best === 'check' && v.why.key === 'mb.wMwCheck', '3-way sur J♥T♥8♠ (REG + STATION) avec AK : check-back discipliné obligatoire')
+  }
+  // he flops a set and raises the c-bet → the hero lets go
+  {
+    const scn = fixed('reg', '6h6d', '9d 6c 2s Jc 3h')
+    let st = startBarrel(scn), folded = false
+    for (let n = 0; n < 8 && !st.over; n++) {
+      const facing = Math.max(...st.ps.map(p => p.bet)) > st.ps.find(p => p.hero)!.bet
+      const v = judgeBarrel(scn, st, 'gto')
+      if (facing && mkHandClass(scn.hole, scn.board.slice(0, st.street === 'flop' ? 3 : st.street === 'turn' ? 4 : 5)) === 'air' && v.best === 'fold') folded = true
+      st = playBarrel(scn, st, facing ? v.best : (st.street === 'flop' ? 'bet33' : v.best), 'gto')
+    }
+    t(folded, 'il touche brelan et relance / mise : le héros sait folder sans s’entêter')
+  }
 }
 
 console.log('\n' + '═'.repeat(52))
