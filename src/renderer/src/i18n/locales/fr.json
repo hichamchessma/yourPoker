@@ -1784,6 +1784,9 @@
     "wMwControl": "Paire moyenne à {{n}} joueurs : check / contrôle — quelqu'un a souvent mieux.",
     "wMwCheck": "Check-back discipliné : à {{n}} joueurs la c-bet automatique ne passe plus (2 ranges à faire folder) — sans équité, on check.",
     "wMwCallDraw": "{{outs}} outs ≈ {{eq}} % pour {{odds}} % de cote, et le pot multiway paie quand on touche (implied odds) : call.",
-    "wMwFoldMedium": "Paire moyenne face à une mise multiway ({{odds}} % de cote) : fold — une mise dans un pot à plusieurs = de la force."
+    "wMwFoldMedium": "Paire moyenne face à une mise multiway ({{odds}} % de cote) : fold — une mise dans un pot à plusieurs = de la force.",
+    "wFlushBoardCheck": "4 cartes de la même couleur au board et tu n'en as aucune : check-back — une mise ne se fait payer que par mieux (n'importe quelle carte de la couleur te bat).",
+    "wFlushPotControl": "La couleur est possible (3 cartes de la même couleur au board) et tu n'as pas de bloqueur : vs un NIT qui a payé, check / contrôle du pot — sa range est faite de mains qui te battent ou qui ne paient plus.",
+    "wFlushThin": "La couleur est possible et tu n'as pas de bloqueur : petite mise de value (33 %) ou check — plus de grosse value, les mains qui paient cher te battent."
   }
 }

@@ -1784,6 +1784,9 @@
     "wMwControl": "Pareja media a {{n}} jugadores: check / control — alguien suele tener algo mejor.",
     "wMwCheck": "Check disciplinado: a {{n}} jugadores la c-bet automática ya no funciona (2 rangos que foldear) — sin equidad, check.",
     "wMwCallDraw": "{{outs}} outs ≈ {{eq}} % para {{odds}} % de pot odds, y el bote multiway paga cuando ligas: call.",
-    "wMwFoldMedium": "Pareja media frente a una apuesta multiway ({{odds}} % de pot odds): fold — apostar contra varios = fuerza."
+    "wMwFoldMedium": "Pareja media frente a una apuesta multiway ({{odds}} % de pot odds): fold — apostar contra varios = fuerza.",
+    "wFlushBoardCheck": "4 cartas del mismo palo en el board y no tienes ninguna: check — una apuesta solo la paga algo mejor (cualquier carta del palo te gana).",
+    "wFlushPotControl": "El color es posible (3 cartas del mismo palo en el board) y no tienes bloqueador: vs un NIT que pagó, check / control del bote — su rango son manos que te ganan o que ya no pagan.",
+    "wFlushThin": "El color es posible y no tienes bloqueador: apuesta pequeña de value (33 %) o check — se acabó el value grande, las manos que pagan mucho te ganan."
   }
 }

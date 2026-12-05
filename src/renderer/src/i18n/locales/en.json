@@ -1784,6 +1784,9 @@
     "wMwControl": "Middle pair {{n}}-way: check / control — somebody often has better.",
     "wMwCheck": "Disciplined check-back: {{n}}-way the auto c-bet no longer works (2 ranges to fold out) — without equity, check.",
     "wMwCallDraw": "{{outs}} outs ≈ {{eq}}% for {{odds}}% pot odds, and the multiway pot pays when you hit (implied odds): call.",
-    "wMwFoldMedium": "Middle pair facing a multiway bet ({{odds}}% pot odds): fold — a bet into several players = strength."
+    "wMwFoldMedium": "Middle pair facing a multiway bet ({{odds}}% pot odds): fold — a bet into several players = strength.",
+    "wFlushBoardCheck": "4 cards of one suit on board and you hold none: check back — a bet only gets called by better (any card of the suit beats you).",
+    "wFlushPotControl": "A flush is possible (3 suited cards on board) and you have no blocker: vs a NIT who called, check / pot control — his range is hands that beat you or won't pay anymore.",
+    "wFlushThin": "A flush is possible and you have no blocker: small value bet (33%) or check — no more big value, the hands that pay big beat you."
   }
 }

@@ -598,6 +598,16 @@ function judgePre(scn: MScenario, st: MState, mode: MMode, o: JudgeOpts): Verdic
 
 const tag3 = (t: MTag): 'nit' | 'reg' | 'station' => t === 'maniac' ? 'reg' : t
 
+/** The board shows 3+ cards of a suit, the hero has no flush and holds NO card of that suit
+ *  (no blocker): 3 = a flush is possible, 4 = one card of the suit is a flush. */
+export function flushDanger(hole: Card[], board: Card[]): 0 | 3 | 4 {
+  if (bestHandScore([...hole, ...board]).cat >= 5) return 0
+  const sc = suitCount(board)
+  const s = Object.keys(sc).find(k => sc[k] >= 3)
+  if (!s || hole.some(h => h.suit === s)) return 0
+  return sc[s] >= 4 ? 4 : 3
+}
+
 function judgePost(scn: MScenario, st: MState, mode: MMode): Verdict {
   const h = hero(st)
   const opp = opponents(st)
@@ -620,6 +630,8 @@ function judgePost(scn: MScenario, st: MState, mode: MMode): Verdict {
   if (nOpp >= 2) {
     // ── MULTIWAY: no automatic c-bet, value bets bigger, draws need a price ──
     if (toCall <= 0) {
+      const fd = flushDanger(scn.hole, board)
+      if ((hc === 'monster' || hc === 'strong') && (fd === 4 || (fd === 3 && st.street !== 'flop' && hc === 'strong'))) return V('check', fd === 4 ? 'mk.wFlushBoardCheck' : 'mk.wFlushPotControl', { bet33: fd === 4 ? 10 : 40 })
       if (hc === 'monster' || hc === 'strong') return spr <= 1.2 ? V('shove', 'mk.wValueShove', { bet80: 60 }) : V(tag === 'station' ? 'bet80' : 'bet66', 'mk.wMwValue', { bet80: 60, bet66: 60, bet33: 20 })
       if (hc === 'draw') return tag === 'station' ? V('check', 'mk.wMwDrawCheck', { bet66: 30 }) : V('bet66', 'mk.wMwSemi', { check: 50, bet33: 30 })
       if (hc === 'medium') return V('check', 'mk.wMwControl', { bet33: 15 })
@@ -637,6 +649,12 @@ function judgePost(scn: MScenario, st: MState, mode: MMode): Verdict {
   const villActed = st.villActed
   if (toCall <= 0) {
     if (hc === 'monster' || hc === 'strong') {
+      // a flush on board and no card of the suit: a bet only gets called by better
+      const fd = flushDanger(scn.hole, board)
+      if (fd === 4) return V('check', 'mk.wFlushBoardCheck', { bet33: 10 })
+      if (fd === 3 && st.street !== 'flop' && hc === 'strong') {
+        return tag === 'nit' ? V('check', 'mk.wFlushPotControl', { bet33: 40 }) : V('bet33', 'mk.wFlushThin', { check: 70, bet66: 30 })
+      }
       if (spr <= 1.2) return V('shove', 'mk.wValueShove', { bet80: 60 })
       if (heroFirstVsPFR && st.street !== 'river') return V('check', hc === 'monster' ? 'mk.wTrapXR' : 'mk.wCheckToPFR', { bet33: 50, bet66: 40 })
       return tag === 'station' ? V('bet80', 'mk.wValueMax', { bet66: 50, bet33: 20 }) : V('bet66', 'mk.wValue', { bet80: 50, bet33: 50 })
@@ -790,7 +808,8 @@ function villainPost(scn: MScenario, st: MState, i: number, rng: () => number): 
       return vc === 'monster' || vc === 'strong' ? betTo(0.5) : { act: 'check' }
     }
     if (st.aggressor !== null && st.aggressor !== i && st.street === 'flop' && tag !== 'maniac') return { act: 'check' }   // no donk into the raiser
-    if (vc === 'monster') return passive ? { act: 'check' } : betTo(0.6)
+    // a passive monster traps… unless the hero checked the turn: then it bets the river for value
+    if (vc === 'monster') return passive && !(river && !st.heroBarrels.includes('turn')) ? { act: 'check' } : betTo(0.6)
     if (vc === 'strong') return tag === 'nit' ? { act: 'check' } : passive && !river ? { act: 'check' } : betTo(0.55)
     if (vc === 'draw') return !multi && (tag === 'reg' || tag === 'maniac') ? betTo(0.55) : { act: 'check' }
     if (tag === 'maniac') return rng() < 0.65 ? betTo(0.7) : { act: 'check' }

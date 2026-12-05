@@ -1057,6 +1057,42 @@ console.log('X. Marrakech Turbo Sim:')
   t(seen(14, 'mk.wPre_sq_threeBet') || seen(14, 'mk.wPre_sq_shove'), 'archétype 14 : squeeze depuis les blindes')
   t(seen(15, 'mk.wMwCheck') && seen(15, 'mk.wMwValue'), 'archétype 15 : pot 3-way en relanceur → check-back sans équité, value chère avec top paire+')
   t(seen(13, 'mk.wPre_iso_iso') && seen(16, 'mk.wPre_sq_call'), 'archétypes 13 / 16 : iso du pot limpé, défense multiway en position')
+  // the reported spot: A♥J♦ on J♣ 4♠ 6♠ | 8♠ | T♠ vs a BB NIT holding 8♣8♦
+  {
+    const scn = generateMarrakechScenario({ arch: 12 })
+    scn.hole = H('AhJd'); scn.board = BD('Jc 4s 6s 8s Ts')
+    scn.seats.forEach(x => { if (x.role === 'hero') x.hole = scn.hole; if (x.role === 'vill') { x.hole = H('8c8d'); x.tag = 'nit' } })
+    scn.seats.find(x => x.role === 'hero')!.stack0 = 60; scn.seats.find(x => x.role === 'vill')!.stack0 = 60
+    let st = mkStart(scn)
+    const verdicts: Record<string, string> = {}
+    let n = 0
+    while (!st.over && n++ < 10) {
+      const v = mkJudge(scn, st, 'pro')
+      verdicts[st.street] ??= v.best
+      if (st.street === 'turn') verdicts.turnCheckScore = String(v.alts.check ?? (v.best === 'check' ? 100 : 0))
+      // the reported line: c-bet 33 % on the flop, check the turn
+      const opts = mkOptions(scn, st)
+      const c = st.street === 'flop' && opts.includes('bet33') ? 'bet33' : st.street === 'turn' && opts.includes('check') ? 'check' : v.best
+      st = mkPlay(scn, st, c, 'pro')
+    }
+    t(verdicts.turn === 'check', `A♥J♦ turn 8♠ (3 piques, sans pique) vs NIT : check / contrôle du pot (verdict : ${verdicts.turn})`)
+    t(!verdicts.river || verdicts.river === 'check' || verdicts.river === 'fold', `… river T♠ (4 piques) : jamais de value bet — check-back ou fold (verdict : ${verdicts.river ?? '—'})`)
+    t(st.events.some(e => e.street === 'river' && !e.hero && (e.act === 'bet' || e.act === 'allin')), '… le NIT qui a touché brelan mise la river quand on a checké la turn')
+    // the rule itself: no value bet with top pair and no card of the suit on a 4-flush board, whoever the villain
+    let ok = true
+    for (const tg of ['station', 'reg', 'nit', 'maniac'] as const) {
+      const s2 = generateMarrakechScenario({ arch: 7 })
+      s2.hole = H('AhJd'); s2.board = BD('Jc 4s 6s 8s Ts')
+      s2.seats.forEach(x => { if (x.role === 'hero') x.hole = s2.hole; if (x.role === 'vill') { x.hole = H('QcQd'); x.tag = tg } })
+      let st2 = mkStart(s2), m = 0
+      while (!st2.over && m++ < 10) {
+        if (st2.street === 'river' && Math.max(...st2.ps.map(x => x.bet)) === 0 && ['bet33', 'bet66', 'bet80', 'shove'].includes(mkJudge(s2, st2, 'pro').best)) ok = false
+        const o2 = mkOptions(s2, st2), b2 = mkJudge(s2, st2, 'pro').best
+        st2 = mkPlay(s2, st2, st2.street === 'flop' && o2.includes('bet33') ? 'bet33' : st2.street === 'turn' && o2.includes('check') ? 'check' : b2 === 'fold' ? 'call' : b2, 'pro')
+      }
+    }
+    t(ok, 'board 4-flush sans carte de la couleur : jamais de value bet river, quel que soit le profil')
+  }
   // MY RANGES: the user's chart decides the preflop verdict (an all-fold chart → fold, an all-open chart → open)
   {
     const mk = (a: 'open' | 'fold') => { const pos: Record<string, Record<string, 'open' | 'fold'>> = {}; for (const p of ['UTG', 'MP', 'HJ', 'CO', 'BTN', 'SB', 'BB']) { pos[p] = {}; for (const k of expandHands('22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A2o+, K2o+, Q2o+, J2o+, T2o+, 92o+, 82o+, 72o+, 62o+, 52o+, 42o+, 32o')) pos[p][k] = a } return { open: pos, vsopen: pos } }
