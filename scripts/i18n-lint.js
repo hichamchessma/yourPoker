@@ -90,7 +90,7 @@ const DYNAMIC = {
     ...['gOpen', 'gIso', 'g3bet', 'gSqueeze', 'g4bet', 'gCall', 'gFold'].map(x => 'mk.' + x),
     'mk.o_bet100',
   ],
-  'landing.* (lists)': [...[1, 2, 3].flatMap(i => ['landing.baBefore' + i, 'landing.baAfter' + i]), ...[1, 2, 3, 4].map(i => 'landing.freeF' + i), ...[1, 2, 3, 4, 5].map(i => 'landing.proF' + i)],
+  'landing.* (lists)': [...[1, 2, 3, 4, 5].flatMap(i => ['landing.baBefore' + i, 'landing.baAfter' + i]), ...[1, 2, 3, 4].map(i => 'landing.freeF' + i), ...[1, 2, 3, 4, 5].map(i => 'landing.proF' + i)],
   'upg.* (upgrade modal: reason titles / descriptions)': ['quota', 'premium', 'proMode', 'ranges'].flatMap(r => ['upg.' + r + 'Title', 'upg.' + r + 'Desc']),
   'dbf.* (quantified debrief: reflexes)': ['rxClean', 'rxPre', 'rxHeroCall', 'rxOverfold', 'rxMwBluff', 'rxNoStory', 'rxMissedBet', 'rxSizing', 'rxGeneric'].map(x => 'dbf.' + x),
   '*_again (same reason on a later street, rewritten around the new card)': [

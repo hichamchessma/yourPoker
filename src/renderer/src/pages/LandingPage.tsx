@@ -2,7 +2,7 @@ import { lazy, Suspense, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Sparkles, Check, X, Spade, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame } from 'lucide-react'
+import { Sparkles, Check, X, Spade, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame, FastForward, Eye, Megaphone, RotateCcw } from 'lucide-react'
 import PricingCards from '../components/PricingCards'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 
@@ -97,6 +97,13 @@ export default function LandingPage() {
     { icon: <Layers size={18} />, c: '#a78bfa', t: t('landing.p3T'), d: t('landing.p3D') },
     { icon: <Flame size={18} />, c: '#fb923c', t: t('landing.p4T'), d: t('landing.p4D') },
   ]
+  // What the LIVE table adds on top of the Hand Trainer.
+  const liveFeatures = [
+    { icon: <FastForward size={17} />, c: '#22d3ee', t: t('landing.l1T'), d: t('landing.l1D') },
+    { icon: <Eye size={17} />, c: '#a78bfa', t: t('landing.l2T'), d: t('landing.l2D') },
+    { icon: <Megaphone size={17} />, c: '#f87171', t: t('landing.l3T'), d: t('landing.l3D') },
+    { icon: <RotateCcw size={17} />, c: '#34d399', t: t('landing.l4T'), d: t('landing.l4D') },
+  ]
 
   return (
     <div className="h-screen w-screen overflow-y-auto overflow-x-hidden text-white" style={{ background: 'radial-gradient(120% 80% at 50% -10%, #102341 0%, #0a1120 45%, #05070e 100%)' }}>
@@ -155,13 +162,13 @@ export default function LandingPage() {
           <motion.div initial={{ opacity: 0, x: -16 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} className="rounded-2xl border border-red-500/25 bg-red-500/[0.05] p-5">
             <p className="text-[14px] font-black text-red-300 mb-3">{t('landing.baBeforeTitle')}</p>
             <ul className="space-y-2.5">
-              {[1, 2, 3].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/70"><X size={15} className="text-red-400 mt-0.5 shrink-0" />{t(`landing.baBefore${i}`)}</li>)}
+              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/70"><X size={15} className="text-red-400 mt-0.5 shrink-0" />{t(`landing.baBefore${i}`)}</li>)}
             </ul>
           </motion.div>
           <motion.div initial={{ opacity: 0, x: 16 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-5">
             <p className="text-[14px] font-black text-emerald-300 mb-3">{t('landing.baAfterTitle')}</p>
             <ul className="space-y-2.5">
-              {[1, 2, 3].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/80"><Check size={15} className="text-emerald-400 mt-0.5 shrink-0" />{t(`landing.baAfter${i}`)}</li>)}
+              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/80"><Check size={15} className="text-emerald-400 mt-0.5 shrink-0" />{t(`landing.baAfter${i}`)}</li>)}
             </ul>
           </motion.div>
         </div>
@@ -178,6 +185,22 @@ export default function LandingPage() {
               <div className="rounded-xl border border-white/10 bg-black/40 p-2 mb-3"><Preview kind={i as 0 | 1 | 2 | 3} /></div>
               <p className="flex items-center gap-2 text-[14px] font-black" style={{ color: p.c }}>{p.icon} {p.t}</p>
               <p className="text-[12px] text-white/55 mt-1 leading-relaxed">{p.d}</p>
+            </motion.div>
+          ))}
+        </div>
+
+        {/* …and at the live table */}
+        <h3 className="text-xl md:text-2xl font-black text-center mt-12">{t('landing.liveTitle')}</h3>
+        <p className="text-[13px] text-white/45 text-center mt-1.5 mb-6 max-w-xl mx-auto">{t('landing.liveSub')}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {liveFeatures.map((f, i) => (
+            <motion.div key={i} initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.06 }}
+              className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 hover:border-white/25 transition-colors">
+              <span className="shrink-0 w-9 h-9 rounded-xl flex items-center justify-center border border-white/10" style={{ color: f.c, background: `${f.c}1a` }}>{f.icon}</span>
+              <div>
+                <p className="text-[14px] font-black" style={{ color: f.c }}>{f.t}</p>
+                <p className="text-[12px] text-white/55 mt-1 leading-relaxed">{f.d}</p>
+              </div>
             </motion.div>
           ))}
         </div>

@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowRight, Check, Crown, X } from 'lucide-react'
 import { useUpgrade } from '../store/upgradeStore'
 import { FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS } from '../lib/freemium'
+import { withBold } from './PricingCards'
 
 // The "Upgrade PRO" modal: why it opened (daily quota, premium trials, 🔥 PRO EXPLOIT, My Ranges),
 // what PRO EXPLOIT would have played on the spot when there is one, and the way to PRO.
@@ -34,7 +35,7 @@ export default function UpgradeModal() {
               </div>
             )}
             <ul className="mt-4 space-y-1.5">
-              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[12px] text-white/80"><Check size={14} className="text-[#c9a227] mt-0.5 shrink-0" />{t(`landing.proF${i}`)}</li>)}
+              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[12px] text-white/80"><Check size={14} className="text-[#c9a227] mt-0.5 shrink-0" /><span>{withBold(t(`landing.proF${i}`))}</span></li>)}
             </ul>
             <button onClick={goPro} className="mt-5 w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
               {t('landing.proCta')} <ArrowRight size={15} />

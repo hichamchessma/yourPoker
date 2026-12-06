@@ -11,6 +11,9 @@ export type Cycle = 'yearly' | 'monthly'
 /** −51 % for 89 €/year vs 12 × 14.99 €. */
 export const yearlySave = () => Math.round((1 - PRICE.yearly / (PRICE.monthly * 12)) * 100)
 
+/** "**bold** rest" → the feature's key words in white bold (i18n strings stay plain text). */
+export const withBold = (s: string) => s.split('**').map((part, i) => i % 2 ? <strong key={i} className="text-white font-black">{part}</strong> : part)
+
 export default function PricingCards({ onFree, onPro, proSlot, freeLabel }: {
   onFree: () => void
   onPro: (cycle: Cycle) => void
@@ -51,7 +54,7 @@ export default function PricingCards({ onFree, onPro, proSlot, freeLabel }: {
           </p>
           <p className="text-[11.5px] text-[#f0d060]/80 mb-4 h-4">{cycle === 'yearly' ? t('landing.yearlyEquiv', { price: money(Math.round(PRICE.yearly / 12 * 100) / 100), currency: PRICE.currency }) : ''}</p>
           <ul className="space-y-2 flex-1">
-            {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[12.5px] text-white/85"><Check size={14} className="text-[#c9a227] mt-0.5 shrink-0" />{t(`landing.proF${i}`)}</li>)}
+            {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[12.5px] text-white/85"><Check size={14} className="text-[#c9a227] mt-0.5 shrink-0" /><span>{withBold(t(`landing.proF${i}`))}</span></li>)}
           </ul>
           {proSlot ?? (
             <button onClick={() => onPro(cycle)} className="mt-5 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-[12.5px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
