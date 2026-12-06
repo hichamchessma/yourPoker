@@ -1,5 +1,5 @@
-import { lazy, Suspense, type ReactNode } from 'react'
-import { motion } from 'framer-motion'
+import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, Check, X, Spade, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame, FastForward, Eye, Megaphone, RotateCcw } from 'lucide-react'
@@ -8,8 +8,9 @@ import { useAuthStore } from '../store/authStore'
 import { startCheckout } from '../lib/entitlements'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 
-// The live demo runs the real coach engine → its own chunk, the landing stays light.
-const LandingDemo = lazy(() => import('../components/LandingDemo'))
+// The full-screen demo runs the real coach engine → its own chunk, fetched on the first hover / tap.
+const loadDemo = () => import('../components/LandingDemo')
+const LandingDemo = lazy(loadDemo)
 
 const GOLD = 'linear-gradient(135deg,#f0d060,#c9a227)'
 const SUITS_RED = new Set(['♥', '♦'])
@@ -87,6 +88,46 @@ function Preview({ kind }: { kind: 0 | 1 | 2 | 3 }) {
   )
 }
 
+/** The hero's table preview: a static picture of the demo's first spot — one tap opens it full screen. */
+function DemoPreview({ onOpen }: { onOpen: () => void }) {
+  const { t } = useTranslation()
+  const seat = (pos: string, tag: string, color: string, style: CSSProperties) => (
+    <span className="absolute flex items-center gap-1 rounded-lg border border-white/25 bg-black/75 px-2 py-1 text-[10px] font-black whitespace-nowrap" style={style}>
+      <span className="flex -space-x-1.5"><span className="w-3.5 h-5 rounded-[3px] bg-gradient-to-br from-red-700 to-red-900 border border-white/30" /><span className="w-3.5 h-5 rounded-[3px] bg-gradient-to-br from-red-700 to-red-900 border border-white/30" /></span>
+      {pos} <span style={{ color }}>{tag}</span>
+    </span>
+  )
+  return (
+    <button onClick={onOpen} onMouseEnter={() => void loadDemo()} onTouchStart={() => void loadDemo()} aria-label={t('landing.ctaDemo')}
+      className="group relative w-full rounded-3xl border border-orange-400/30 bg-[#0b0f1c]/80 p-3 sm:p-4 text-left shadow-[0_20px_60px_rgba(0,0,0,0.5)] transition-transform hover:scale-[1.015] active:scale-[0.99]">
+      <div className="flex items-center justify-between mb-2.5">
+        <span className="text-[10px] font-black uppercase tracking-[0.18em] text-orange-300">🔥 PRO EXPLOIT · Barrel Mastery</span>
+        <span className="text-[10px] font-bold text-white/50">{t('demo.previewFree', { n: 3 })}</span>
+      </div>
+      <div className="relative rounded-[999px] border-[6px] border-[#5b3a1a]" style={{ aspectRatio: '16 / 10', background: 'radial-gradient(ellipse at center, #1f6b45 0%, #0f3f28 80%)' }}>
+        {seat('BTN', 'STATION', '#38bdf8', { left: '8%', top: '10%' })}
+        {seat('BB', 'REG', '#4ade80', { right: '8%', top: '10%' })}
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
+          <div className="flex gap-1">{['9♥', '8♥', '5♠'].map(c => <MiniCard key={c} c={c} w={34} />)}</div>
+          <span className="text-[11px] font-black text-[#f5c542]">Pot 7 BB</span>
+        </div>
+        <div className="absolute left-1/2 -translate-x-1/2 -bottom-4 flex items-end gap-1.5">
+          <span className="flex -space-x-2"><span className="-rotate-6"><MiniCard c="A♦" w={36} /></span><span className="rotate-6"><MiniCard c="J♣" w={36} /></span></span>
+          <span className="mb-1 rounded-lg border border-orange-400/80 bg-orange-500/30 px-2 py-0.5 text-[10px] font-black">{t('mk.you')} · CO</span>
+        </div>
+        {/* play badge — beside the board, never on it */}
+        <span className="absolute right-[6%] top-1/2 -translate-y-1/2 flex items-center justify-center w-11 h-11 sm:w-14 sm:h-14 rounded-full shadow-[0_0_36px_rgba(240,208,96,0.5)] transition-transform group-hover:scale-110 animate-pulse" style={{ background: GOLD }}>
+          <Play size={20} fill="#0a0a0a" className="text-[#0a0a0a] ml-0.5" />
+        </span>
+      </div>
+      <p className="mt-7 text-[12.5px] font-bold text-white/85 text-center">{t('demo.previewQ')}</p>
+      <span className="mt-2.5 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-[12px] font-black uppercase tracking-wide" style={{ background: GOLD, color: '#0a0a0a' }}>
+        <Play size={14} fill="#0a0a0a" /> {t('demo.previewCta')}
+      </span>
+    </button>
+  )
+}
+
 export default function LandingPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -98,7 +139,8 @@ export default function LandingPage() {
     if (r === 'auth') cta()
     else if (r === 'off') navigate('/pricing')
   }
-  const toDemo = () => document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const [demoOpen, setDemoOpen] = useState(false)
+  const toDemo = () => { void loadDemo(); setDemoOpen(true) }
 
   const pillars = [
     { icon: <Grid3x3 size={18} />, c: '#f97316', t: t('landing.p1T'), d: t('landing.p1D') },
@@ -156,9 +198,7 @@ export default function LandingPage() {
           </div>
         </motion.div>
         <motion.div id="demo" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15 }} className="w-full max-w-md mx-auto">
-          <Suspense fallback={<div className="h-[420px] rounded-3xl border border-white/10 bg-white/[0.03] animate-pulse" />}>
-            <LandingDemo onSignup={cta} />
-          </Suspense>
+          <DemoPreview onOpen={toDemo} />
         </motion.div>
         {/* phone: the demo comes right under the title, the pitch after it */}
         <p className="lg:hidden text-[14.5px] text-white/60 text-center leading-relaxed -mt-2">{t('landing.heroSub')}</p>
@@ -171,13 +211,13 @@ export default function LandingPage() {
           <motion.div initial={{ opacity: 0, x: -16 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} className="rounded-2xl border border-red-500/25 bg-red-500/[0.05] p-5">
             <p className="text-[14px] font-black text-red-300 mb-3">{t('landing.baBeforeTitle')}</p>
             <ul className="space-y-2.5">
-              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/70"><X size={15} className="text-red-400 mt-0.5 shrink-0" />{t(`landing.baBefore${i}`)}</li>)}
+              {[1, 2, 3].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/70"><X size={15} className="text-red-400 mt-0.5 shrink-0" />{t(`landing.baBefore${i}`)}</li>)}
             </ul>
           </motion.div>
           <motion.div initial={{ opacity: 0, x: 16 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-5">
             <p className="text-[14px] font-black text-emerald-300 mb-3">{t('landing.baAfterTitle')}</p>
             <ul className="space-y-2.5">
-              {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/80"><Check size={15} className="text-emerald-400 mt-0.5 shrink-0" />{t(`landing.baAfter${i}`)}</li>)}
+              {[1, 2, 3].map(i => <li key={i} className="flex items-start gap-2 text-[13px] text-white/80"><Check size={15} className="text-emerald-400 mt-0.5 shrink-0" />{t(`landing.baAfter${i}`)}</li>)}
             </ul>
           </motion.div>
         </div>
@@ -240,6 +280,15 @@ export default function LandingPage() {
         </p>
         <p className="text-[10px] text-white/25 mt-3">© {new Date().getFullYear()} YourPoker · CGU · Confidentialité · Contact</p>
       </footer>
+
+      {/* the 3-hand demo, full screen */}
+      <AnimatePresence>
+        {demoOpen && (
+          <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070e]"><span className="w-10 h-10 rounded-full border-2 border-[#c9a227] border-t-transparent animate-spin" /></div>}>
+            <LandingDemo onClose={() => setDemoOpen(false)} onSignup={cta} />
+          </Suspense>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
