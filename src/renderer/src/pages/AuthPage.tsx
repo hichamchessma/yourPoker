@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Eye, EyeOff, Lock, KeyRound } from 'lucide-react'
+import { Eye, EyeOff, Lock, KeyRound, ArrowLeft } from 'lucide-react'
 import SocialButton from '../components/auth/SocialButton'
 import WindowControls from '../components/layout/WindowControls'
 import { supabase } from '../lib/supabase'
 import { isElectron } from '../lib/platform'
 import { useAuthStore } from '../store/authStore'
 import type { Session } from '@supabase/supabase-js'
+import { demoSummary } from '../lib/demoScore'
 
 function PokerChip({ id, color = 'gold', size = 120 }: { id: string; color?: 'gold' | 'teal'; size?: number }) {
   const g = color === 'gold'
@@ -93,8 +95,13 @@ type AuthMode = 'login' | 'signup' | 'forgot' | 'reset'
 
 export default function AuthPage(): JSX.Element {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
   const { setSession, passwordRecovery, setPasswordRecovery } = useAuthStore()
-  const [mode, setMode] = useState<AuthMode>(passwordRecovery ? 'reset' : 'login')
+  // /auth?mode=signup (every "start free" CTA, the demo report) opens straight on the sign-up form
+  const [mode, setMode] = useState<AuthMode>(passwordRecovery ? 'reset' : params.get('mode') === 'signup' ? 'signup' : 'login')
+  // the visitor just finished the 3-hand landing demo → greet them with THEIR score
+  const demo = useMemo(demoSummary, [])
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(true)
   const [identifier, setIdentifier] = useState('')
@@ -251,8 +258,34 @@ export default function AuthPage(): JSX.Element {
     }
   }
 
+  const demoCard = demo && (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+      className="rounded-2xl border border-[#c9a227]/40 p-4" style={{ background: 'linear-gradient(160deg, rgba(58,48,18,0.97), rgba(8,14,28,0.97))' }}>
+      <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#f0d060]">{t('auth.demoKicker')}</p>
+      <p className="text-[22px] lg:text-[26px] font-black text-white mt-1 leading-tight">
+        {t('auth.demoScore')} <span style={{ color: demo.score >= 85 ? '#4ade80' : demo.score >= 60 ? '#fbbf24' : '#f87171' }}>{demo.score}/100</span>
+      </p>
+      {demo.loss > 0.05 && <p className="text-[12px] text-red-200/80 mt-0.5">{t('auth.demoLoss', { bb: demo.loss })}</p>}
+      <p className="text-[12.5px] text-white/70 mt-2 leading-relaxed">{t('auth.demoCta')}</p>
+    </motion.div>
+  )
+  const pitch = demoCard || (
+    <>
+      <motion.h2 initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}
+        className="text-2xl font-black leading-tight text-white">
+        {t('auth.valueTitle1')} <span style={{ background: 'linear-gradient(90deg,#f0d060,#c9a227)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('auth.valueTitle2')}</span>
+      </motion.h2>
+      <div className="mt-4 space-y-2">
+        {[t('auth.value1'), t('auth.value2'), t('auth.value3')].map((line, i) => (
+          <motion.p key={i} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + i * 0.1 }}
+            className="text-[12px] text-white/55 leading-snug">{line}</motion.p>
+        ))}
+      </div>
+    </>
+  )
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden">
+    <div className="flex h-[100dvh] w-screen overflow-hidden">
       {/* No app sidebar on the auth screen — the nav must not show before login. */}
       <div className="flex-1 relative overflow-hidden">
         {/* ── BACKGROUND ── */}
@@ -279,22 +312,19 @@ export default function AuthPage(): JSX.Element {
           ))}
         </div>
 
-        {/* ── LEFT VISUAL — value proposition + Chips & Cards ── */}
-        <div className="absolute left-0 top-0 bottom-0 w-[46%] flex items-center justify-center pointer-events-none select-none">
+        {mode !== 'reset' && (
+          <button type="button" onClick={() => navigate('/welcome')}
+            className="absolute z-40 left-3 sm:left-5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-bold text-white/55 hover:text-white hover:bg-white/10 transition-colors"
+            style={{ top: 'max(12px, env(safe-area-inset-top))' }}>
+            <ArrowLeft size={15} /> {t('auth.back')}
+          </button>
+        )}
 
-          {/* Value proposition — sells the app to a cold visitor */}
-          <div className="absolute top-10 left-10 right-10 z-20">
-            <motion.h2 initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}
-              className="text-2xl font-black leading-tight text-white">
-              {t('auth.valueTitle1')} <span style={{ background: 'linear-gradient(90deg,#f0d060,#c9a227)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('auth.valueTitle2')}</span>
-            </motion.h2>
-            <div className="mt-4 space-y-2">
-              {[t('auth.value1'), t('auth.value2'), t('auth.value3')].map((line, i) => (
-                <motion.p key={i} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + i * 0.1 }}
-                  className="text-[12px] text-white/55 leading-snug">{line}</motion.p>
-              ))}
-            </div>
-          </div>
+        {/* ── LEFT VISUAL — value proposition + Chips & Cards (desktop) ── */}
+        <div className="absolute left-0 top-0 bottom-0 w-[46%] hidden lg:flex items-center justify-center pointer-events-none select-none">
+
+          {/* Value proposition — or the visitor's own demo score */}
+          <div className="absolute top-16 left-10 right-10 z-20">{pitch}</div>
 
 
           {/* Scattered background chips */}
@@ -362,8 +392,9 @@ export default function AuthPage(): JSX.Element {
         </div>
 
         {/* ── RIGHT — Title + Form ── */}
-        <div className="absolute right-0 top-0 bottom-0 w-[57%] flex flex-col items-center justify-center px-6">
+        <div className="absolute right-0 top-0 bottom-0 w-full lg:w-[57%] overflow-y-auto flex flex-col items-center px-4 sm:px-6 pt-16 pb-8 lg:py-6">
           <WindowControls />
+          <div className="my-auto w-full flex flex-col items-center">
 
           <motion.div
             initial={{ opacity: 0, y: 30 }}
@@ -371,9 +402,14 @@ export default function AuthPage(): JSX.Element {
             transition={{ duration: 0.6, ease: 'easeOut' }}
             className="w-full max-w-md"
           >
+            {/* phone: the pitch / demo score above the form (desktop: left column) */}
+            <div className="lg:hidden mb-5">{demoCard || (
+              <p className="text-center text-[18px] font-black leading-tight text-white">{t('auth.valueTitle1')} <span className="text-[#f0d060]">{t('auth.valueTitle2')}</span></p>
+            )}</div>
+
             {/* Title */}
-            <div className="text-center mb-6">
-              <h1 className="font-display text-4xl font-bold text-white tracking-widest uppercase leading-tight">
+            <div className="text-center mb-5 lg:mb-6">
+              <h1 className="font-display text-3xl lg:text-4xl font-bold text-white tracking-widest uppercase leading-tight">
                 Your<span className="text-poker-gold">Poker</span>
               </h1>
               <p className="text-poker-teal text-xs tracking-[0.35em] uppercase mt-2 font-semibold">
@@ -386,7 +422,18 @@ export default function AuthPage(): JSX.Element {
             </div>
 
             {/* Auth card */}
-            <div className="glass-card p-7">
+            <div className="glass-card p-5 sm:p-7">
+              {(mode === 'signup' || mode === 'login') && (
+                <div className="grid grid-cols-2 gap-1 p-1 mb-5 rounded-xl bg-black/30 border border-white/10" role="tablist">
+                  {(['signup', 'login'] as const).map(m => (
+                    <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => switchMode(m)}
+                      className={`py-2.5 rounded-lg text-[12px] font-black uppercase tracking-wide transition-all ${mode === m ? 'text-[#0a0a0a] shadow' : 'text-white/55 hover:text-white'}`}
+                      style={mode === m ? { background: 'linear-gradient(135deg,#f0d060,#c9a227)' } : undefined}>
+                      {m === 'signup' ? t('auth.tabSignup') : t('auth.tabLogin')}
+                    </button>
+                  ))}
+                </div>
+              )}
               <form onSubmit={handleSubmit} className="space-y-4">
                 {/* Email — hidden in reset mode (recovery session already identifies the user) */}
                 {mode !== 'reset' && (
@@ -521,7 +568,7 @@ export default function AuthPage(): JSX.Element {
                         : t('auth.connecting')}
                     </span>
                   ) : (
-                    mode === 'signup' ? t('auth.signUp')
+                    mode === 'signup' ? t('auth.signUpCta')
                       : mode === 'forgot' ? t('auth.sendLink')
                       : mode === 'reset' ? t('auth.updatePassword')
                       : t('auth.signIn')
@@ -538,30 +585,12 @@ export default function AuthPage(): JSX.Element {
                     <div className="flex-1 h-px bg-white/10" />
                   </div>
 
-                  <div className="flex justify-center gap-3">
-                    <SocialButton provider="google" onClick={handleGoogleLogin} />
-                  </div>
+                  <SocialButton provider="google" onClick={handleGoogleLogin} wide={t('auth.google')} />
                 </>
               )}
 
               {/* Bottom navigation between modes */}
-              <p className="text-center mt-5 text-[10px] text-white/40 uppercase tracking-wider">
-                {mode === 'login' && (
-                  <>{t('auth.noAccount')}{' '}
-                    <button type="button" onClick={() => switchMode('signup')}
-                      className="text-poker-teal hover:text-poker-gold transition-colors font-bold underline underline-offset-2">
-                      {t('auth.signUpHere')}
-                    </button>
-                  </>
-                )}
-                {mode === 'signup' && (
-                  <>{t('auth.haveAccount')}{' '}
-                    <button type="button" onClick={() => switchMode('login')}
-                      className="text-poker-teal hover:text-poker-gold transition-colors font-bold underline underline-offset-2">
-                      {t('auth.signIn')}
-                    </button>
-                  </>
-                )}
+              {(mode === 'forgot' || mode === 'reset') && <p className="text-center mt-5 text-[10px] text-white/40 uppercase tracking-wider">
                 {mode === 'forgot' && (
                   <>{t('auth.remember2')}{' '}
                     <button type="button" onClick={() => switchMode('login')}
@@ -573,9 +602,10 @@ export default function AuthPage(): JSX.Element {
                 {mode === 'reset' && (
                   <>{t('auth.resetHint')}</>
                 )}
-              </p>
+              </p>}
             </div>
           </motion.div>
+          </div>
         </div>
       </div>
     </div>

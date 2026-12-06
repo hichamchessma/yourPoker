@@ -132,7 +132,16 @@
     "errForgotEmail": "Entre l'adresse e-mail de ton compte.",
     "noticeSignup": "Compte créé ! Vérifie ta boîte mail pour confirmer ton adresse, puis connecte-toi.",
     "noticeForgot": "Si un compte existe pour cette adresse, un e-mail de réinitialisation vient d'être envoyé.",
-    "noticeReset": "Mot de passe mis à jour ! Connecte-toi avec ton nouveau mot de passe."
+    "noticeReset": "Mot de passe mis à jour ! Connecte-toi avec ton nouveau mot de passe.",
+    "tabSignup": "Créer un compte",
+    "tabLogin": "Se connecter",
+    "signUpCta": "Créer mon compte gratuit",
+    "google": "Continuer avec Google",
+    "back": "Retour",
+    "demoKicker": "Ta démo · 3 mains",
+    "demoScore": "Ton score démo :",
+    "demoLoss": "{{bb}} BB laissées sur la table face au coach",
+    "demoCta": "Crée ton compte gratuit pour corriger ces spots avec tes 8 mains offertes chaque jour."
   },
   "pricing": {
     "back": "Retour",

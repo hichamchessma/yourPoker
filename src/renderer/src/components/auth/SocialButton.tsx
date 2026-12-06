@@ -47,10 +47,22 @@ const PROVIDERS = {
 interface SocialButtonProps {
   provider: Provider
   onClick?: () => void
+  /** full-width row with this text (e.g. "Continuer avec Google") instead of the small icon tile */
+  wide?: string
 }
 
-export default function SocialButton({ provider, onClick }: SocialButtonProps): JSX.Element {
+export default function SocialButton({ provider, onClick, wide }: SocialButtonProps): JSX.Element {
   const { label, bg, icon } = PROVIDERS[provider]
+
+  if (wide) {
+    return (
+      <motion.button type="button" whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} onClick={onClick}
+        className={`w-full flex items-center justify-center gap-2.5 py-3 rounded-xl ${bg} ${provider === 'google' ? 'text-[#1f1f1f]' : 'text-white'} text-[13px] font-bold transition-all duration-200`}>
+        {icon}
+        <span>{wide}</span>
+      </motion.button>
+    )
+  }
 
   return (
     <motion.button

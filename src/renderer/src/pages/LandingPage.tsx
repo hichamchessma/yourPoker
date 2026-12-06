@@ -132,11 +132,12 @@ export default function LandingPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const cta = () => navigate('/auth')
+  const signup = () => navigate('/auth?mode=signup')   // every "start free" CTA lands on the sign-up form
   const user = useAuthStore(s => s.user)
   // signed-in → straight to the Stripe Payment Link; signed-out → account first; closed → Pricing notice
   const goPro = (cycle: Cycle) => {
     const r = startCheckout(cycle, user)
-    if (r === 'auth') cta()
+    if (r === 'auth') signup()
     else if (r === 'off') navigate('/pricing')
   }
   const [demoOpen, setDemoOpen] = useState(false)
@@ -258,7 +259,7 @@ export default function LandingPage() {
       {/* PRICING */}
       <section className="relative z-10 max-w-3xl mx-auto px-4 md:px-6 pb-16">
         <h2 className="text-2xl md:text-3xl font-black text-center mb-4">{t('landing.pricingTitle')}</h2>
-        <PricingCards onFree={cta} onPro={goPro} />
+        <PricingCards onFree={signup} onPro={goPro} />
       </section>
 
       {/* FINAL CTA */}
@@ -268,7 +269,7 @@ export default function LandingPage() {
           <p className="text-[13px] text-white/50 mt-2">{t('landing.finalSub')}</p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-5">
             <button onClick={toDemo} className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-[12.5px] font-black uppercase tracking-wide border border-white/20 hover:bg-white/10 active:scale-95 transition-all"><Play size={15} /> {t('landing.ctaDemoShort')}</button>
-            <button onClick={cta} className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-[12.5px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}><Sparkles size={15} /> {t('landing.finalCta')}</button>
+            <button onClick={signup} className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-[12.5px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}><Sparkles size={15} /> {t('landing.finalCta')}</button>
           </div>
         </div>
       </section>
@@ -285,7 +286,7 @@ export default function LandingPage() {
       <AnimatePresence>
         {demoOpen && (
           <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070e]"><span className="w-10 h-10 rounded-full border-2 border-[#c9a227] border-t-transparent animate-spin" /></div>}>
-            <LandingDemo onClose={() => setDemoOpen(false)} onSignup={cta} />
+            <LandingDemo onClose={() => setDemoOpen(false)} onSignup={signup} />
           </Suspense>
         )}
       </AnimatePresence>

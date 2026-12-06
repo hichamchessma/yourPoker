@@ -8,14 +8,13 @@ import { useDevice } from '../lib/useDevice'
 import { boardAt, handGrade, optAmount, opponentsOf, playWith, sprOf, type MScenario, type MState, type MOpt, type MStreet, type MStep, type MTag } from '../lib/marrakechSim'
 import { generateBalancedSpot, startBarrel, barrelOptions, judgeBarrel, villainRead, signatureSpot } from '../lib/barrelMastery'
 import { evLossOf } from '../lib/handDebrief'
+import { DEMO_HANDS, readDemo, saveDemo, type DemoHand } from '../lib/demoScore'
 import { applyAction, initRange, rangeView, HAND_KEYS, POS_BONUS, type ActCat, type RangeWeights } from '../lib/rangeEstimator'
 
 // The landing page's FULL-SCREEN demo (no account): 3 complete Barrel Mastery hands (flop → river)
 // judged by the 🔥 PRO EXPLOIT coach — the same engine and the same table as the app. Hand 1 is
 // the signature spot (A♦ J♣ missed, 3-way with a STATION), then 2 random spots, then a report
 // (score /100 + BB given away) and the sign-up. Played hands are remembered on this browser.
-export const DEMO_HANDS = 3
-const LS_KEY = 'yourpoker_demo_v2'
 const ACCENT = '#f97316'
 const OPT_KEY: Record<MOpt, string> = {
   fold: 'mk.o_fold', check: 'mk.o_check', call: 'mk.o_call', limp: 'mk.o_limp', open: 'mk.o_open', iso: 'mk.o_iso',
@@ -27,9 +26,6 @@ const RESULT_KEY = { heroFold: 'mk.rHeroFold', villFold: 'mk.rVillFold', win: 'm
 const GRADE_COLOR: Record<string, string> = { S: '#f5c542', A: '#4ade80', B: '#38bdf8', C: '#fb923c', D: '#f87171' }
 const fmt = (x: number) => `${Math.round(x * 10) / 10}`
 
-interface HandResult { score: number; loss: number; net: number }
-const loadResults = (): HandResult[] => { try { const r = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); return Array.isArray(r) ? r.slice(0, DEMO_HANDS) : [] } catch { return [] } }
-const saveResults = (r: HandResult[]) => { try { localStorage.setItem(LS_KEY, JSON.stringify(r)) } catch { /* private mode */ } }
 
 // ── Range Vision: the app's range estimator, replayed on the villain's actions of this hand ──
 const TIER_OF: Record<MTag, number> = { station: 1, maniac: 1, nit: 2, reg: 3 }
@@ -110,7 +106,7 @@ function Feedback({ scn, st, step }: { scn: MScenario; st: MState; step: MStep }
 export default function LandingDemo({ onClose, onSignup }: { onClose: () => void; onSignup: () => void }) {
   const { t } = useTranslation()
   const phone = useDevice().width < 1024
-  const [results, setResults] = useState<HandResult[]>(loadResults)
+  const [results, setResults] = useState<DemoHand[]>(readDemo)
   const [scn, setScn] = useState<MScenario>(() => results.length === 0 ? signatureSpot() : generateBalancedSpot({ mode: 'pro' }).scn)
   const [st, setSt] = useState<MState>(() => startBarrel(scn))
   const [pending, setPending] = useState<MStep | null>(null)   // the verdict waiting for "Continue"
@@ -134,7 +130,7 @@ export default function LandingDemo({ onClose, onSignup }: { onClose: () => void
     setPending(next.steps[next.steps.length - 1])
     if (next.over) {
       const r = [...results, { score: handGrade(next).score, loss: next.steps.reduce((s, x) => s + evLossOf(x), 0), net: next.over.net }].slice(0, DEMO_HANDS)
-      setResults(r); saveResults(r)
+      setResults(r); saveDemo(r)
     }
   }
   const nextHand = () => {

@@ -132,7 +132,16 @@
     "errForgotEmail": "Enter your account's e-mail address.",
     "noticeSignup": "Account created! Check your inbox to confirm your address, then sign in.",
     "noticeForgot": "If an account exists for this address, a reset e-mail has just been sent.",
-    "noticeReset": "Password updated! Sign in with your new password."
+    "noticeReset": "Password updated! Sign in with your new password.",
+    "tabSignup": "Create account",
+    "tabLogin": "Sign in",
+    "signUpCta": "Create my free account",
+    "google": "Continue with Google",
+    "back": "Back",
+    "demoKicker": "Your demo · 3 hands",
+    "demoScore": "Your demo score:",
+    "demoLoss": "{{bb}} BB left on the table vs the coach",
+    "demoCta": "Create your free account to fix these spots with your 8 free hands every day."
   },
   "pricing": {
     "back": "Back",
