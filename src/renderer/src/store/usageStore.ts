@@ -5,7 +5,7 @@ import { create } from 'zustand'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { useEntitlements } from '../lib/entitlements'
 import { useUpgrade } from './upgradeStore'
-import { canStartHand, consumeHand, dayKey, mergeUsage, usageOn, type DayUsage, type TrainerModule } from '../lib/freemium'
+import { canStartHand, consumeHand, liveHandUse, dayKey, mergeUsage, usageOn, type DayUsage, type TrainerModule } from '../lib/freemium'
 
 const LS_KEY = 'yourpoker_daily_usage'
 const MAX_DAYS = 120
@@ -35,10 +35,18 @@ interface UsageState extends Saved {
   today: () => DayUsage
   /** Deal a hand in a module: consumes the quota and returns true, or opens the upgrade modal. */
   tryStartHand: (mod: TrainerModule) => boolean
+  /** Deal a live-table hand (see liveHandUse): false = blocked, the upgrade modal is open. */
+  tryLiveHand: (registered: boolean) => boolean
   pullFromCloud: () => Promise<void>
 }
 
-export const useUsage = create<UsageState>((set, get) => ({
+export const useUsage = create<UsageState>((set, get) => {
+  const commit = (usage: DayUsage) => {
+    const days = get().days.includes(usage.day) ? get().days : [...get().days, usage.day].slice(-MAX_DAYS)
+    set({ usage, days }); save({ usage, days })
+    void push(usage)
+  }
+  return {
   ...load(),
   today: () => usageOn(get().usage, dayKey()),
   tryStartHand: (mod) => {
@@ -46,10 +54,15 @@ export const useUsage = create<UsageState>((set, get) => ({
     const u = get().today()
     const block = canStartHand(isPro, mod, u)
     if (block) { useUpgrade.getState().open({ reason: block }); return false }
-    const usage = consumeHand(u, mod)
-    const days = get().days.includes(usage.day) ? get().days : [...get().days, usage.day].slice(-MAX_DAYS)
-    set({ usage, days }); save({ usage, days })
-    void push(usage)
+    commit(consumeHand(u, mod))
+    return true
+  },
+  tryLiveHand: (registered) => {
+    const isPro = useEntitlements.getState().isPro
+    const u = get().today()
+    const { block, next } = liveHandUse(isPro, u, registered)
+    if (block) { useUpgrade.getState().open({ reason: block }); return false }
+    if (next !== u) commit(next)
     return true
   },
   pullFromCloud: async () => {
@@ -66,4 +79,5 @@ export const useUsage = create<UsageState>((set, get) => ({
       set({ usage, days }); save({ usage, days })
     } catch { /* offline — keep the local counters */ }
   },
-}))
+  }
+})

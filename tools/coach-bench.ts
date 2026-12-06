@@ -20,7 +20,7 @@ import { handClass as mkHandClass, playWith, opponentsOf } from '../src/renderer
 import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
 import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
-import { canStartHand, consumeHand, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
+import { canStartHand, consumeHand, liveHandUse, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
 import locEs from '../src/renderer/src/i18n/locales/es.json'
@@ -1288,6 +1288,12 @@ console.log('AA. Freemium (gratuit vs PRO):')
   t(streakOf(['2026-12-03', '2026-12-04', '2026-12-05'], day) === 3 && streakOf(['2026-12-03', '2026-12-04'], day) === 2 && streakOf(['2026-12-01', '2026-12-05'], day) === 1 && streakOf([], day) === 0,
     'série 🔥 : jours consécutifs jusqu’à aujourd’hui (ou hier tant qu’aujourd’hui n’est pas joué)')
   t(Math.round((1 - PRICE.yearly / (PRICE.monthly * 12)) * 100) === 51 && Math.round(PRICE.yearly / 12 * 100) / 100 === 7.42, 'tarifs : 14,99 €/mois · 89 €/an = −51 %, soit 7,42 €/mois')
+  // live table: same daily counter; a started tournament is never cut
+  const full = { day, hands: FREE_DAILY_HANDS, premium: 0 }, seven = { day, hands: 7, premium: 0 }
+  t(liveHandUse(false, seven, false).block === null && liveHandUse(false, seven, false).next.hands === 8 && liveHandUse(false, full, false).block === 'quota' &&
+    liveHandUse(false, full, true).block === null && liveHandUse(false, full, true).next.hands === FREE_DAILY_HANDS && liveHandUse(false, { day, hands: 7, premium: 2 }, false).block === null &&
+    liveHandUse(true, full, false).block === null,
+    'table live : 1 main cash = 1 crédit (9e bloquée), inscription MTT = 1 crédit, un tournoi commencé n’est jamais coupé, PRO illimité')
   // Stripe webhook (api/_stripe.ts): signature + subscription mapping
   const whsec = 'whsec_bench', body = Buffer.from('{"type":"checkout.session.completed"}'), ts = 1_800_000_000
   const sig = (b: Buffer, at: number) => 'v1=' + createHmac('sha256', whsec).update(`${at}.`).update(b).digest('hex')

@@ -1,8 +1,9 @@
 // ─── FREE vs MEMBRE PRO — the access rules (pure, tested in the coach bench) ───────
-// FREE: 8 Hand Trainer hands a day (reset at local midnight), of which at most 2 in the
-// premium modules (Barrel Mastery / Marrakech Turbo Sim); GTO only (🔥 PRO EXPLOIT shows an
-// upgrade modal); the My Ranges editor edits ONE chart (scenario × position). The Preflop
-// Ranges quiz in GTO, the cash / tournament tables and the replays stay unlimited.
+// FREE: 8 hands a day (reset at local midnight), Hand Trainer AND live table together, of which
+// at most 2 in the premium modules (Barrel Mastery / Marrakech Turbo Sim); GTO only (🔥 PRO EXPLOIT
+// shows an upgrade modal); the My Ranges editor edits ONE chart (scenario × position). Live table:
+// each cash hand costs one; a tournament needs one to register and is never cut once started
+// (its hands still count). The Preflop Ranges quiz in GTO, scenarios and replays stay unlimited.
 // PRO: everything, unlimited. The counters live in store/usageStore (local + Supabase mirror).
 
 /** MEMBRE PRO — must match the two Stripe Payment Links (VITE_STRIPE_CHECKOUT_MONTHLY / _YEARLY). */
@@ -12,8 +13,8 @@ export const FREE_DAILY_HANDS = 8
 export const FREE_PREMIUM_TRIALS = 2
 export const FREE_RANGE_CHARTS = 1
 
-/** The Hand Trainer modules that consume the daily quota. */
-export type TrainerModule = 'spotread' | 'decision' | 'turnproj' | 'barrel' | 'marrakech'
+/** The modules that consume the daily quota (Hand Trainer + the live cash / tournament table). */
+export type TrainerModule = 'spotread' | 'decision' | 'turnproj' | 'barrel' | 'marrakech' | 'live'
 export const PREMIUM_MODULES: TrainerModule[] = ['barrel', 'marrakech']
 
 export interface DayUsage { day: string; hands: number; premium: number }
@@ -41,6 +42,16 @@ export function canStartHand(isPro: boolean, mod: TrainerModule, u: DayUsage): B
 /** The counters after one more hand (a premium hand counts in BOTH). */
 export const consumeHand = (u: DayUsage, mod: TrainerModule): DayUsage =>
   ({ ...u, hands: u.hands + 1, premium: u.premium + (PREMIUM_MODULES.includes(mod) ? 1 : 0) })
+
+/** A live-table hand. `registered` = a tournament already under way: never blocked (a started
+ *  MTT is never cut), its hands count while the quota lasts. Otherwise (cash hand, or the first
+ *  hand of a tournament = registering) the normal daily quota applies. */
+export function liveHandUse(isPro: boolean, u: DayUsage, registered: boolean): { block: Block; next: DayUsage } {
+  if (isPro) return { block: null, next: consumeHand(u, 'live') }   // counted (streak), never blocked
+  if (registered) return { block: null, next: u.hands < FREE_DAILY_HANDS ? consumeHand(u, 'live') : u }
+  const block = canStartHand(false, 'live', u)
+  return { block, next: block ? u : consumeHand(u, 'live') }
+}
 
 export const handsLeft = (isPro: boolean, u: DayUsage): number => isPro ? Infinity : Math.max(0, FREE_DAILY_HANDS - u.hands)
 

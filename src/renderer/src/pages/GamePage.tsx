@@ -42,6 +42,7 @@ import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdo
 import { useFxStore } from '../store/fxStore'
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
+import { useUsage } from '../store/usageStore'
 import { loadPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
@@ -603,6 +604,9 @@ export default function GamePage(): JSX.Element {
   // ── "Revive situation" — replay a historical spot as a playable sandbox.
   const [simMode, setSimMode] = useState(false)
   const simModeRef = useRef(false)
+  // Free daily quota (lib/freemium liveHandUse): true once THIS tournament has been paid its
+  // registration hand → a started MTT is never cut. Reset by restartTournament.
+  const tourRegisteredRef = useRef(false)
   const [simResult, setSimResult] = useState<GState | null>(null)   // set at sim showdown → prompt
   const simSeedRef = useRef<{ record: HandHistoryRecord; stepIdx: number } | null>(null)
   // ── Scenario "manual authoring" mode: you drive every action in turn order by
@@ -865,6 +869,7 @@ export default function GamePage(): JSX.Element {
       if (resumedRef.current) return
       resumedRef.current = true
       if (tournament && r.tour) {
+        tourRegisteredRef.current = true   // resuming a tournament already under way
         tourRef.current = { ...tourRef.current, ...(r.tour.ref as typeof tourRef.current) }
         autoStartedRef.current = true
         setTourLevelIdx(tourRef.current.levelIdx)
@@ -2080,6 +2085,18 @@ export default function GamePage(): JSX.Element {
     cancelOppGrace()
     setHoverSeat(null); setOppPanelHover(false); oppPanelHoverRef.current = false
     setFilmPinned(false); setHeroPanelHover(false); heroPanelHoverRef.current = false
+    // ── Free daily quota: a cash hand / a tournament registration needs a credit. Blocked →
+    //    the upgrade modal is open; park the table idle (stacks kept) so "Start" can retry. ──
+    if (sessionFormat && !simModeRef.current) {
+      if (!useUsage.getState().tryLiveHand(!!tournament && tourRegisteredRef.current)) {
+        if (nextHandTimeoutRef.current) { clearTimeout(nextHandTimeoutRef.current); nextHandTimeoutRef.current = null }
+        const idle: GState = { ...gsRef.current, phase: 'idle', seats: prevSeats.map(s => ({ ...s, holeCards: [null, null], bet: 0, totalBet: 0 })),
+          dealerIdx, handNum: prevHandNum, community: [null, null, null, null, null], pot: 0, actQueue: [], winners: [] }
+        setGs(idle); gsRef.current = idle
+        return
+      }
+      if (tournament) tourRegisteredRef.current = true
+    }
     // ── Checkpoint a resumable cash/tournament session at this clean hand boundary
     //    (prevSeats hold start-of-hand stacks, before any blinds/antes are posted). ──
     if (sessionFormat && !simModeRef.current) checkpointSession(prevSeats, dealerIdx, prevHandNum)
@@ -2572,6 +2589,7 @@ export default function GamePage(): JSX.Element {
   // result and deal a fresh hand 1, without going back through the setup page.
   function restartTournament() {
     if (!tournament) return
+    tourRegisteredRef.current = false   // a brand-new event → a new registration
     flowGenRef.current++; cineRef.current = null; setCine(null)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     if (nextHandTimeoutRef.current) clearTimeout(nextHandTimeoutRef.current)
