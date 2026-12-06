@@ -122,6 +122,22 @@ create trigger daily_usage_monotonic before update on public.daily_usage
   for each row execute function public.daily_usage_monotonic();
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- API GRANTS. Recent Supabase projects no longer expose tables created in SQL to the
+-- Data API automatically: without these, every call fails with "permission denied for
+-- table …" (the Stripe webhook, the PRO status read, the cloud mirror). RLS above still
+-- decides WHICH rows; these grants only allow the operations. Idempotent.
+-- ─────────────────────────────────────────────────────────────────────────────
+grant usage on schema public to authenticated, service_role;
+-- subscriptions: the client only READS its row; only the server (webhook) writes.
+grant select on public.subscriptions to authenticated;
+grant select, insert, update, delete on public.subscriptions to service_role;
+-- the player's own progression (RLS = own rows only)
+grant select, insert, update, delete on public.sessions, public.perf_scores to authenticated, service_role;
+-- daily quota: no delete for the client (counters only go up)
+grant select, insert, update on public.daily_usage to authenticated;
+grant select, insert, update, delete on public.daily_usage to service_role;
+
+-- ─────────────────────────────────────────────────────────────────────────────
 -- ADMIN / DEV ACCOUNTS: permanent PRO (status 'active', no end date). Put your own
 -- login email(s) below, then run. Idempotent; the webhook never targets these rows
 -- (only a Stripe checkout made FROM that account would carry its user_id).
