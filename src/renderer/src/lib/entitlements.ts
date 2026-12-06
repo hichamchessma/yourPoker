@@ -1,8 +1,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Free vs Pro entitlements. The whole paywall UX is built around `isPro`.
 //
-// SOURCE OF TRUTH: the server-validated `subscriptions` row (written ONLY by the Lemon
-// Squeezy webhook with the service role — or by the admin SQL grant in supabase/schema.sql).
+// SOURCE OF TRUTH: the server-validated `subscriptions` row (written ONLY by the Stripe
+// webhook api/stripe-webhook.ts with the service role — or by the admin SQL grant in supabase/schema.sql).
 // localStorage only CACHES the last server answer (instant start, offline). There is no
 // client-side unlock any more: the beta "free Pro" button is gone. The free-vs-PRO rules
 // themselves live in lib/freemium.ts.
@@ -42,25 +42,40 @@ export async function refreshProFromServer(): Promise<void> {
       .maybeSingle()
     if (error) return                                   // offline / not configured → keep the cached answer
     if (data == null) { useEntitlements.getState().setPro(false); return }   // no subscription → free
-    const active = data.status === 'active' &&
-      (!data.current_period_end || new Date(data.current_period_end as string) > new Date())
+    // 'active' (no end = admin grant) · 'cancelled' = cancelled at period end → PRO until the
+    // already-paid date, never without one · anything else ('expired', 'free'…) → free.
+    const endsLater = !!data.current_period_end && new Date(data.current_period_end as string) > new Date()
+    const active = (data.status === 'active' && (!data.current_period_end || endsLater)) ||
+      (data.status === 'cancelled' && endsLater)
     useEntitlements.getState().setPro(active)
   } catch { /* ignore — offline / not configured */ }
 }
 
-// The Lemon Squeezy checkout URL for a billing cycle, or null in beta (not configured).
-// The user id is passed as custom data so the webhook can map the payment back.
+// The Stripe Payment Link of a billing cycle, or null while checkout is closed (not configured).
+// client_reference_id = the Supabase user id → the webhook maps the payment back to the account
+// (checkout.session.completed); prefilled_email saves the player from typing it again.
 export function checkoutUrl(cycle: 'monthly' | 'yearly', email?: string, userId?: string): string | null {
   const base = (cycle === 'yearly'
-    ? import.meta.env.VITE_LS_CHECKOUT_YEARLY
-    : import.meta.env.VITE_LS_CHECKOUT_MONTHLY) as string | undefined
+    ? import.meta.env.VITE_STRIPE_CHECKOUT_YEARLY
+    : import.meta.env.VITE_STRIPE_CHECKOUT_MONTHLY) as string | undefined
   if (!base) return null
   try {
     const url = new URL(base)
-    if (email) url.searchParams.set('checkout[email]', email)
-    if (userId) url.searchParams.set('checkout[custom][user_id]', userId)
+    if (userId) url.searchParams.set('client_reference_id', userId)
+    if (email) url.searchParams.set('prefilled_email', email)
     return url.toString()
   } catch { return base }
+}
+
+/** "S'abonner" from anywhere (landing, Pricing, upgrade modal): a logged-out visitor signs in
+ *  FIRST (a payment without client_reference_id could never be linked to an account), then the
+ *  browser leaves for Stripe. 'off' = checkout not configured → the caller shows a notice. */
+export function startCheckout(cycle: 'monthly' | 'yearly', user: { id: string; email?: string | null } | null): 'auth' | 'redirect' | 'off' {
+  if (!user) return 'auth'
+  const url = checkoutUrl(cycle, user.email ?? undefined, user.id)
+  if (!url) return 'off'
+  window.location.href = url
+  return 'redirect'
 }
 
 // Features reserved for Pro (used for menu badges + page gates). Easy to re-split.

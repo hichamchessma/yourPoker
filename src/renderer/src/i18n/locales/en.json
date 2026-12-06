@@ -72,9 +72,9 @@
     "perMonth": "/month",
     "perYear": "/year",
     "yearlyEquiv": "i.e. {{price}} {{currency}}/month",
-    "proF1": "**🔥 PRO EXPLOIT** mode & an AI Coach that reacts to repeated mistakes",
-    "proF2": "**Turbo Fast-Fold mode** (skips trash hands until the next playable spot) + 3 speeds",
-    "proF3": "Live **Range Vision** during the hand & **History Revive**",
+    "proF1": "**🔥 PRO EXPLOIT** AI Coach that raises its voice when you repeat the same mistakes",
+    "proF2": "**Turbo Fast-Fold mode**: trash hands fold themselves until the next playable spot · 3 speeds",
+    "proF3": "**Dynamic Range Vision** street by street & **History Revive** (replay and fix a hand)",
     "proF4": "Unlimited **Barrel Mastery**, **Marrakech Turbo Sim** & **My Ranges**",
     "proF5": "Unlimited training & debrief quantified in BB",
     "proCta": "Go PRO now",
@@ -1973,6 +1973,8 @@
     "proWouldPlay": "What 🔥 PRO EXPLOIT plays on this spot",
     "seePro": "See what PRO EXPLOIT would have played on this hand",
     "later": "Later",
-    "laterQuota": "Come back tomorrow"
+    "laterQuota": "Come back tomorrow",
+    "payYearly": "Subscribe · {{price}} {{currency}}/year (−{{save}}%)",
+    "payMonthly": "or {{price}} {{currency}}/month, cancel anytime"
   }
 }

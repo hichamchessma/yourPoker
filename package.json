@@ -14,7 +14,7 @@
     "build:mac": "electron-vite build && electron-builder --mac",
     "build:linux": "electron-vite build && electron-builder --linux",
     "i18n:lint": "node scripts/i18n-lint.js",
-    "bench:coach": "npx esbuild tools/coach-bench.ts --bundle --format=esm --outfile=node_modules/.cache/bench-c.mjs --log-level=error && node node_modules/.cache/bench-c.mjs",
+    "bench:coach": "npx esbuild tools/coach-bench.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/bench-c.mjs --log-level=error && node node_modules/.cache/bench-c.mjs",
     "bench:engine": "npx esbuild tools/engine-bench.ts --bundle --format=esm --outfile=node_modules/.cache/bench-e.mjs --log-level=error && node node_modules/.cache/bench-e.mjs",
     "bench:pro": "npx esbuild tools/pro-bench.ts --bundle --format=esm --outfile=node_modules/.cache/bench-p.mjs --log-level=error && node node_modules/.cache/bench-p.mjs",
     "bench:diverge": "npx esbuild tools/pro-divergence.ts --bundle --format=esm --outfile=node_modules/.cache/bench-d.mjs --log-level=error && node node_modules/.cache/bench-d.mjs",

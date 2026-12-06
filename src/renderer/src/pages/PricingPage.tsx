@@ -3,12 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Crown, ArrowLeft } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
-import { useIsPro, checkoutUrl } from '../lib/entitlements'
+import { useIsPro, startCheckout } from '../lib/entitlements'
 import PricingCards, { type Cycle } from '../components/PricingCards'
 
 // In-app Pricing: the SAME grid as the landing (PricingCards). "Passer PRO maintenant" opens the
-// Lemon Squeezy checkout of the chosen cycle (VITE_LS_CHECKOUT_MONTHLY / _YEARLY) with the
-// account's email + user id, so the webhook can write the subscription. No client-side unlock.
+// Stripe Payment Link of the chosen cycle (VITE_STRIPE_CHECKOUT_MONTHLY / _YEARLY) with the
+// account's user id + email, so the webhook can write the subscription. No client-side unlock.
 export default function PricingPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -17,9 +17,9 @@ export default function PricingPage() {
   const [unavailable, setUnavailable] = useState(false)
 
   const goPro = (cycle: Cycle) => {
-    const url = checkoutUrl(cycle, user?.email ?? undefined, user?.id)
-    if (url) { window.location.href = url; return }
-    setUnavailable(true)
+    const r = startCheckout(cycle, user)
+    if (r === 'auth') navigate('/auth')
+    else if (r === 'off') setUnavailable(true)
   }
 
   return (

@@ -18,6 +18,8 @@ import { generateMarrakechScenario, startHand as mkStart, heroOptions as mkOptio
 import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrelOptions, judgeBarrel, playBarrel, optimalPlan, missedFlop, signatureSpot } from '../src/renderer/src/lib/barrelMastery'
 import { handClass as mkHandClass, playWith, opponentsOf } from '../src/renderer/src/lib/marrakechSim'
 import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
+import { createHmac } from 'crypto'
+import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
 import { canStartHand, consumeHand, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
@@ -1286,6 +1288,23 @@ console.log('AA. Freemium (gratuit vs PRO):')
   t(streakOf(['2026-12-03', '2026-12-04', '2026-12-05'], day) === 3 && streakOf(['2026-12-03', '2026-12-04'], day) === 2 && streakOf(['2026-12-01', '2026-12-05'], day) === 1 && streakOf([], day) === 0,
     'série 🔥 : jours consécutifs jusqu’à aujourd’hui (ou hier tant qu’aujourd’hui n’est pas joué)')
   t(Math.round((1 - PRICE.yearly / (PRICE.monthly * 12)) * 100) === 51 && Math.round(PRICE.yearly / 12 * 100) / 100 === 7.42, 'tarifs : 14,99 €/mois · 89 €/an = −51 %, soit 7,42 €/mois')
+  // Stripe webhook (api/_stripe.ts): signature + subscription mapping
+  const whsec = 'whsec_bench', body = Buffer.from('{"type":"checkout.session.completed"}'), ts = 1_800_000_000
+  const sig = (b: Buffer, at: number) => 'v1=' + createHmac('sha256', whsec).update(`${at}.`).update(b).digest('hex')
+  t(verifyStripeSignature(body, `t=${ts},${sig(body, ts)}`, whsec, ts + 10) &&
+    verifyStripeSignature(body, `t=${ts},v1=${'0'.repeat(64)},${sig(body, ts)}`, whsec, ts) &&
+    !verifyStripeSignature(Buffer.from('{"type":"forged"}'), `t=${ts},${sig(body, ts)}`, whsec, ts) &&
+    !verifyStripeSignature(body, `t=${ts},${sig(body, ts)}`, 'whsec_other', ts) &&
+    !verifyStripeSignature(body, `t=${ts},${sig(body, ts)}`, whsec, ts + 301) &&
+    !verifyStripeSignature(body, '', whsec, ts),
+    'webhook Stripe : signature v1 valide acceptée ; corps modifié, mauvais secret, rejeu > 5 min ou en-tête vide refusés')
+  const subOf = (status: string, cancel = false, interval = 'month') => ({ status, cancel_at_period_end: cancel, items: { data: [{ price: { recurring: { interval } }, current_period_end: ts }] } })
+  t(statusOf(subOf('active')) === 'active' && statusOf(subOf('active', true)) === 'cancelled' && statusOf(subOf('past_due')) === 'active' &&
+    statusOf(subOf('canceled')) === 'expired' && statusOf(subOf('unpaid')) === 'expired' && statusOf(subOf('incomplete_expired')) === 'expired',
+    'webhook Stripe : active → active, annulé en fin de période → cancelled, canceled / unpaid → expired')
+  t(planOf(subOf('active', false, 'year')) === 'yearly' && planOf(subOf('active')) === 'monthly' &&
+    periodEndOf(subOf('active')) === new Date(ts * 1000).toISOString() && periodEndOf({ current_period_end: ts }) === new Date(ts * 1000).toISOString(),
+    'webhook Stripe : plan monthly / yearly + fin de période lue sur l’abonnement OU sur son item')
 }
 
 console.log('\n' + '═'.repeat(52))

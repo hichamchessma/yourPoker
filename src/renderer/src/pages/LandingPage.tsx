@@ -3,7 +3,9 @@ import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, Check, X, Spade, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame, FastForward, Eye, Megaphone, RotateCcw } from 'lucide-react'
-import PricingCards from '../components/PricingCards'
+import PricingCards, { type Cycle } from '../components/PricingCards'
+import { useAuthStore } from '../store/authStore'
+import { startCheckout } from '../lib/entitlements'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 
 // The live demo runs the real coach engine → its own chunk, the landing stays light.
@@ -89,6 +91,13 @@ export default function LandingPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const cta = () => navigate('/auth')
+  const user = useAuthStore(s => s.user)
+  // signed-in → straight to the Stripe Payment Link; signed-out → account first; closed → Pricing notice
+  const goPro = (cycle: Cycle) => {
+    const r = startCheckout(cycle, user)
+    if (r === 'auth') cta()
+    else if (r === 'off') navigate('/pricing')
+  }
   const toDemo = () => document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
   const pillars = [
@@ -209,7 +218,7 @@ export default function LandingPage() {
       {/* PRICING */}
       <section className="relative z-10 max-w-3xl mx-auto px-4 md:px-6 pb-16">
         <h2 className="text-2xl md:text-3xl font-black text-center mb-4">{t('landing.pricingTitle')}</h2>
-        <PricingCards onFree={cta} onPro={cta} />
+        <PricingCards onFree={cta} onPro={goPro} />
       </section>
 
       {/* FINAL CTA */}

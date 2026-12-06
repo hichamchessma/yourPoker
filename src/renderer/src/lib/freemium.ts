@@ -5,7 +5,7 @@
 // Ranges quiz in GTO, the cash / tournament tables and the replays stay unlimited.
 // PRO: everything, unlimited. The counters live in store/usageStore (local + Supabase mirror).
 
-/** MEMBRE PRO — must match the two Lemon Squeezy variants (VITE_LS_CHECKOUT_MONTHLY / _YEARLY). */
+/** MEMBRE PRO — must match the two Stripe Payment Links (VITE_STRIPE_CHECKOUT_MONTHLY / _YEARLY). */
 export const PRICE = { monthly: 14.99, yearly: 89, currency: '€' }
 
 export const FREE_DAILY_HANDS = 8

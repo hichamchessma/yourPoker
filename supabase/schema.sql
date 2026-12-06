@@ -1,6 +1,6 @@
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Subscriptions — source of truth for Pro access. Written ONLY by the server (the
--- Lemon Squeezy webhook, using the service-role key). Clients can READ their own row
+-- Stripe webhook api/stripe-webhook.ts, using the service-role key). Clients can READ their own row
 -- via RLS, never write it — so Pro status can't be faked from the browser.
 --
 -- HOW TO RUN: Supabase dashboard → SQL Editor → paste this → Run. (Idempotent.)
@@ -8,9 +8,9 @@
 
 create table if not exists public.subscriptions (
   user_id             uuid primary key references auth.users(id) on delete cascade,
-  status              text not null default 'free',   -- 'active' | 'cancelled' | 'expired' | 'past_due' | 'free'
-  plan                text,                            -- e.g. 'Pro mensuel' / 'Pro annuel'
-  ls_subscription_id  text,
+  status              text not null default 'free',   -- 'active' | 'cancelled' (PRO until current_period_end) | 'expired' | 'free'
+  plan                text,                            -- 'monthly' | 'yearly' | 'admin'
+  ls_subscription_id  text,                            -- historical name: now the Stripe sub_… id
   current_period_end  timestamptz,
   updated_at          timestamptz not null default now()
 );
@@ -124,7 +124,7 @@ create trigger daily_usage_monotonic before update on public.daily_usage
 -- ─────────────────────────────────────────────────────────────────────────────
 -- ADMIN / DEV ACCOUNTS: permanent PRO (status 'active', no end date). Put your own
 -- login email(s) below, then run. Idempotent; the webhook never targets these rows
--- (no Lemon Squeezy subscription carries their user_id).
+-- (only a Stripe checkout made FROM that account would carry its user_id).
 -- ─────────────────────────────────────────────────────────────────────────────
 insert into public.subscriptions (user_id, status, plan, current_period_end)
   select id, 'active', 'admin', null from auth.users

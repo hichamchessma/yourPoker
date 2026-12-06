@@ -72,9 +72,9 @@
     "perMonth": "/mois",
     "perYear": "/an",
     "yearlyEquiv": "soit {{price}} {{currency}}/mois",
-    "proF1": "Mode **🔥 PRO EXPLOIT** & Coach IA réactif aux erreurs répétées",
-    "proF2": "**Mode Turbo Fast-Fold** (saute les mains poubelles jusqu'au prochain coup jouable) + 3 vitesses",
-    "proF3": "**Range Vision** en direct pendant le coup & **Historique Revive**",
+    "proF1": "Coach IA **🔥 PRO EXPLOIT** qui hausse le ton quand tu répètes les mêmes erreurs",
+    "proF2": "**Mode Turbo Fast-Fold** : les mains poubelles se couchent seules jusqu'au prochain coup jouable · 3 vitesses",
+    "proF3": "**Range Vision dynamique** street par street & **Historique Revive** (rejoue et corrige une main)",
     "proF4": "**Barrel Mastery**, **Marrakech Turbo Sim** & **My Ranges** illimités",
     "proF5": "Entraînement illimité & bilan quantifié en BB",
     "proCta": "Passer PRO maintenant",
@@ -1973,6 +1973,8 @@
     "proWouldPlay": "Ce que 🔥 PRO EXPLOIT joue sur ce spot",
     "seePro": "Voir ce que PRO EXPLOIT aurait joué sur cette main",
     "later": "Plus tard",
-    "laterQuota": "Revenir demain"
+    "laterQuota": "Revenir demain",
+    "payYearly": "S'abonner · {{price}} {{currency}}/an (−{{save}} %)",
+    "payMonthly": "ou {{price}} {{currency}}/mois, sans engagement"
   }
 }
