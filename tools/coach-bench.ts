@@ -20,6 +20,7 @@ import { handClass as mkHandClass, playWith, opponentsOf } from '../src/renderer
 import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
 import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
+import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
 import { canStartHand, consumeHand, liveHandUse, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
@@ -1311,6 +1312,22 @@ console.log('AA. Freemium (gratuit vs PRO):')
   t(planOf(subOf('active', false, 'year')) === 'yearly' && planOf(subOf('active')) === 'monthly' &&
     periodEndOf(subOf('active')) === new Date(ts * 1000).toISOString() && periodEndOf({ current_period_end: ts }) === new Date(ts * 1000).toISOString(),
     'webhook Stripe : plan monthly / yearly + fin de période lue sur l’abonnement OU sur son item')
+  // Sign-up (lib/authErrors.ts): every Supabase Auth error → a translated key that exists in the 3 locales
+  const ae = (e: unknown) => authErrorOf(e)
+  const keys = [ae({ code: 'weak_password', status: 422, message: 'Password should be at least 6 characters.' }).key,
+    ae({ code: 'email_address_invalid', message: 'Email address "x@example.com" is invalid' }).key,
+    ae({ code: 'user_already_exists', message: 'User already registered' }).key,
+    ae({ code: 'over_email_send_rate_limit', status: 429, message: 'For security purposes, you can only request this after 42 seconds.' }).key,
+    ae({ code: 'invalid_credentials', status: 400, message: 'Invalid login credentials' }).key,
+    ae({ code: 'email_not_confirmed', message: 'Email not confirmed' }).key,
+    ae({ code: 'over_email_send_rate_limit', status: 429, message: 'email rate limit exceeded' }).key,
+    ae(new TypeError('Failed to fetch')).key, ae({ status: 500, message: 'Database error saving new user' }).key]
+  t(keys.join() === 'errPwLen,errEmail,errExists,errRate,errCredentials,errNotConfirmed,errMailQuota,errNetwork,errServer' &&
+    ae({ code: 'over_email_send_rate_limit', message: 'only request this after 42 seconds' }).seconds === 42 &&
+    keys.every(k => [locFr, locEn, locEs].every(l => typeof (l as any).auth?.[k as string] === 'string')),
+    'inscription : erreurs Supabase (mdp court, e-mail invalide / déjà pris, quota par adresse / quota global d’e-mails, identifiants, non confirmé, réseau, 5xx) → message traduit FR/EN/ES, délai du quota lu')
+  t(isExistingAccount({ identities: [] }) && !isExistingAccount({ identities: [{ id: 'x' }] }) && !isExistingAccount(null) && !isExistingAccount({}),
+    'inscription : un signUp sans identité (adresse déjà inscrite, réponse anti-énumération) est reconnu comme « e-mail déjà utilisé »')
 }
 
 console.log('\n' + '═'.repeat(52))

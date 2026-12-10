@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Eye, EyeOff, Lock, KeyRound, ArrowLeft } from 'lucide-react'
+import { Eye, EyeOff, Lock, KeyRound, ArrowLeft, User, MailCheck, RotateCw } from 'lucide-react'
 import SocialButton from '../components/auth/SocialButton'
 import WindowControls from '../components/layout/WindowControls'
 import { supabase } from '../lib/supabase'
@@ -10,6 +10,7 @@ import { isElectron } from '../lib/platform'
 import { useAuthStore } from '../store/authStore'
 import type { Session } from '@supabase/supabase-js'
 import { demoSummary } from '../lib/demoScore'
+import { authErrorOf, isExistingAccount } from '../lib/authErrors'
 
 function PokerChip({ id, color = 'gold', size = 120 }: { id: string; color?: 'gold' | 'teal'; size?: number }) {
   const g = color === 'gold'
@@ -91,7 +92,7 @@ function PlayingCard({ rank, suit, rotation = 0, glowColor = '#c9a227' }: { rank
   )
 }
 
-type AuthMode = 'login' | 'signup' | 'forgot' | 'reset'
+type AuthMode = 'login' | 'signup' | 'forgot' | 'reset' | 'verify'   // verify = "check your inbox" after a sign-up
 
 export default function AuthPage(): JSX.Element {
   const { t } = useTranslation()
@@ -110,6 +111,31 @@ export default function AuthPage(): JSX.Element {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [pseudo, setPseudo] = useState('')
+  const [pendingEmail, setPendingEmail] = useState('')      // the address waiting for its activation link
+  const [cooldown, setCooldown] = useState(0)               // resend lock, seconds (Supabase: 1 mail / min)
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const id = setTimeout(() => setCooldown(c => c - 1), 1000)
+    return () => clearTimeout(id)
+  }, [cooldown])
+
+  // Every Supabase error becomes a clear, translated message — never a silent failure.
+  const showError = (err: unknown, fallback: string) => {
+    const r = authErrorOf(err)
+    if (r.key === 'errRate' && r.seconds) setCooldown(r.seconds)
+    setError(r.key ? t(`auth.${r.key}`, { s: r.seconds ?? 60 }) : r.raw || fallback)
+  }
+  // a session exists (no e-mail confirmation, or a login) → straight into the app
+  const enterApp = (session: Session) => { setSession(session); navigate('/lobby', { replace: true }) }
+  const toVerify = (email: string) => { setPendingEmail(email); setMode('verify'); setError(null); setNotice(null); setCooldown(60) }
+  const resend = async () => {
+    if (cooldown > 0 || !pendingEmail) return
+    setError(null); setNotice(null)
+    const { error: rsErr } = await supabase.auth.resend({ type: 'signup', email: pendingEmail, options: { emailRedirectTo: window.location.origin } })
+    if (rsErr) { showError(rsErr, t('auth.errServer')); return }
+    setNotice(t('auth.resent', { email: pendingEmail })); setCooldown(60)
+  }
 
   // Surface OAuth / recovery errors that providers return in the URL, and force
   // the reset screen when a recovery link is opened.
@@ -145,7 +171,7 @@ export default function AuthPage(): JSX.Element {
       if (resetErr) throw resetErr
       setNotice(t('auth.noticeForgot'))
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de l’envoi du lien')
+      showError(err, t('auth.errServer'))
     } finally {
       setIsLoading(false)
     }
@@ -167,7 +193,7 @@ export default function AuthPage(): JSX.Element {
       setNotice(t('auth.noticeReset'))
       setMode('login')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : t('xtra.updateError'))
+      showError(err, t('xtra.updateError'))
     } finally {
       setIsLoading(false)
     }
@@ -176,27 +202,27 @@ export default function AuthPage(): JSX.Element {
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null); setNotice(null)
-    if (!identifier.includes('@')) { setError(t('auth.errEmail')); return }
+    const email = identifier.trim()
+    const name = pseudo.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError(t('auth.errEmail')); return }
+    if (name.length > 24) { setError(t('auth.errPseudo')); return }
     if (password.length < 6) { setError(t('auth.errPwLen')); return }
     if (password !== confirmPassword) { setError(t('auth.errPwMatch')); return }
     setIsLoading(true)
     try {
       const { data, error: signErr } = await supabase.auth.signUp({
-        email: identifier.trim(),
+        email,
         password,
-        options: { emailRedirectTo: window.location.origin }
+        // the pseudo is what the tables, the top bar and the leaderboard show (user_metadata.full_name)
+        options: { emailRedirectTo: window.location.origin, data: name ? { full_name: name } : undefined }
       })
       if (signErr) throw signErr
-      if (data.session) {
-        // Email confirmation disabled in Supabase → user is logged in immediately.
-        setSession(data.session)
-      } else {
-        // Confirmation enabled → a verification email was sent.
-        setNotice(t('auth.noticeSignup'))
-        switchMode('login')
-      }
+      // an existing address answers "OK" with no identity (anti-enumeration) — and sends nothing
+      if (isExistingAccount(data.user)) { setError(t('auth.errExists')); return }
+      if (data.session) enterApp(data.session)          // confirmation off → in the app right away
+      else toVerify(email)                              // confirmation on → "check your inbox"
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Erreur lors de l'inscription")
+      showError(err, t('auth.errServer'))
     } finally {
       setIsLoading(false)
     }
@@ -225,11 +251,13 @@ export default function AuthPage(): JSX.Element {
 
     setIsLoading(true)
     try {
-      const { data, error: authError } = await supabase.auth.signInWithPassword({ email: identifier, password })
+      const { data, error: authError } = await supabase.auth.signInWithPassword({ email: identifier.trim(), password })
       if (authError) throw authError
-      setSession(data.session)
+      enterApp(data.session)
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Erreur de connexion')
+      // account created but never activated → back to the "check your inbox" screen (with resend)
+      if (authErrorOf(err).key === 'errNotConfirmed') { toVerify(identifier.trim()); setError(t('auth.errNotConfirmed')); return }
+      showError(err, t('auth.errServer'))
     } finally {
       setIsLoading(false)
     }
@@ -413,7 +441,7 @@ export default function AuthPage(): JSX.Element {
                 Your<span className="text-poker-gold">Poker</span>
               </h1>
               <p className="text-poker-teal text-xs tracking-[0.35em] uppercase mt-2 font-semibold">
-                {mode === 'signup' ? t('auth.subtitleSignup')
+                {mode === 'signup' || mode === 'verify' ? t('auth.subtitleSignup')
                   : mode === 'forgot' ? t('auth.subtitleForgot')
                   : mode === 'reset' ? t('auth.subtitleReset')
                   : t('auth.subtitleLogin')}
@@ -434,24 +462,62 @@ export default function AuthPage(): JSX.Element {
                   ))}
                 </div>
               )}
+              {mode === 'verify' ? (
+                <div className="text-center">
+                  <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-3" style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)' }}>
+                    <MailCheck size={26} className="text-[#1a1206]" />
+                  </div>
+                  <h2 className="text-[19px] font-black text-white">{t('auth.verifyTitle')}</h2>
+                  <p className="text-[13px] text-white/70 mt-2 leading-relaxed">{t('auth.verifyBody')}</p>
+                  <p className="mt-2 inline-block rounded-lg bg-black/30 border border-white/10 px-3 py-1.5 text-[13px] font-bold text-[#f0d060] break-all">{pendingEmail}</p>
+                  <p className="text-[11.5px] text-white/45 mt-3 leading-relaxed">{t('auth.verifySpam')}</p>
+                  {error && <p className="mt-3 text-xs text-red-400 bg-red-400/10 border border-red-400/20 rounded-lg px-4 py-2">{error}</p>}
+                  {notice && <p className="mt-3 text-xs text-emerald-300 bg-emerald-400/10 border border-emerald-400/20 rounded-lg px-4 py-2">{notice}</p>}
+                  <button type="button" onClick={resend} disabled={cooldown > 0}
+                    className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-[#c9a227]/50 text-[12px] font-black uppercase tracking-wide text-[#f0d060] hover:bg-[#c9a227]/10 disabled:opacity-50 disabled:cursor-not-allowed transition-all">
+                    <RotateCw size={14} /> {cooldown > 0 ? t('auth.resendIn', { s: cooldown }) : t('auth.resend')}
+                  </button>
+                  <button type="button" onClick={() => { setIdentifier(pendingEmail); setPassword(''); switchMode('login') }}
+                    className="mt-2 w-full btn-gold py-3 text-sm">{t('auth.verifiedLogin')}</button>
+                  <button type="button" onClick={() => switchMode('signup')} className="mt-3 text-[11px] text-white/45 hover:text-white/75 underline underline-offset-2">{t('auth.changeEmail')}</button>
+                </div>
+              ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
                 {/* Email — hidden in reset mode (recovery session already identifies the user) */}
                 {mode !== 'reset' && (
                 <div>
                   <label className="block text-[10px] font-bold text-white/50 uppercase tracking-[0.2em] mb-1.5">
-                    {mode === 'login' ? t('auth.emailOrUser') : t('auth.email')}
+                    {t('auth.email')}
                   </label>
                   <div className="relative">
                     <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-poker-teal/60">
                       <KeyRound size={15} />
                     </div>
                     <input
-                      type="text"
+                      type={import.meta.env.DEV ? 'text' : 'email'}
+                      inputMode="email"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       className="input-dark pl-10"
-                      autoComplete="username"
+                      autoComplete={mode === 'signup' ? 'email' : 'username'}
+                      placeholder="toi@exemple.com"
                     />
+                  </div>
+                </div>
+                )}
+
+                {/* Pseudo — sign-up only, optional (shown at the tables / leaderboard) */}
+                {mode === 'signup' && (
+                <div>
+                  <label className="block text-[10px] font-bold text-white/50 uppercase tracking-[0.2em] mb-1.5">
+                    {t('auth.pseudo')} <span className="normal-case tracking-normal font-semibold text-white/30">· {t('auth.optional')}</span>
+                  </label>
+                  <div className="relative">
+                    <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-poker-teal/60">
+                      <User size={15} />
+                    </div>
+                    <input type="text" value={pseudo} onChange={(e) => setPseudo(e.target.value)} maxLength={24}
+                      className="input-dark pl-10" autoComplete="nickname" placeholder={t('auth.pseudoPh')} />
                   </div>
                 </div>
                 )}
@@ -575,6 +641,7 @@ export default function AuthPage(): JSX.Element {
                   )}
                 </motion.button>
               </form>
+              )}
 
               {/* Divider + social — login/signup only */}
               {(mode === 'login' || mode === 'signup') && (
