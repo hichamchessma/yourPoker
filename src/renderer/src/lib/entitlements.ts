@@ -55,9 +55,11 @@ export async function refreshProFromServer(): Promise<void> {
 // client_reference_id = the Supabase user id → the webhook maps the payment back to the account
 // (checkout.session.completed); prefilled_email saves the player from typing it again.
 export function checkoutUrl(cycle: 'monthly' | 'yearly', email?: string, userId?: string): string | null {
-  const base = (cycle === 'yearly'
+  // a value pasted into the Vercel dashboard easily carries a space / line break (or quotes):
+  // strip them so the query string below always lands on the real link
+  const base = String((cycle === 'yearly'
     ? import.meta.env.VITE_STRIPE_CHECKOUT_YEARLY
-    : import.meta.env.VITE_STRIPE_CHECKOUT_MONTHLY) as string | undefined
+    : import.meta.env.VITE_STRIPE_CHECKOUT_MONTHLY) ?? '').replace(/\s+/g, '').replace(/^["']|["']$/g, '')
   if (!base) return null
   try {
     const url = new URL(base)
