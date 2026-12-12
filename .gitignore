@@ -10,3 +10,4 @@ out/
 
 .vercel
 .agent-staging/
+.stripe-admin.env
