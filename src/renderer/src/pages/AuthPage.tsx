@@ -126,7 +126,10 @@ export default function AuthPage(): JSX.Element {
   const showError = (err: unknown, fallback: string) => {
     const r = authErrorOf(err)
     if (r.key === 'errRate' && r.seconds) setCooldown(r.seconds)
-    setError(r.key ? t(`auth.${r.key}`, { s: r.seconds ?? 60 }) : r.raw || fallback)
+    // network / server failures can't be reproduced from here (ad-blocker, captive network, ISP…):
+    // keep the browser's own words next to the clear message so a screenshot tells the real cause
+    const detail = (r.key === 'errNetwork' || r.key === 'errServer') && r.raw ? ` (${r.raw.slice(0, 120)})` : ''
+    setError(r.key ? t(`auth.${r.key}`, { s: r.seconds ?? 60 }) + detail : r.raw || fallback)
   }
   // a session exists (no e-mail confirmation, or a login) → straight into the app
   const enterApp = (session: Session) => { setSession(session); navigate('/lobby', { replace: true }) }
