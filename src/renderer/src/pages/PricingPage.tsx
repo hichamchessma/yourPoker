@@ -5,6 +5,7 @@ import { Crown, ArrowLeft } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { useIsPro, startCheckout } from '../lib/entitlements'
 import PricingCards, { type Cycle } from '../components/PricingCards'
+import ManageSubscriptionButton from '../components/ManageSubscriptionButton'
 
 // In-app Pricing: the SAME grid as the landing (PricingCards). "Passer PRO maintenant" opens the
 // Stripe Payment Link of the chosen cycle (VITE_STRIPE_CHECKOUT_MONTHLY / _YEARLY) with the
@@ -32,6 +33,12 @@ export default function PricingPage() {
           <h1 className="text-2xl md:text-3xl font-black tracking-tight">{t('landing.pricingTitle')}</h1>
           <p className="text-[13px] text-white/45 mt-2">{t('pricing.sub')}</p>
         </div>
+        {isPro && (
+          <div className="mb-6 rounded-2xl border border-[#c9a227]/25 bg-white/[0.03] px-4 py-4 flex flex-col items-center gap-3">
+            <p className="inline-flex items-center gap-2 text-[13px] font-black text-[#f0d060]"><Crown size={15} fill="#f0d060" /> {t('billing.memberLine')}</p>
+            <ManageSubscriptionButton />
+          </div>
+        )}
         <PricingCards
           onFree={() => navigate('/handtrainer')}
           freeLabel={t('pricing.freeGo')}

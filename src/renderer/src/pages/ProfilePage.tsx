@@ -1,15 +1,18 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   TrendingUp, Trophy, Target, Flame, Award, Crown, Shield,
-  Spade, Star, BookMarked, Sparkles, GraduationCap, Medal,
+  Spade, Star, BookMarked, Sparkles, GraduationCap, Medal, AlertTriangle, Trash2, CreditCard, X,
 } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { loadSessions } from '../lib/historyStore'
 import { computePlayerStats } from '../lib/playerStats'
-import { useIsPro } from '../lib/entitlements'
+import { useIsPro, useEntitlements } from '../lib/entitlements'
+import { supabase } from '../lib/supabase'
+import ManageSubscriptionButton from '../components/ManageSubscriptionButton'
+import { isElectron } from '../lib/platform'
 
 const fmt = (n: number) => Math.round(n).toLocaleString()
 
@@ -207,9 +210,131 @@ export default function ProfilePage() {
           </div>
         </Panel>
 
+        {/* ── SUBSCRIPTION ── */}
+        <div className="mt-5">
+          <Panel title={t('legal.sub.title')} icon={<CreditCard size={14} />}>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex-1 min-w-0">
+                <p className={`text-[13px] font-black ${isPro ? 'text-[#f0d060]' : 'text-white/85'}`}>{isPro ? t('legal.sub.pro') : t('legal.sub.free')}</p>
+                <p className="text-[12px] text-white/50 mt-0.5">{isPro ? t('legal.sub.proDesc') : t('legal.sub.freeDesc')}</p>
+              </div>
+              {!isPro && (
+                <button onClick={() => navigate('/pricing')} className="shrink-0 px-4 py-2 rounded-lg text-[11px] font-black uppercase tracking-wide text-[#0a0a0a] hover:brightness-110 active:scale-95 transition-all" style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)' }}>{t('legal.sub.upgrade')}</button>
+              )}
+              {isPro && <ManageSubscriptionButton />}
+            </div>
+          </Panel>
+        </div>
+
+        {/* ── DANGER ZONE ── */}
+        <DangerZone isPro={isPro} />
+
         <div className="h-4" />
       </div>
     </div>
+  )
+}
+
+// ── account deletion (GDPR erasure) ─────────────────────────────────────────
+// Device keys that are NOT account data (display preferences) survive the deletion; every other
+// yourpoker_* / yourpoker.* key (history, scores, usage, ranges, scenarios, live session, PRO cache…) goes.
+const KEEP_KEYS = new Set(['yourpoker_lang', 'yourpoker_sound_muted', 'yourpoker_sound_volume', 'yourpoker_allin_cinematic'])
+function clearLocalAccountData(): void {
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) keys.push(k) }
+    for (const k of keys) if ((k.startsWith('yourpoker_') || k.startsWith('yourpoker.')) && !KEEP_KEYS.has(k)) localStorage.removeItem(k)
+  } catch { /* storage blocked — nothing to clear */ }
+}
+
+const DELETE_ERRORS = ['unauthorized', 'active_subscription', 'stripe_cancel_failed', 'not_configured', 'delete_failed', 'network', 'offline'] as const
+
+function DangerZone({ isPro }: { isPro: boolean }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const word = t('legal.del.word')
+  const armed = typed.trim().toUpperCase() === word.toUpperCase() && !busy
+
+  const close = () => { if (busy) return; setOpen(false); setTyped(''); setError(null) }
+
+  const confirmDelete = async () => {
+    if (!armed) return
+    if (isElectron) { setError('offline'); return }
+    setBusy(true); setError(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data?.session?.access_token
+      if (!token) { setError('unauthorized'); return }
+      let r: Response
+      try {
+        r = await fetch('/api/delete-account', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+      } catch { setError('network'); return }
+      const body = await r.json().catch(() => ({})) as { ok?: boolean; error?: string }
+      if (!r.ok || !body.ok) {
+        const code = body.error && (DELETE_ERRORS as readonly string[]).includes(body.error) ? body.error : 'delete_failed'
+        setError(code); return
+      }
+      // deleted server-side → wipe this device, end the session, back to the landing (fresh load
+      // so no in-memory store keeps the old account's state)
+      useEntitlements.getState().setPro(false)   // (writes the PRO cache key, wiped just below)
+      clearLocalAccountData()
+      try { await supabase.auth.signOut({ scope: 'local' }) } catch { /* user already gone */ }
+      useAuthStore.getState().signOut()
+      navigate('/welcome', { replace: true })
+      window.location.reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="mt-5 rounded-2xl border border-red-500/30 bg-red-500/[0.04] p-4">
+        <div className="flex items-center gap-2 mb-3"><AlertTriangle size={14} className="text-red-400" /><span className="text-[11px] font-bold text-red-300/90 uppercase tracking-widest">{t('legal.del.zone')}</span></div>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <p className="text-[13px] font-black text-white/85">{t('legal.del.title')}</p>
+            <p className="text-[12px] text-white/50 mt-0.5">{t('legal.del.desc')}</p>
+          </div>
+          <button onClick={() => setOpen(true)} className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-[11px] font-black uppercase tracking-wide border border-red-500/50 text-red-300 hover:bg-red-500/15 active:scale-95 transition-all">
+            <Trash2 size={13} /> {t('legal.del.cta')}
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div onClick={close} className="fixed inset-0 z-[210] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4">
+          <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="del-title"
+            className="relative w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-red-500/40 p-5 text-white"
+            style={{ background: 'linear-gradient(170deg, #1f0b0b 0%, #0b0f1c 55%)', paddingBottom: 'max(20px, env(safe-area-inset-bottom))' }}>
+            <button onClick={close} aria-label={t('legal.del.cancel')} className="absolute top-3 right-3 p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10"><X size={17} /></button>
+            <div className="w-11 h-11 rounded-2xl flex items-center justify-center mb-3 bg-red-500/20 text-red-300"><Trash2 size={21} /></div>
+            <h2 id="del-title" className="text-[18px] font-black leading-tight pr-8">{t('legal.del.modalTitle')}</h2>
+            <p className="text-[12px] text-white/60 mt-3">{t('legal.del.willDelete')}</p>
+            <ul className="mt-1.5 space-y-1 list-disc pl-5 text-[12px] text-white/75 marker:text-red-400">
+              {[1, 2, 3, 4].map(i => <li key={i}>{t(`legal.del.item${i}`)}</li>)}
+            </ul>
+            {isPro && <p className="mt-3 text-[12px] leading-relaxed rounded-xl border p-2.5 border-[#c9a227]/40 bg-[#c9a227]/10 text-[#f0d060]">{t('legal.del.proCancel')}</p>}
+            <label className="block mt-4 text-[12px] text-white/70">
+              {t('legal.del.typePrompt', { word })}
+              <input value={typed} onChange={e => setTyped(e.target.value)} autoFocus autoComplete="off" autoCapitalize="characters" spellCheck={false} disabled={busy}
+                className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2.5 text-[14px] font-black tracking-widest text-white outline-none focus:border-red-400/70" placeholder={word} />
+            </label>
+            {error && <p role="alert" className="mt-3 text-[12px] font-semibold text-red-300 leading-relaxed">{t(`legal.del.err.${error}`)}</p>}
+            <button onClick={confirmDelete} disabled={!armed}
+              className="mt-4 w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl text-[12.5px] font-black uppercase tracking-wide bg-red-600 text-white transition-all hover:bg-red-500 active:scale-95 disabled:opacity-40 disabled:pointer-events-none">
+              {busy ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <Trash2 size={14} />}
+              {busy ? t('legal.del.deleting') : t('legal.del.confirm')}
+            </button>
+            <button onClick={close} disabled={busy} className="mt-2 w-full py-2 text-[12px] text-white/50 hover:text-white/80">{t('legal.del.cancel')}</button>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 

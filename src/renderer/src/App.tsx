@@ -28,6 +28,8 @@ const SetupPositionPage = lazy(() => import('./pages/SetupPositionPage'))
 const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 const PricingPage = lazy(() => import('./pages/PricingPage'))
+// Public legal documents (mentions légales, CGV, privacy, contact) — readable with or without a session.
+const LegalPage = lazy(() => import('./pages/LegalPage'))
 
 // Shown while a route chunk is in flight — same spinner as the auth boot screen,
 // so a navigation never flashes a blank page.
@@ -108,6 +110,9 @@ function App(): JSX.Element {
       {/* Public marketing landing — the first thing a logged-out visitor sees. */}
       <Route path="/welcome" element={session ? <Navigate to="/lobby" replace /> : <LandingPage />} />
       <Route path="/auth" element={session ? <Navigate to="/lobby" replace /> : <AuthPage />} />
+      {/* Public legal pages (no session needed, outside AppLayout): /legal/mentions · cgv · privacy · contact */}
+      <Route path="/legal" element={<Navigate to="/legal/mentions" replace />} />
+      <Route path="/legal/:doc" element={<LegalPage />} />
       <Route
         path="/"
         element={session ? <AppLayout /> : <Navigate to="/welcome" replace />}

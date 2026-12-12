@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -7,6 +8,7 @@ import { FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE } from '../lib/freemium'
 import { withBold, yearlySave, type Cycle } from './PricingCards'
 import { useAuthStore } from '../store/authStore'
 import { startCheckout } from '../lib/entitlements'
+import CheckoutConsent from './CheckoutConsent'
 
 // The "Upgrade PRO" modal: why it opened (daily quota, premium trials, 🔥 PRO EXPLOIT, My Ranges),
 // what PRO EXPLOIT would have played on the spot when there is one, and the way to PRO.
@@ -18,8 +20,14 @@ export default function UpgradeModal() {
   const { req, close } = useUpgrade()
   const user = useAuthStore(s => s.user)
   const money = (x: number) => x.toLocaleString(i18n.language, { minimumFractionDigits: Number.isInteger(x) ? 0 : 2, maximumFractionDigits: 2 })
+  // CGV + immediate access + waiver of the 14-day withdrawal right: required before the Stripe
+  // redirect (signed out → the buttons only lead to the account screen, no box needed yet).
+  const [consent, setConsent] = useState(false)
+  const [consentErr, setConsentErr] = useState(false)
+  useEffect(() => { if (!req) { setConsent(false); setConsentErr(false) } }, [req])
   // one tap → the Stripe Payment Link of that cycle (signed out → account first; closed → Pricing)
   const goPro = (cycle: Cycle) => {
+    if (user && !consent) { setConsentErr(true); return }
     const r = startCheckout(cycle, user)
     if (r === 'redirect') return
     close(); navigate(r === 'auth' ? '/auth' : '/pricing')
@@ -46,10 +54,11 @@ export default function UpgradeModal() {
             <ul className="mt-4 space-y-1.5">
               {[1, 2, 3, 4, 5].map(i => <li key={i} className="flex items-start gap-2 text-[12px] text-white/80"><Check size={14} className="text-[#c9a227] mt-0.5 shrink-0" /><span>{withBold(t(`landing.proF${i}`))}</span></li>)}
             </ul>
-            <button onClick={() => goPro('yearly')} className="mt-5 w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
+            {user && <CheckoutConsent className="mt-4" checked={consent} onChange={v => { setConsent(v); if (v) setConsentErr(false) }} showError={consentErr} />}
+            <button onClick={() => goPro('yearly')} aria-disabled={!!user && !consent} className={`${user ? 'mt-3' : 'mt-5'} w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-95 ${user && !consent ? 'opacity-60' : ''}`} style={{ background: GOLD, color: '#0a0a0a' }}>
               {t('upg.payYearly', { price: money(PRICE.yearly), currency: PRICE.currency, save: yearlySave() })} <ArrowRight size={15} />
             </button>
-            <button onClick={() => goPro('monthly')} className="mt-2 w-full py-3 rounded-xl border border-[#c9a227]/50 text-[12px] font-black uppercase tracking-wide text-[#f0d060] hover:bg-[#c9a227]/10 active:scale-95 transition-all">
+            <button onClick={() => goPro('monthly')} aria-disabled={!!user && !consent} className={`mt-2 w-full py-3 rounded-xl border border-[#c9a227]/50 text-[12px] font-black uppercase tracking-wide text-[#f0d060] hover:bg-[#c9a227]/10 active:scale-95 transition-all ${user && !consent ? 'opacity-60' : ''}`}>
               {t('upg.payMonthly', { price: money(PRICE.monthly), currency: PRICE.currency })}
             </button>
             <button onClick={close} className="mt-2 w-full py-2 text-[11.5px] text-white/45 hover:text-white/75">{t(req.reason === 'quota' ? 'upg.laterQuota' : 'upg.later')}</button>

@@ -2012,5 +2012,258 @@
     "laterQuota": "Volver mañana",
     "payYearly": "Suscribirse · {{price}} {{currency}}/año (−{{save}} %)",
     "payMonthly": "o {{price}} {{currency}}/mes, sin permanencia"
+  },
+  "legal": {
+    "back": "← Volver",
+    "updated": "Última actualización: {{date}}",
+    "docsAria": "Documentos legales",
+    "nav": {
+      "mentions": "Aviso legal",
+      "cgv": "Condiciones de venta",
+      "privacy": "Privacidad",
+      "contact": "Contacto"
+    },
+    "mentions": {
+      "title": "Aviso legal",
+      "intro": "De conformidad con la ley francesa n.º 2004-575 de 21 de junio de 2004 sobre la confianza en la economía digital (LCEN), estos son los responsables de {{service}}.",
+      "s1": {
+        "t": "Editor",
+        "b": "{{service}} está editado por un editor de software independiente establecido en Francia:\n- Nombre / razón social: {{publisher}}\n- Dirección: {{address}}\n- SIRET (n.º de empresa francés): {{siret}}\n- IVA: {{vat}}\n- Correo electrónico: {{email}}"
+      },
+      "s2": {
+        "t": "Director de la publicación",
+        "b": "{{director}}"
+      },
+      "s3": {
+        "t": "Alojamiento",
+        "b": "El sitio y la aplicación están alojados por:\n- {{hostName}}, {{hostAddress}} — {{hostUrl}}\nLos datos de las cuentas (autenticación, historial, puntuaciones) los almacena {{storage}} (base de datos y autenticación). Los pagos los procesa {{payments}}."
+      },
+      "s4": {
+        "t": "Naturaleza del servicio",
+        "b": "{{service}} es un software de ENTRENAMIENTO de póker Texas Hold'em (bots, coach, ejercicios). No se apuesta ni se gana dinero real, no hay juegos de azar ni apuestas: las fichas no tienen ningún valor monetario y no se pueden comprar, intercambiar ni convertir."
+      },
+      "s5": {
+        "t": "Propiedad intelectual",
+        "b": "Todos los contenidos del sitio (textos, software, gráficos, logotipos, ejercicios, rangos y análisis) están protegidos por el derecho de propiedad intelectual. Queda prohibida cualquier reproducción o reutilización, total o parcial, sin la autorización escrita del editor."
+      },
+      "s6": {
+        "t": "Contacto",
+        "b": "Para cualquier pregunta: {{email}}. Las condiciones de suscripción figuran en las Condiciones de venta y el tratamiento de tus datos en la Política de privacidad."
+      }
+    },
+    "cgv": {
+      "title": "Condiciones generales de venta",
+      "intro": "Estas condiciones generales de venta regulan el uso del servicio {{service}} y la suscripción MEMBRE PRO entre el editor ({{publisher}}) y tú, el usuario.",
+      "s1": {
+        "t": "1. Objeto y aceptación",
+        "b": "Estas condiciones se aplican a cualquier uso del servicio y a cualquier suscripción. Antes de cada pago debes aceptarlas expresamente marcando la casilla prevista. La versión aplicable es la vigente el día de la suscripción."
+      },
+      "s2": {
+        "t": "2. Descripción del servicio",
+        "b": "{{service}} es un software de entrenamiento de póker Texas Hold'em accesible en línea (aplicación web / PWA): mesas contra bots, coach de equidad y estrategia, Hand Trainer, torneos simulados, historial y análisis.\nEs un servicio únicamente de FORMACIÓN: no se apuesta ni se gana dinero real, no hay juegos de azar ni apuestas. Las fichas no tienen valor monetario. El servicio no garantiza ningún resultado en partidas reales."
+      },
+      "s3": {
+        "t": "3. Cuenta",
+        "b": "El acceso requiere una cuenta creada con una dirección de correo válida. Eres responsable de la confidencialidad de tus credenciales y de la exactitud de la información facilitada. El servicio está destinado a personas mayores de edad."
+      },
+      "s4": {
+        "t": "4. Plan gratuito",
+        "b": "El plan gratuito da acceso al servicio con un límite de 8 manos al día (Hand Trainer y mesa en vivo juntos, se reinicia a medianoche, hora local), de las cuales 2 manos de prueba de los módulos Barrel Mastery y Marrakech. Algunas funciones (modo 🔥 PRO EXPLOIT, simulación, escenarios a medida, editor de rangos completo) están reservadas a los miembros PRO. El contenido del plan gratuito puede cambiar."
+      },
+      "s5": {
+        "t": "5. Suscripción MEMBRE PRO y precios",
+        "b": "La suscripción MEMBRE PRO da acceso ilimitado a todas las funciones del servicio durante toda su vigencia. Dos modalidades:\n- Mensual: 14,99 € al mes, impuestos incluidos\n- Anual: 89 € al año, impuestos incluidos\nLos precios se indican en euros, impuestos incluidos, y se muestran antes de validar cualquier pedido. El editor puede modificar sus precios; un cambio nunca se aplica a un periodo ya pagado y se te notifica antes de la renovación correspondiente."
+      },
+      "s6": {
+        "t": "6. Pago",
+        "b": "El pago se realiza con tarjeta (u otro medio ofrecido) a través de la plataforma segura {{payments}}. El editor nunca tiene acceso a los datos de tu tarjeta: los procesa exclusivamente Stripe. El pago es exigible al suscribirte y en cada renovación."
+      },
+      "s7": {
+        "t": "7. Duración y renovación automática",
+        "b": "La suscripción se contrata por un mes o un año según la modalidad elegida y se renueva automáticamente por un periodo idéntico, al precio vigente, mientras no la canceles. El importe se cobra al inicio de cada nuevo periodo."
+      },
+      "s8": {
+        "t": "8. Cancelación",
+        "b": "Puedes cancelar en cualquier momento, con un clic, desde tu perfil (botón de gestión de la suscripción, que abre el portal de cliente seguro de Stripe). La cancelación surte efecto al final del periodo en curso: conservas el acceso PRO hasta esa fecha y después la cuenta vuelve al plan gratuito. No se realiza ningún reembolso proporcional del periodo iniciado."
+      },
+      "s9": {
+        "t": "9. Derecho de desistimiento",
+        "b": "El Código de Consumo francés (art. L221-18) prevé en principio un plazo de desistimiento de 14 días. Sin embargo, la suscripción PRO da acceso a un contenido digital suministrado inmediatamente después del pago. De conformidad con el artículo L221-28 13° del Código de Consumo francés, al marcar, antes del pago, la casilla «Acepto las Condiciones de venta y solicito el acceso inmediato al servicio PRO; renuncio expresamente a mi derecho de desistimiento de 14 días», solicitas la ejecución inmediata del servicio y renuncias expresamente a tu derecho de desistimiento. Sin esta casilla marcada no se puede iniciar el pago. La confirmación de tu pedido se te envía por correo electrónico."
+      },
+      "s10": {
+        "t": "10. Reembolsos",
+        "b": "Un periodo iniciado no es reembolsable, salvo disposición legal imperativa o defecto del servicio imputable al editor. Ante cualquier problema de facturación, escribe a {{email}}: se estudia cada solicitud."
+      },
+      "s11": {
+        "t": "11. Disponibilidad y evolución",
+        "b": "El editor procura mantener el servicio disponible 24 h/24, pero no puede garantizar una disponibilidad sin interrupciones (mantenimiento, actualizaciones, incidencias de alojamiento). El servicio puede evolucionar (funciones añadidas, modificadas o retiradas) sin reducir sustancialmente lo que cubre una suscripción en curso."
+      },
+      "s12": {
+        "t": "12. Responsabilidad",
+        "b": "El servicio es una herramienta pedagógica: los consejos del coach, las equidades y los rangos son estimaciones con fines de entrenamiento. El editor no se hace responsable del uso que hagas de ellos, en particular en partidas con dinero real, ni de las pérdidas que pudieran derivarse. Si su responsabilidad se viera comprometida, se limita al importe pagado por el periodo en curso, salvo culpa grave o daños corporales."
+      },
+      "s13": {
+        "t": "13. Datos personales",
+        "b": "El tratamiento de tus datos se describe en la Política de privacidad. Puedes eliminar tu cuenta en cualquier momento desde tu perfil («Eliminar mi cuenta»)."
+      },
+      "s14": {
+        "t": "14. Modificación de las condiciones",
+        "b": "El editor puede modificar estas condiciones. Las nuevas condiciones se aplican a las nuevas suscripciones y, para una suscripción en curso, a partir de su siguiente renovación tras la notificación; sigues siendo libre de cancelar antes."
+      },
+      "s15": {
+        "t": "15. Ley aplicable y mediación",
+        "b": "Estas condiciones se rigen por la ley francesa. En caso de litigio, primero puedes escribir a {{email}} para buscar una solución amistosa. En su defecto, puedes acudir gratuitamente al mediador de consumo: {{mediator}} ({{mediatorUrl}}), así como a la plataforma europea de resolución de litigios en línea: {{odr}}. A falta de acuerdo, son competentes los tribunales franceses, sin perjuicio de las normas de protección del consumidor que te sean aplicables."
+      },
+      "s16": {
+        "t": "16. Contacto",
+        "b": "{{publisher}} — {{address}} — {{email}}"
+      }
+    },
+    "privacy": {
+      "title": "Política de privacidad",
+      "intro": "Esta política explica qué datos trata {{service}}, por qué, durante cuánto tiempo y cuáles son tus derechos, de conformidad con el Reglamento General de Protección de Datos (RGPD) y la ley francesa de protección de datos.",
+      "s1": {
+        "t": "1. Responsable del tratamiento",
+        "b": "{{publisher}}, editor de software independiente, {{address}}. Contacto para cualquier pregunta sobre tus datos: {{email}}."
+      },
+      "s2": {
+        "t": "2. Datos recogidos",
+        "b": "- Cuenta: dirección de correo, apodo / nombre visible y, si inicias sesión con un proveedor externo, el avatar que este comparte\n- Actividad de entrenamiento: historial de manos y sesiones, puntuaciones de rendimiento, ajustes (rangos personalizados, escenarios)\n- Contadores de uso diario (número de manos jugadas al día, para el plan gratuito)\n- Suscripción: estado, modalidad, fecha de fin de periodo e identificador de suscripción de Stripe\nLos datos de tu tarjeta NUNCA los recoge {{service}}: los introduces y los procesa únicamente Stripe."
+      },
+      "s3": {
+        "t": "3. Finalidades y bases legales",
+        "b": "- Prestar el servicio, tu cuenta y la sincronización de tu progreso entre dispositivos — ejecución del contrato\n- Aplicar los límites del plan gratuito — ejecución del contrato\n- Gestionar la suscripción, la facturación y la prevención del fraude — ejecución del contrato y obligación legal (contabilidad)\n- Responder a tus solicitudes de soporte — ejecución del contrato / interés legítimo\n- Medición de audiencia y seguimiento de errores técnicos — solo con tu consentimiento, que puedes retirar en cualquier momento"
+      },
+      "s4": {
+        "t": "4. Plazos de conservación",
+        "b": "Tus datos se conservan mientras exista tu cuenta. Se eliminan cuando eliminas tu cuenta. Excepción: los documentos contables y de facturación (en poder de Stripe y del editor) se conservan durante el plazo legal (10 años en Francia). En la nube, además, el historial está limitado (20 manos por sesión, 30 sesiones por jugador)."
+      },
+      "s5": {
+        "t": "5. Destinatarios y encargados del tratamiento",
+        "b": "Tus datos nunca se venden. Los tratan, por cuenta del editor:\n- {{storage}} — base de datos y autenticación\n- {{hostName}} — alojamiento del sitio y de las funciones de servidor\n- {{payments}} — pago y gestión de la suscripción\n- Herramientas de medición de audiencia y seguimiento de errores (p. ej. Sentry) — solo si das tu consentimiento\nAlgunos de estos proveedores pueden tratar datos fuera de la Unión Europea (en particular en Estados Unidos); estas transferencias están amparadas por las garantías previstas en el RGPD (cláusulas contractuales tipo de la Comisión Europea y/o Data Privacy Framework)."
+      },
+      "s6": {
+        "t": "6. Cookies y almacenamiento local",
+        "b": "{{service}} utiliza el almacenamiento local de tu navegador (localStorage) para funcionar: sesión iniciada, idioma, ajustes, progreso e historial sin conexión. Este almacenamiento es estrictamente necesario y no requiere consentimiento. Las herramientas de medición de audiencia o de seguimiento de errores solo se activan con tu acuerdo, que puedes retirar en cualquier momento. No se utiliza ninguna cookie publicitaria."
+      },
+      "s7": {
+        "t": "7. Seguridad",
+        "b": "Las comunicaciones están cifradas (HTTPS). El acceso a los datos requiere autenticación y cada jugador solo puede leer sus propios datos (reglas de acceso por fila en la base de datos). Los datos de pago permanecen en Stripe (certificado PCI-DSS)."
+      },
+      "s8": {
+        "t": "8. Tus derechos",
+        "b": "Dispones de los siguientes derechos:\n- Acceso a tus datos y rectificación\n- Supresión: botón «Eliminar mi cuenta» en tu perfil (inmediata y definitiva)\n- Portabilidad de tus datos\n- Oposición y limitación del tratamiento\n- Retirada de tu consentimiento en cualquier momento (medición de audiencia)\nPara ejercerlos, escribe a {{email}}. También puedes presentar una reclamación ante la CNIL (autoridad francesa de protección de datos): {{cnil}}."
+      },
+      "s9": {
+        "t": "9. Eliminación de la cuenta",
+        "b": "Desde tu perfil, «Eliminar mi cuenta» borra inmediatamente tu cuenta y todos los datos asociados (historial, puntuaciones, contadores, suscripción). Si hay una suscripción PRO en curso, primero se cancela en Stripe para que no se cobre nada más. Si compartes el dispositivo, ten en cuenta que los datos locales se borran del dispositivo usado para la eliminación."
+      },
+      "s10": {
+        "t": "10. Cambios",
+        "b": "Esta política puede cambiar; la fecha de la última actualización figura al principio de la página. En caso de un cambio importante, se te informará en la aplicación."
+      }
+    },
+    "contact": {
+      "title": "Contacto",
+      "intro": "¿Una pregunta sobre el servicio, tu suscripción o tus datos? Escríbenos, te responde una persona.",
+      "emailLabel": "Correo de soporte",
+      "write": "Escribir un correo",
+      "copy": "Copiar la dirección",
+      "copied": "Dirección copiada",
+      "delay": "Plazo de respuesta habitual: en menos de {{days}} días hábiles.",
+      "tips": "Para una pregunta sobre la suscripción, indica el correo de tu cuenta. Nunca nos envíes los datos de tu tarjeta.",
+      "subTitle": "Gestionar o cancelar tu suscripción",
+      "subBody": "Puedes cancelar con un clic desde tu perfil, sin necesidad de escribirnos.",
+      "delTitle": "Eliminar tu cuenta",
+      "delBody": "Puedes borrar tu cuenta y todos tus datos tú mismo, en cualquier momento, desde la «Zona de peligro» de tu perfil.",
+      "toProfile": "Ir a mi perfil"
+    },
+    "links": {
+      "mentions": "Aviso legal",
+      "cgv": "Condiciones",
+      "privacy": "Privacidad",
+      "contact": "Contacto"
+    },
+    "consent": {
+      "before": "Acepto las ",
+      "cgv": "Condiciones de venta",
+      "after": " y solicito el acceso inmediato al servicio PRO; renuncio expresamente a mi derecho de desistimiento de 14 días (art. L221-28 del Código de Consumo francés).",
+      "required": "Marca la casilla de arriba para continuar al pago."
+    },
+    "sub": {
+      "title": "Suscripción",
+      "pro": "MEMBRE PRO activo",
+      "proDesc": "Acceso ilimitado a todo el servicio. Puedes gestionar o cancelar tu suscripción en cualquier momento.",
+      "free": "Plan gratuito",
+      "freeDesc": "8 manos al día. Hazte PRO para desbloquearlo todo, sin límite.",
+      "upgrade": "Ver el plan PRO"
+    },
+    "del": {
+      "zone": "Zona de peligro",
+      "title": "Eliminar mi cuenta",
+      "desc": "Borra definitivamente tu cuenta y todos tus datos. Esta acción es irreversible.",
+      "cta": "Eliminar mi cuenta",
+      "modalTitle": "¿Eliminar definitivamente tu cuenta?",
+      "willDelete": "Se eliminarán inmediatamente:",
+      "item1": "tu cuenta y tu dirección de acceso",
+      "item2": "tu historial de manos y sesiones, tus puntuaciones de progreso",
+      "item3": "tus contadores de uso y tus ajustes guardados",
+      "item4": "los datos de YourPoker guardados en este dispositivo",
+      "proCancel": "Tu suscripción PRO se cancelará inmediatamente en Stripe: no habrá más cobros y el periodo en curso no se reembolsa.",
+      "word": "ELIMINAR",
+      "typePrompt": "Para confirmar, escribe {{word}} abajo:",
+      "confirm": "Eliminar definitivamente",
+      "cancel": "Cancelar",
+      "deleting": "Eliminando…",
+      "err": {
+        "unauthorized": "Tu sesión ha caducado. Vuelve a iniciar sesión e inténtalo de nuevo.",
+        "active_subscription": "Tu suscripción PRO sigue activa. Cancélala primero desde la gestión de la suscripción y vuelve a intentarlo.",
+        "stripe_cancel_failed": "No hemos podido cancelar tu suscripción en Stripe en este momento. No se ha eliminado nada: inténtalo de nuevo en unos minutos o contacta con soporte.",
+        "not_configured": "La eliminación de cuenta no está disponible en este momento. Contacta con soporte.",
+        "delete_failed": "La eliminación ha fallado. Inténtalo de nuevo o contacta con soporte si el problema persiste.",
+        "network": "No se puede conectar. Comprueba tu conexión a Internet e inténtalo de nuevo.",
+        "offline": "La eliminación de cuenta requiere el servicio en línea, no disponible en esta versión."
+      }
+    }
+  },
+  "billing": {
+    "memberLine": "Eres miembro PRO — ¡gracias por tu apoyo!",
+    "manage": "Gestionar o cancelar mi suscripción",
+    "opening": "Abriendo el portal…",
+    "cancelledUntil": "PRO hasta el {{date}} (cancelación programada)",
+    "renewsOn": "Próxima renovación el {{date}}",
+    "adminGrant": "Tu acceso PRO te fue regalado: no hay ninguna suscripción que gestionar.",
+    "err_no_subscription": "No hay ninguna suscripción de Stripe vinculada a tu cuenta (acceso PRO regalado o suscripción no encontrada). Contacta con soporte si lo necesitas.",
+    "err_not_configured": "La gestión de la suscripción aún no está disponible. Inténtalo más tarde o contacta con soporte.",
+    "err_unauthorized": "Tu sesión ha caducado: vuelve a iniciar sesión e inténtalo de nuevo.",
+    "err_stripe_error": "Stripe no respondió correctamente. Inténtalo de nuevo en un momento.",
+    "err_network": "No se puede conectar. Revisa tu red e inténtalo de nuevo."
+  },
+  "faq": {
+    "title": "Preguntas frecuentes",
+    "sub": "Todo lo que necesitas saber antes de tu primera mano.",
+    "q1": "¿Es dinero real? ¿Un casino?",
+    "a1": "No. YourPoker es 100 % entrenamiento de estrategia: sin depósito, sin apuestas, sin retiros. Las fichas son virtuales y no valen nada — entrenas tus decisiones, no tu cartera.",
+    "q2": "¿Puedo cancelar PRO cuando quiera?",
+    "a2": "Sí, en un clic desde tu perfil («Gestionar o cancelar mi suscripción»), sin permanencia. Tu acceso PRO sigue activo hasta el final del periodo ya pagado.",
+    "q3": "¿Funciona en iPhone y Android?",
+    "a3": "Sí, directamente en el navegador, sin nada que descargar. La app está optimizada para móvil en vertical y en horizontal, y puedes instalarla en tu pantalla de inicio: en iPhone (Safari) Compartir → «Añadir a pantalla de inicio»; en Android (Chrome) menú ⋮ → «Instalar aplicación».",
+    "q4": "Coach GTO o 🔥 PRO EXPLOIT: ¿qué diferencia hay?",
+    "a4": "El coach GTO te da la base equilibrada e inexplotable, sacada de las charts y la equidad. 🔥 PRO EXPLOIT lee en directo las tendencias de cada rival (STATION, NIT, REG, MANIAC) y se desvía del GTO para maximizar tus ganancias — cada desviación viene con su «porqué». PRO EXPLOIT está reservado a los miembros PRO.",
+    "q5": "¿Qué es gratis?",
+    "a5": "Gratis: 8 manos al día (Hand Trainer y mesa en vivo juntos, se reinician a medianoche), incluidas 2 manos de prueba de Barrel Mastery / Marrakech Turbo Sim, con el coach IA, Range Vision, Turbo Fast-Fold y Revive. Modo GTO y una chart de My Ranges personalizable. Sin tarjeta. En PRO: todo ilimitado, 🔥 PRO EXPLOIT y todas tus charts de My Ranges.",
+    "q6": "¿Hay que jugar bien ya? ¿Para qué nivel es?",
+    "a6": "No. Si empiezas, el coach te explica cada decisión con palabras sencillas (equidad, pot odds, rango rival). Si ya juegas con regularidad, los trainers y PRO EXPLOIT te hacen trabajar los spots donde más pierdes. Solo necesitas conocer las reglas del Texas Hold'em."
+  },
+  "consent": {
+    "title": "Cookies y medición de audiencia",
+    "text": "Nos gustaría medir cómo descubres YourPoker (PostHog, Meta Pixel) para mejorar la app. No se activa nada sin tu consentimiento y puedes cambiar de opinión en cualquier momento.",
+    "policy": "Política de privacidad",
+    "accept": "Aceptar",
+    "decline": "Rechazar",
+    "currentGranted": "Elección actual: aceptado",
+    "currentDenied": "Elección actual: rechazado",
+    "close": "Cerrar",
+    "manage": "Cookies"
   }
 }

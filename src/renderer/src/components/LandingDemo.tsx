@@ -9,6 +9,7 @@ import { boardAt, handGrade, optAmount, opponentsOf, playWith, sprOf, type MScen
 import { generateBalancedSpot, startBarrel, barrelOptions, judgeBarrel, villainRead, signatureSpot } from '../lib/barrelMastery'
 import { evLossOf } from '../lib/handDebrief'
 import { DEMO_HANDS, readDemo, saveDemo, type DemoHand } from '../lib/demoScore'
+import { track } from '../lib/analytics'
 import { applyAction, initRange, rangeView, HAND_KEYS, POS_BONUS, type ActCat, type RangeWeights } from '../lib/rangeEstimator'
 
 // The landing page's FULL-SCREEN demo (no account): 3 complete Barrel Mastery hands (flop → river)
@@ -122,6 +123,11 @@ export default function LandingDemo({ onClose, onSignup }: { onClose: () => void
     return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey) }
   }, [onClose])
 
+  // funnel: the demo opened on a hand to play (a returning visitor straight to the report doesn't count)
+  useEffect(() => {
+    if (readDemo().length < DEMO_HANDS) track('demo_started', { hand: readDemo().length + 1 })
+  }, [])
+
   const opts = st.over ? [] : barrelOptions(scn, st)
   const choose = (o: MOpt) => {
     if (st.over || pending) return
@@ -131,6 +137,7 @@ export default function LandingDemo({ onClose, onSignup }: { onClose: () => void
     if (next.over) {
       const r = [...results, { score: handGrade(next).score, loss: next.steps.reduce((s, x) => s + evLossOf(x), 0), net: next.over.net }].slice(0, DEMO_HANDS)
       setResults(r); saveDemo(r)
+      if (r.length >= DEMO_HANDS) track('demo_completed', { score: Math.round(r.reduce((s, x) => s + x.score, 0) / r.length) })
     }
   }
   const nextHand = () => {

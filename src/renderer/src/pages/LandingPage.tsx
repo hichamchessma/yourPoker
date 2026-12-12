@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +7,9 @@ import PricingCards, { type Cycle } from '../components/PricingCards'
 import { useAuthStore } from '../store/authStore'
 import { startCheckout } from '../lib/entitlements'
 import LanguageSwitcher from '../components/LanguageSwitcher'
+import LandingFaq from '../components/LandingFaq'
+import LegalLinks from '../components/LegalLinks'
+import { track } from '../lib/analytics'
 
 // The full-screen demo runs the real coach engine → its own chunk, fetched on the first hover / tap.
 const loadDemo = () => import('../components/LandingDemo')
@@ -129,6 +132,7 @@ function DemoPreview({ onOpen }: { onOpen: () => void }) {
 }
 
 export default function LandingPage() {
+  useEffect(() => { track('landing_view') }, [])
   const navigate = useNavigate()
   const { t } = useTranslation()
   const cta = () => navigate('/auth')
@@ -262,6 +266,9 @@ export default function LandingPage() {
         <PricingCards onFree={signup} onPro={goPro} />
       </section>
 
+      {/* FAQ */}
+      <LandingFaq />
+
       {/* FINAL CTA */}
       <section className="relative z-10 max-w-3xl mx-auto px-4 md:px-6 pb-12 text-center">
         <div className="rounded-3xl border border-[#c9a227]/30 p-7" style={{ background: 'radial-gradient(80% 120% at 50% 0%, rgba(201,162,39,0.14), transparent)' }}>
@@ -279,7 +286,8 @@ export default function LandingPage() {
         <p className="flex items-center justify-center gap-2 text-[11px] text-white/35">
           <ShieldCheck size={13} /> {t('landing.footerDisclaimer')}
         </p>
-        <p className="text-[10px] text-white/25 mt-3">© {new Date().getFullYear()} YourPoker · CGU · Confidentialité · Contact</p>
+        <p className="text-[10px] text-white/25 mt-3">© {new Date().getFullYear()} YourPoker</p>
+        <LegalLinks className="mt-1.5 text-[10.5px] text-white/35" />
       </footer>
 
       {/* the 3-hand demo, full screen */}

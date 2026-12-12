@@ -13,6 +13,26 @@ import { pullSessionsFromCloud } from './lib/historyStore'
 import { pullPerfsFromCloud } from './lib/perfStore'
 import { useUsage } from './store/usageStore'
 import { useEntitlements } from './lib/entitlements'
+import { initMonitoring } from './lib/monitoring'
+import { initAnalytics, track } from './lib/analytics'
+import CookieConsent from './components/CookieConsent'
+
+// Error monitoring + analytics first: both are no-ops without their env vars, both load their
+// scripts asynchronously (nothing added to the main bundle, nothing blocks the first paint).
+initMonitoring()
+initAnalytics()
+
+/** Google (OAuth) sign-up: the only sign-up AuthPage can't see. A brand-new account comes back
+ *  from the provider with created_at ≈ now; tracked once per browser, no id / e-mail sent. */
+function trackOAuthSignup(user: { created_at?: string; app_metadata?: { provider?: string } } | undefined): void {
+  try {
+    if (!user?.created_at || (user.app_metadata?.provider ?? 'email') === 'email') return
+    if (Date.now() - new Date(user.created_at).getTime() > 10 * 60_000) return
+    if (localStorage.getItem('yourpoker_signup_tracked') === '1') return
+    localStorage.setItem('yourpoker_signup_tracked', '1')
+    track('signup_completed', { method: user.app_metadata?.provider ?? 'oauth' })
+  } catch { /* never block the sign-in */ }
+}
 // Clean URLs on the WEB (/welcome, not /#/welcome): shareable, canonical-able and
 // prerender-able later — vercel.json already rewrites every non-/api path to
 // index.html. Electron loads from file:// where only the hash router works.
@@ -72,10 +92,12 @@ if (isWeb) {
           const { data, error } = await supabase.auth.exchangeCodeForSession(code)
           if (error) throw error
           if (data.session) useAuthStore.getState().setSession(data.session)
+          trackOAuthSignup(data.session?.user)
         } else if (access_token && refresh_token) {
           const { data, error } = await supabase.auth.setSession({ access_token, refresh_token })
           if (error) throw error
           if (data.session) useAuthStore.getState().setSession(data.session)
+          trackOAuthSignup(data.session?.user)
         }
         // Strip callback params so a refresh doesn't re-trigger, and hand a clean hash
         // route to the router.
@@ -130,6 +152,7 @@ void i18nReady.then(() => {
     <React.StrictMode>
       <Router>
         <App />
+        <CookieConsent />
       </Router>
     </React.StrictMode>
   )

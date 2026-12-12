@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { useEntitlements } from '../lib/entitlements'
 import { useUpgrade } from './upgradeStore'
+import { track } from '../lib/analytics'
 import { canStartHand, consumeHand, liveHandUse, dayKey, mergeUsage, usageOn, type DayUsage, type TrainerModule } from '../lib/freemium'
 
 const LS_KEY = 'yourpoker_daily_usage'
@@ -19,6 +20,15 @@ function load(): Saved {
   return { usage: usageOn(null, dayKey()), days: [] }
 }
 function save(s: Saved) { try { localStorage.setItem(LS_KEY, JSON.stringify(s)) } catch { /* private mode */ } }
+
+// funnel event when the free quota stops a hand — once per day × module × reason (not on every click)
+const limitSeen = new Set<string>()
+function trackLimit(mod: TrainerModule, reason: string, day: string) {
+  const k = `${day}|${mod}|${reason}`
+  if (limitSeen.has(k)) return
+  limitSeen.add(k)
+  track('daily_limit_reached', { module: mod, reason })
+}
 
 async function currentUserId(): Promise<string | null> {
   if (!isSupabaseConfigured) return null
@@ -53,7 +63,7 @@ export const useUsage = create<UsageState>((set, get) => {
     const isPro = useEntitlements.getState().isPro
     const u = get().today()
     const block = canStartHand(isPro, mod, u)
-    if (block) { useUpgrade.getState().open({ reason: block }); return false }
+    if (block) { trackLimit(mod, block, u.day); useUpgrade.getState().open({ reason: block }); return false }
     commit(consumeHand(u, mod))
     return true
   },
@@ -61,7 +71,7 @@ export const useUsage = create<UsageState>((set, get) => {
     const isPro = useEntitlements.getState().isPro
     const u = get().today()
     const { block, next } = liveHandUse(isPro, u, registered)
-    if (block) { useUpgrade.getState().open({ reason: block }); return false }
+    if (block) { trackLimit('live', block, u.day); useUpgrade.getState().open({ reason: block }); return false }
     if (next !== u) commit(next)
     return true
   },

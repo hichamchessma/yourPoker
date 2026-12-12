@@ -42,7 +42,7 @@ export default defineConfig({
         // The "Angry Coach" images are large (~3.6 MB) and only needed when the alarm
         // fires → keep them OUT of the install precache; the browser fetches + caches
         // them on demand. Everything else (cards, fonts, bundles) stays offline-ready.
-        globIgnores: ['**/assets/cards/enervement*.png'],
+        globIgnores: ['**/assets/cards/enervement*.png', '**/og-image*.png'],   // share previews: crawlers only, never precached
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024
       }
     })

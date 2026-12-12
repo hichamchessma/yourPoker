@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { create } from 'zustand'
 import { supabase } from './supabase'
+import { track } from './analytics'
 
 // v2: the old beta key (set by the free-unlock button) is ignored on purpose
 const LS_PRO = 'yourpoker_pro_v2'
@@ -76,6 +77,7 @@ export function startCheckout(cycle: 'monthly' | 'yearly', user: { id: string; e
   if (!user) return 'auth'
   const url = checkoutUrl(cycle, user.email ?? undefined, user.id)
   if (!url) return 'off'
+  track('checkout_started', { cycle })
   window.location.href = url
   return 'redirect'
 }

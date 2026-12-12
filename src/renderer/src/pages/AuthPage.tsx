@@ -11,6 +11,8 @@ import { useAuthStore } from '../store/authStore'
 import type { Session } from '@supabase/supabase-js'
 import { demoSummary } from '../lib/demoScore'
 import { authErrorOf, isExistingAccount } from '../lib/authErrors'
+import LegalLinks from '../components/LegalLinks'
+import { track } from '../lib/analytics'
 
 function PokerChip({ id, color = 'gold', size = 120 }: { id: string; color?: 'gold' | 'teal'; size?: number }) {
   const g = color === 'gold'
@@ -219,6 +221,7 @@ export default function AuthPage(): JSX.Element {
       if (signErr) throw signErr
       // an existing address answers "OK" with no identity (anti-enumeration) — and sends nothing
       if (isExistingAccount(data.user)) { setError(t('auth.errExists')); return }
+      track('signup_completed', { method: 'email', verify: !data.session })   // no e-mail / id, ever
       if (data.session) enterApp(data.session)          // confirmation off → in the app right away
       else toVerify(email)                              // confirmation on → "check your inbox"
     } catch (err: unknown) {
@@ -671,6 +674,7 @@ export default function AuthPage(): JSX.Element {
                 )}
               </p>}
             </div>
+            <LegalLinks className="mt-4 text-[10.5px] text-white/35" />
           </motion.div>
           </div>
         </div>

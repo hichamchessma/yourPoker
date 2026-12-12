@@ -2012,5 +2012,258 @@
     "laterQuota": "Come back tomorrow",
     "payYearly": "Subscribe · {{price}} {{currency}}/year (−{{save}}%)",
     "payMonthly": "or {{price}} {{currency}}/month, cancel anytime"
+  },
+  "legal": {
+    "back": "← Back",
+    "updated": "Last updated: {{date}}",
+    "docsAria": "Legal documents",
+    "nav": {
+      "mentions": "Legal notice",
+      "cgv": "Terms of sale",
+      "privacy": "Privacy",
+      "contact": "Contact"
+    },
+    "mentions": {
+      "title": "Legal notice",
+      "intro": "In accordance with French law no. 2004-575 of 21 June 2004 on confidence in the digital economy (LCEN), here is who is behind {{service}}.",
+      "s1": {
+        "t": "Publisher",
+        "b": "{{service}} is published by an independent software publisher based in France:\n- Name / company name: {{publisher}}\n- Address: {{address}}\n- SIRET (French company number): {{siret}}\n- VAT: {{vat}}\n- Email: {{email}}"
+      },
+      "s2": {
+        "t": "Director of publication",
+        "b": "{{director}}"
+      },
+      "s3": {
+        "t": "Hosting",
+        "b": "The website and the app are hosted by:\n- {{hostName}}, {{hostAddress}} — {{hostUrl}}\nAccount data (authentication, history, scores) is stored by {{storage}} (database and authentication). Payments are processed by {{payments}}."
+      },
+      "s4": {
+        "t": "Nature of the service",
+        "b": "{{service}} is a TRAINING software for Texas Hold'em poker (bots, coach, drills). No real money is wagered or won, no gambling and no betting: the chips used have no monetary value and cannot be bought, exchanged or converted."
+      },
+      "s5": {
+        "t": "Intellectual property",
+        "b": "All content on the site (texts, software, graphics, logos, drills, ranges and analyses) is protected by intellectual property law. Any full or partial reproduction or reuse without the publisher's written permission is prohibited."
+      },
+      "s6": {
+        "t": "Contact",
+        "b": "For any question: {{email}}. Subscription terms are set out in the Terms of sale and the processing of your data in the Privacy policy."
+      }
+    },
+    "cgv": {
+      "title": "Terms of sale",
+      "intro": "These terms of sale govern the use of the {{service}} service and the MEMBRE PRO subscription between the publisher ({{publisher}}) and you, the user.",
+      "s1": {
+        "t": "1. Purpose and acceptance",
+        "b": "These terms apply to any use of the service and any subscription. Before every payment you must expressly accept them by ticking the dedicated checkbox. The applicable version is the one in force on the day you subscribe."
+      },
+      "s2": {
+        "t": "2. Description of the service",
+        "b": "{{service}} is an online Texas Hold'em poker training software (web app / PWA): tables against bots, equity and strategy coach, Hand Trainer, simulated tournaments, history and analyses.\nIt is a TRAINING service only: no real money is wagered or won, no gambling, no betting. Chips have no monetary value. The service does not guarantee any result in real games."
+      },
+      "s3": {
+        "t": "3. Account",
+        "b": "Access requires an account created with a valid email address. You are responsible for keeping your credentials confidential and for the accuracy of the information you provide. The service is intended for adults."
+      },
+      "s4": {
+        "t": "4. Free plan",
+        "b": "The free plan gives access to the service up to 8 hands per day (Hand Trainer and live table combined, reset at midnight local time), including 2 trial hands of the Barrel Mastery and Marrakech modules. Some features (🔥 PRO EXPLOIT mode, simulation, custom scenarios, full range editor) are reserved for PRO members. The content of the free plan may change."
+      },
+      "s5": {
+        "t": "5. MEMBRE PRO subscription and prices",
+        "b": "The MEMBRE PRO subscription gives unlimited access to every feature of the service for its whole duration. Two plans:\n- Monthly: €14.99 per month, all taxes included\n- Yearly: €89 per year, all taxes included\nPrices are in euros, all taxes included, and shown before any order is confirmed. The publisher may change its prices; a change never applies to a period already paid and is notified to you before the renewal concerned."
+      },
+      "s6": {
+        "t": "6. Payment",
+        "b": "Payment is made by card (or another method offered) through the secure platform {{payments}}. The publisher never has access to your card details: they are processed exclusively by Stripe. Payment is due when you subscribe and at each renewal."
+      },
+      "s7": {
+        "t": "7. Term and automatic renewal",
+        "b": "The subscription runs for one month or one year depending on the plan chosen, and renews automatically for the same period, at the price then in force, until you cancel it. The amount is charged at the start of each new period."
+      },
+      "s8": {
+        "t": "8. Cancellation",
+        "b": "You can cancel at any time, in one click, from your profile (the subscription management button, which opens Stripe's secure customer portal). Cancellation takes effect at the end of the current period: you keep PRO access until that date, then the account returns to the free plan. No pro-rata refund is made for the period already started."
+      },
+      "s9": {
+        "t": "9. Right of withdrawal",
+        "b": "The French Consumer Code (art. L221-18) normally provides a 14-day withdrawal period. However, the PRO subscription gives access to digital content supplied immediately after payment. In accordance with article L221-28 13° of the French Consumer Code, by ticking, before payment, the box \"I accept the Terms of sale and request immediate access to the PRO service; I expressly waive my 14-day right of withdrawal\", you request immediate performance of the service and expressly waive your right of withdrawal. Without this box ticked, payment cannot be started. Confirmation of your order is sent to you by email."
+      },
+      "s10": {
+        "t": "10. Refunds",
+        "b": "A period that has started is not refundable, unless mandatory legal provisions apply or the service is defective through the publisher's fault. For any billing issue, write to {{email}}: every request is reviewed."
+      },
+      "s11": {
+        "t": "11. Availability and changes",
+        "b": "The publisher strives to keep the service available 24/7 but cannot guarantee uninterrupted availability (maintenance, updates, hosting incidents). The service may evolve (features added, changed or removed) without substantially reducing what an ongoing subscription covers."
+      },
+      "s12": {
+        "t": "12. Liability",
+        "b": "The service is an educational tool: coach advice, equities and ranges are estimates meant for training. The publisher cannot be held liable for how you use them, in particular in real-money games, nor for any resulting losses. If its liability were engaged, it is limited to the amount paid for the current period, except in case of gross negligence or personal injury."
+      },
+      "s13": {
+        "t": "13. Personal data",
+        "b": "The processing of your data is described in the Privacy policy. You can delete your account at any time from your profile (\"Delete my account\")."
+      },
+      "s14": {
+        "t": "14. Changes to these terms",
+        "b": "The publisher may change these terms. New terms apply to new subscriptions and, for an ongoing subscription, from its next renewal after notice; you remain free to cancel before then."
+      },
+      "s15": {
+        "t": "15. Governing law and mediation",
+        "b": "These terms are governed by French law. In case of dispute, you can first write to {{email}} to seek an amicable solution. Failing that, you can refer the matter free of charge to the consumer mediator: {{mediator}} ({{mediatorUrl}}), and to the European online dispute resolution platform: {{odr}}. Failing agreement, the French courts have jurisdiction, subject to the consumer protection rules that apply to you."
+      },
+      "s16": {
+        "t": "16. Contact",
+        "b": "{{publisher}} — {{address}} — {{email}}"
+      }
+    },
+    "privacy": {
+      "title": "Privacy policy",
+      "intro": "This policy explains what data {{service}} processes, why, for how long and what your rights are, in accordance with the General Data Protection Regulation (GDPR) and the French Data Protection Act.",
+      "s1": {
+        "t": "1. Data controller",
+        "b": "{{publisher}}, independent software publisher, {{address}}. Contact for any question about your data: {{email}}."
+      },
+      "s2": {
+        "t": "2. Data collected",
+        "b": "- Account: email address, nickname / display name and, if you sign in with a third-party provider, the avatar it shares\n- Training activity: hand and session history, performance scores, settings (custom ranges, scenarios)\n- Daily usage counters (number of hands played per day, for the free plan)\n- Subscription: status, plan, period end date and Stripe subscription ID\nYour card details are NEVER collected by {{service}}: they are entered and processed by Stripe only."
+      },
+      "s3": {
+        "t": "3. Purposes and legal bases",
+        "b": "- Providing the service, your account and syncing your progress across devices — performance of the contract\n- Enforcing the free plan limits — performance of the contract\n- Managing the subscription, billing and fraud prevention — performance of the contract and legal obligation (accounting)\n- Answering your support requests — performance of the contract / legitimate interest\n- Audience measurement and technical error tracking — only with your consent, which you can withdraw at any time"
+      },
+      "s4": {
+        "t": "4. Retention",
+        "b": "Your data is kept for as long as your account exists. It is deleted when you delete your account. Exception: accounting and billing records (held by Stripe and the publisher) are kept for the legally required period (10 years in France). In the cloud, history is also capped (20 hands per session, 30 sessions per player)."
+      },
+      "s5": {
+        "t": "5. Recipients and processors",
+        "b": "Your data is never sold. It is processed on the publisher's behalf by:\n- {{storage}} — database and authentication\n- {{hostName}} — hosting of the site and server functions\n- {{payments}} — payment and subscription management\n- Audience measurement and error tracking tools (e.g. Sentry) — only if you consent\nSome of these providers may process data outside the European Union (notably in the United States); such transfers are covered by the safeguards provided by the GDPR (European Commission standard contractual clauses and/or the Data Privacy Framework)."
+      },
+      "s6": {
+        "t": "6. Cookies and local storage",
+        "b": "{{service}} uses your browser's local storage (localStorage) to work: sign-in session, language, settings, offline progress and history. This storage is strictly necessary and does not require consent. Audience measurement or error tracking tools are only enabled after you agree, and you can withdraw that consent at any time. No advertising cookies are used."
+      },
+      "s7": {
+        "t": "7. Security",
+        "b": "Traffic is encrypted (HTTPS). Access to data requires authentication, and each player can only read their own data (row-level access rules in the database). Payment data stays with Stripe (PCI-DSS certified)."
+      },
+      "s8": {
+        "t": "8. Your rights",
+        "b": "You have the following rights:\n- Access to your data and rectification\n- Erasure: the \"Delete my account\" button in your profile (immediate and permanent)\n- Data portability\n- Objection and restriction of processing\n- Withdrawal of your consent at any time (audience measurement)\nTo exercise them, write to {{email}}. You can also lodge a complaint with the CNIL (French data protection authority): {{cnil}}."
+      },
+      "s9": {
+        "t": "9. Deleting your account",
+        "b": "From your profile, \"Delete my account\" immediately erases your account and all associated data (history, scores, counters, subscription). If a PRO subscription is running, it is first cancelled on Stripe so nothing more is charged. If you share the device, note that the local data is erased from the device used for the deletion."
+      },
+      "s10": {
+        "t": "10. Changes",
+        "b": "This policy may change; the date of the last update is shown at the top of the page. In case of a significant change, you will be informed in the app."
+      }
+    },
+    "contact": {
+      "title": "Contact",
+      "intro": "A question about the service, your subscription or your data? Write to us, a human will answer.",
+      "emailLabel": "Support email",
+      "write": "Write an email",
+      "copy": "Copy address",
+      "copied": "Address copied",
+      "delay": "Usual response time: within {{days}} business days.",
+      "tips": "For a subscription question, include your account's email address. Never send us your card details.",
+      "subTitle": "Manage or cancel your subscription",
+      "subBody": "You can cancel in one click from your profile, no need to write to us.",
+      "delTitle": "Delete your account",
+      "delBody": "You can erase your account and all your data yourself, at any time, from the \"Danger zone\" of your profile.",
+      "toProfile": "Go to my profile"
+    },
+    "links": {
+      "mentions": "Legal notice",
+      "cgv": "Terms",
+      "privacy": "Privacy",
+      "contact": "Contact"
+    },
+    "consent": {
+      "before": "I accept the ",
+      "cgv": "Terms of sale",
+      "after": " and request immediate access to the PRO service; I expressly waive my 14-day right of withdrawal (art. L221-28 of the French Consumer Code).",
+      "required": "Tick the box above to continue to payment."
+    },
+    "sub": {
+      "title": "Subscription",
+      "pro": "MEMBRE PRO active",
+      "proDesc": "Unlimited access to the whole service. You can manage or cancel your subscription at any time.",
+      "free": "Free plan",
+      "freeDesc": "8 hands per day. Go PRO to unlock everything, with no limit.",
+      "upgrade": "See the PRO plan"
+    },
+    "del": {
+      "zone": "Danger zone",
+      "title": "Delete my account",
+      "desc": "Permanently erases your account and all your data. This cannot be undone.",
+      "cta": "Delete my account",
+      "modalTitle": "Permanently delete your account?",
+      "willDelete": "The following will be deleted immediately:",
+      "item1": "your account and sign-in address",
+      "item2": "your hand and session history, your progress scores",
+      "item3": "your usage counters and saved settings",
+      "item4": "the YourPoker data stored on this device",
+      "proCancel": "Your PRO subscription will be cancelled immediately on Stripe: no further charges, and the current period is not refunded.",
+      "word": "DELETE",
+      "typePrompt": "To confirm, type {{word}} below:",
+      "confirm": "Delete permanently",
+      "cancel": "Cancel",
+      "deleting": "Deleting…",
+      "err": {
+        "unauthorized": "Your session has expired. Sign in again and retry.",
+        "active_subscription": "Your PRO subscription is still active. Cancel it first from subscription management, then retry.",
+        "stripe_cancel_failed": "We couldn't cancel your subscription on Stripe right now. Nothing was deleted: retry in a few minutes or contact support.",
+        "not_configured": "Account deletion is not available right now. Please contact support.",
+        "delete_failed": "Deletion failed. Retry, or contact support if the problem persists.",
+        "network": "Can't connect. Check your Internet connection and retry.",
+        "offline": "Account deletion requires the online service, which isn't available in this version."
+      }
+    }
+  },
+  "billing": {
+    "memberLine": "You're a PRO member — thanks for your support!",
+    "manage": "Manage or cancel my subscription",
+    "opening": "Opening the portal…",
+    "cancelledUntil": "PRO until {{date}} (cancellation scheduled)",
+    "renewsOn": "Next renewal on {{date}}",
+    "adminGrant": "Your PRO access was granted to you: there is no subscription to manage.",
+    "err_no_subscription": "No Stripe subscription is linked to your account (granted PRO access or subscription not found). Contact support if needed.",
+    "err_not_configured": "Subscription management isn't available yet. Try again later or contact support.",
+    "err_unauthorized": "Your session has expired: sign in again and retry.",
+    "err_stripe_error": "Stripe didn't respond properly. Please try again in a moment.",
+    "err_network": "Can't connect. Check your network and try again."
+  },
+  "faq": {
+    "title": "Frequently asked questions",
+    "sub": "Everything you need to know before your first hand.",
+    "q1": "Is it real money? A casino?",
+    "a1": "No. YourPoker is 100% strategy training: no deposit, no bets, no cash-out. Chips are virtual and worth nothing — you train your decisions, not your wallet.",
+    "q2": "Can I cancel PRO anytime?",
+    "a2": "Yes, in one click from your profile (\"Manage or cancel my subscription\"), no commitment. Your PRO access stays active until the end of the period you've already paid for.",
+    "q3": "Does it work on iPhone and Android?",
+    "a3": "Yes, right in your browser, nothing to download. The app is optimised for mobile in both portrait and landscape, and you can install it on your home screen: on iPhone (Safari) Share → \"Add to Home Screen\"; on Android (Chrome) menu ⋮ → \"Install app\".",
+    "q4": "GTO coach vs 🔥 PRO EXPLOIT: what's the difference?",
+    "a4": "The GTO coach gives you the balanced, unexploitable baseline from charts and equity. 🔥 PRO EXPLOIT reads each opponent's tendencies live (STATION, NIT, REG, MANIAC) and deviates from GTO to maximise your profit — every deviation comes with its \"why\". PRO EXPLOIT is a PRO feature.",
+    "q5": "What's free?",
+    "a5": "Free: 8 hands a day (Hand Trainer and live table combined, reset at midnight), including 2 trial hands of Barrel Mastery / Marrakech Turbo Sim, with the AI coach, Range Vision, Turbo Fast-Fold and Revive. GTO mode and one customisable My Ranges chart. No credit card. PRO: everything unlimited, 🔥 PRO EXPLOIT and all your My Ranges charts.",
+    "q6": "Do I need to be a good player? What level is it for?",
+    "a6": "No. If you're a beginner, the coach explains every decision in plain words (equity, pot odds, opponent's range). If you already play regularly, the trainers and PRO EXPLOIT drill the spots where you lose the most. You just need to know the rules of Texas Hold'em."
+  },
+  "consent": {
+    "title": "Cookies & analytics",
+    "text": "We'd like to measure how you discover YourPoker (PostHog, Meta Pixel) to improve the app. Nothing is turned on without your consent, and you can change your mind at any time.",
+    "policy": "Privacy policy",
+    "accept": "Accept",
+    "decline": "Decline",
+    "currentGranted": "Current choice: accepted",
+    "currentDenied": "Current choice: declined",
+    "close": "Close",
+    "manage": "Cookies"
   }
 }

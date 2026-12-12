@@ -21,6 +21,9 @@ import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src
 import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
 import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
+import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_account'
+import { bearerOf as portalBearerOf, portalEligibility, portalReturnUrl, customerOf, DEFAULT_APP_URL } from '../api/_portal'
+import { providersFor, configuredProviders, needsConsentBanner, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps, QUEUE_CAP, type Queued } from '../src/renderer/src/lib/analyticsCore'
 import { canStartHand, consumeHand, liveHandUse, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
 import locEn from '../src/renderer/src/i18n/locales/en.json'
@@ -1328,6 +1331,81 @@ console.log('AA. Freemium (gratuit vs PRO):')
     'inscription : erreurs Supabase (mdp court, e-mail invalide / déjà pris, quota par adresse / quota global d’e-mails, identifiants, non confirmé, réseau, 5xx) → message traduit FR/EN/ES, délai du quota lu')
   t(isExistingAccount({ identities: [] }) && !isExistingAccount({ identities: [{ id: 'x' }] }) && !isExistingAccount(null) && !isExistingAccount({}),
     'inscription : un signUp sans identité (adresse déjà inscrite, réponse anti-énumération) est reconnu comme « e-mail déjà utilisé »')
+  // Account deletion (api/_account.ts)
+  {
+    t(bearerOf('Bearer abc.def') === 'abc.def' && bearerOf('bearer xyz') === 'xyz' && bearerOf('') === null && bearerOf(undefined) === null && bearerOf('Basic abc') === null,
+      'suppression de compte : jeton lu sur « Authorization: Bearer … » uniquement')
+    const p1 = deletionPlan(null, true), p2 = deletionPlan({ status: 'active', ls_subscription_id: null }, false)
+    const p3 = deletionPlan({ status: 'expired', ls_subscription_id: 'sub_1' }, false)
+    t(p1.ok && p1.cancelStripe === null && p2.ok && p2.cancelStripe === null && p3.ok && p3.cancelStripe === null,
+      'suppression : pas d’abonnement / grant admin / abonnement expiré → rien à annuler')
+    const p4 = deletionPlan({ status: 'active', ls_subscription_id: 'sub_A' }, true), p5 = deletionPlan({ status: 'cancelled', ls_subscription_id: 'sub_C' }, true)
+    t(p4.ok && p4.cancelStripe === 'sub_A' && p5.ok && p5.cancelStripe === 'sub_C',
+      'suppression : abonnement actif ou résilié en fin de période → annulé IMMÉDIATEMENT sur Stripe avant l’effacement')
+    const p6 = deletionPlan({ status: 'active', ls_subscription_id: 'sub_A' }, false), p7 = deletionPlan({ status: 'cancelled', ls_subscription_id: 'sub_C' }, false)
+    t(!p6.ok && p6.error === 'active_subscription' && p7.ok && p7.cancelStripe === null,
+      'suppression sans clé Stripe : un abonnement actif (qui se renouvellerait) est refusé, un résilié passe')
+    t(stripeCancelOk(200) && stripeCancelOk(404) && !stripeCancelOk(400) && !stripeCancelOk(500),
+      'annulation Stripe : 2xx ou 404 (déjà supprimé) = OK, sinon on n’efface pas le compte')
+    t(['sessions', 'perf_scores', 'daily_usage', 'subscriptions'].every(x => (USER_TABLES as readonly string[]).includes(x)),
+      'suppression : les 4 tables utilisateur sont vidées explicitement')
+  }
+  // Customer portal (api/_portal.ts): auth header, eligibility, return URL
+  t(portalBearerOf('Bearer abc.def') === 'abc.def' && portalBearerOf('bearer  xyz ') === 'xyz' && portalBearerOf('') === null &&
+    portalBearerOf(undefined) === null && portalBearerOf('Basic abc') === null && portalBearerOf('Bearer') === null && portalBearerOf('Bearer a b') === null,
+    'portail Stripe : jeton Bearer extrait ; en-tête absent, vide, Basic ou malformé → null (401)')
+  const pe = (row: any) => portalEligibility(row)
+  const okSub = pe({ plan: 'monthly', ls_subscription_id: 'sub_1Abc' })
+  t(okSub.ok && okSub.subscriptionId === 'sub_1Abc' && pe({ plan: 'yearly', ls_subscription_id: ' sub_9 ' }).ok &&
+    !pe(null).ok && !pe(undefined).ok && !pe({ plan: 'admin', ls_subscription_id: 'sub_1Abc' }).ok &&
+    !pe({ plan: 'monthly', ls_subscription_id: null }).ok && !pe({ plan: 'monthly', ls_subscription_id: '' }).ok &&
+    !pe({ plan: 'monthly', ls_subscription_id: 'sub_1/../customers' }).ok && !pe({ plan: 'monthly', ls_subscription_id: 'cus_1' }).ok,
+    'portail Stripe : un sub_… payé ouvre le portail ; pas de ligne, grant admin, id vide / invalide → no_subscription (404)')
+  t(portalReturnUrl('https://your-poker.app/', 'https://evil.example') === 'https://your-poker.app/profile' &&
+    portalReturnUrl(undefined, 'https://preview-x.vercel.app') === 'https://preview-x.vercel.app/profile' &&
+    portalReturnUrl('', 'http://evil.example') === DEFAULT_APP_URL + '/profile' &&
+    portalReturnUrl(undefined, 'javascript:alert(1)') === DEFAULT_APP_URL + '/profile' &&
+    portalReturnUrl(undefined, undefined) === DEFAULT_APP_URL + '/profile' &&
+    portalReturnUrl(undefined, 'http://localhost:5173') === 'http://localhost:5173/profile' &&
+    portalReturnUrl('not a url', 'https://a.vercel.app/x?y=1') === 'https://a.vercel.app/profile',
+    'portail Stripe : retour = APP_URL, sinon l’Origin https (ou localhost), sinon la prod — toujours /profile, jamais de chemin venu de la requête')
+  t(customerOf({ customer: 'cus_ABC1' }) === 'cus_ABC1' && customerOf({ customer: { id: 'cus_X9' } }) === 'cus_X9' &&
+    customerOf({}) === null && customerOf({ customer: 'sub_1' }) === null && customerOf(null) === null,
+    'portail Stripe : client lu sur l’abonnement (id ou objet développé), sinon null (stripe_error)')
+  // Analytics & consent (lib/analyticsCore.ts)
+  // ════ AA-bis. ANALYTICS & CONSENTEMENT : qui reçoit quoi, quand ════
+  {
+    const none = {}, pl = { plausibleDomain: 'yourpoker.app' }, ph = { posthogKey: 'phc_x' }, px = { metaPixelId: '123' }
+    const all = { ...pl, ...ph, ...px }
+    // aucune variable → aucun fournisseur, aucun bandeau
+    t(configuredProviders(none).length === 0 && providersFor(none, 'granted').length === 0, 'analytics : sans env, aucun fournisseur')
+    t(!needsConsentBanner(none, 'unknown'), 'bandeau : rien de configuré → pas de bandeau')
+    // Plausible (sans cookie) tourne sans consentement, et SEUL il ne déclenche pas le bandeau
+    t(providersFor(pl, 'unknown').join() === 'plausible' && providersFor(pl, 'denied').join() === 'plausible', 'Plausible tourne sans consentement (cookieless)')
+    t(!hasGatedProvider(pl) && !needsConsentBanner(pl, 'unknown'), 'bandeau : Plausible seul → rien à consentir → pas de bandeau')
+    // PostHog / Pixel : UNIQUEMENT après « Accepter »
+    for (const c of ['unknown', 'denied'] as const) t(providersFor(all, c).join() === 'plausible', `PostHog/Pixel coupés tant que consentement = ${c}`)
+    t(providersFor(all, 'granted').join() === 'plausible,posthog,pixel', 'consentement accordé → les 3 fournisseurs')
+    t(needsConsentBanner(ph, 'unknown') && needsConsentBanner(px, 'unknown'), 'bandeau : PostHog OU Pixel configuré + choix ouvert → bandeau')
+    t(!needsConsentBanner(all, 'granted') && !needsConsentBanner(all, 'denied'), 'bandeau : choix déjà fait → plus de bandeau')
+    t(configuredProviders({ posthogKey: '   ' }).length === 0, 'une variable vide / espaces = non configurée')
+    // la file d'attente avant le choix
+    let q: Queued[] = []
+    for (let i = 0; i < QUEUE_CAP + 20; i++) q = enqueue(q, { event: 'landing_view', at: i })
+    t(q.length === QUEUE_CAP && q[0].at === 0, `file plafonnée à ${QUEUE_CAP} (les premiers événements gardés)`)
+    const g = resolveQueue(q, 'granted'), d = resolveQueue(q, 'denied'), u = resolveQueue(q, 'unknown')
+    t(g.flush.length === QUEUE_CAP && g.keep.length === 0, 'accepté → la file part aux fournisseurs')
+    t(d.flush.length === 0 && d.keep.length === 0, 'refusé → la file est jetée, rien n\'est envoyé')
+    t(u.flush.length === 0 && u.keep.length === QUEUE_CAP, 'pas encore de choix → la file attend')
+    // Meta Pixel : les événements standards
+    t(pixelEventOf('signup_completed').name === 'CompleteRegistration' && pixelEventOf('signup_completed').kind === 'track', 'Pixel : signup → CompleteRegistration')
+    t(pixelEventOf('checkout_started').name === 'InitiateCheckout' && pixelEventOf('landing_view').name === 'PageView', 'Pixel : checkout → InitiateCheckout, landing → PageView')
+    t(pixelEventOf('demo_completed').kind === 'trackCustom' && pixelEventOf('daily_limit_reached').name === 'daily_limit_reached', 'Pixel : le reste en trackCustom')
+    // jamais de données personnelles
+    const s = sanitizeProps({ cycle: 'yearly', email: 'a@b.co', user_id: 'u1', userId: 'u2', note: 'moi@x.fr', score: 72, bad: NaN, obj: { a: 1 } as unknown })
+    t(JSON.stringify(s) === JSON.stringify({ cycle: 'yearly', score: 72 }), 'props : e-mail, ids, valeurs non primitives retirés')
+    t(sanitizeProps({ email: 'x' }) === undefined && sanitizeProps(undefined) === undefined, 'props : rien de propre → undefined')
+  }
 }
 
 console.log('\n' + '═'.repeat(52))
