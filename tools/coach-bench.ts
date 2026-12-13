@@ -22,6 +22,7 @@ import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
 import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
 import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_account'
+import { isAdminEmail, isProRow as adminIsPro, hasLiveStripe, extendPro, isEditableTable, pkOf, cleanPatch, cleanInsert } from '../api/_admin'
 import { bearerOf as portalBearerOf, portalEligibility, portalReturnUrl, customerOf, DEFAULT_APP_URL } from '../api/_portal'
 import { providersFor, configuredProviders, needsConsentBanner, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps, QUEUE_CAP, type Queued } from '../src/renderer/src/lib/analyticsCore'
 import { canStartHand, consumeHand, liveHandUse, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
@@ -1331,6 +1332,29 @@ console.log('AA. Freemium (gratuit vs PRO):')
     'inscription : erreurs Supabase (mdp court, e-mail invalide / déjà pris, quota par adresse / quota global d’e-mails, identifiants, non confirmé, réseau, 5xx) → message traduit FR/EN/ES, délai du quota lu')
   t(isExistingAccount({ identities: [] }) && !isExistingAccount({ identities: [{ id: 'x' }] }) && !isExistingAccount(null) && !isExistingAccount({}),
     'inscription : un signUp sans identité (adresse déjà inscrite, réponse anti-énumération) est reconnu comme « e-mail déjà utilisé »')
+  // Admin back office (api/_admin.ts): who is admin, PRO grants, editor allow-list
+  t(isAdminEmail('Boss@Mail.com ', ' boss@mail.com') && !isAdminEmail('boss@mail.com', '') && !isAdminEmail('boss@mail.com', undefined) &&
+    !isAdminEmail('', '') && !isAdminEmail('other@mail.com', 'boss@mail.com') && !isAdminEmail('boss@mail.com.evil', 'boss@mail.com'),
+    'admin : e-mail EXACT d’ADMIN_EMAIL (casse/espaces ignorés) ; variable absente ou vide → personne n’est admin')
+  {
+    const now = new Date('2027-01-10T00:00:00Z'), day = 86_400_000
+    const g1 = extendPro(null, 30, now), g2 = extendPro({ status: 'active', plan: 'admin', current_period_end: new Date(+now + 10 * day).toISOString() }, 30, now)
+    const g3 = extendPro({ status: 'expired', plan: 'admin', current_period_end: new Date(+now - 5 * day).toISOString() }, 7, now)
+    const live = { status: 'active', plan: 'monthly', ls_subscription_id: 'sub_ABC', current_period_end: new Date(+now + 20 * day).toISOString() }
+    t(g1.ok && +new Date(g1.row.current_period_end) === +now + 30 * day && g2.ok && +new Date(g2.row.current_period_end) === +now + 40 * day &&
+      g3.ok && +new Date(g3.row.current_period_end) === +now + 7 * day && g1.ok && g1.row.plan === 'admin' && g1.row.ls_subscription_id === null,
+      'admin PRO offert : +N jours depuis maintenant, ou depuis la fin actuelle si déjà PRO (prolongation)')
+    const bad = [extendPro(null, 0, now), extendPro(null, 4000, now), extendPro(null, 1.5, now), extendPro(live, 30, now)]
+    t(bad.map(x => !x.ok && x.error).join() === 'bad_days,bad_days,bad_days,stripe_managed' && hasLiveStripe(live, now) &&
+      !hasLiveStripe({ ...live, plan: 'admin' }, now) && !hasLiveStripe({ ...live, current_period_end: new Date(+now - day).toISOString() }, now) &&
+      adminIsPro({ status: 'cancelled', current_period_end: new Date(+now + day).toISOString() }, now) && !adminIsPro({ status: 'cancelled', current_period_end: null }, now),
+      'admin : durée hors 1–3650 j refusée ; un abonnement Stripe vivant n’est jamais écrasé par un PRO offert (stripe_managed)')
+    t(isEditableTable('subscriptions') && isEditableTable('sessions') && !isEditableTable('auth.users') && !isEditableTable('__proto__') && !isEditableTable('toString') &&
+      JSON.stringify(pkOf('daily_usage', { user_id: 'u', day: '2027-01-01', hands: 3 })) === '{"user_id":"u","day":"2027-01-01"}' && pkOf('daily_usage', { user_id: 'u' }) === null &&
+      JSON.stringify(cleanPatch('subscriptions', { user_id: 'x', status: 'active', evil: 1 })) === '{"status":"active"}' &&
+      cleanInsert('perf_scores', { user_id: 'u', kind: 'cash' }) === null && JSON.stringify(cleanInsert('daily_usage', { user_id: 'u', day: 'd', hands: 2, x: 1 })) === '{"user_id":"u","day":"d","hands":2}',
+      'admin éditeur : liste blanche de tables, clé primaire complète exigée, clés jamais modifiables, colonnes inconnues ignorées')
+  }
   // Account deletion (api/_account.ts)
   {
     t(bearerOf('Bearer abc.def') === 'abc.def' && bearerOf('bearer xyz') === 'xyz' && bearerOf('') === null && bearerOf(undefined) === null && bearerOf('Basic abc') === null,

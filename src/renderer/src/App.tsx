@@ -30,6 +30,8 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 const PricingPage = lazy(() => import('./pages/PricingPage'))
 // Public legal documents (mentions légales, CGV, privacy, contact) — readable with or without a session.
 const LegalPage = lazy(() => import('./pages/LegalPage'))
+// Owner back office — the page hides itself; /api/admin enforces ADMIN_EMAIL server side.
+const AdminPage = lazy(() => import('./pages/AdminPage'))
 
 // Shown while a route chunk is in flight — same spinner as the auth boot screen,
 // so a navigation never flashes a blank page.
@@ -113,6 +115,7 @@ function App(): JSX.Element {
       {/* Public legal pages (no session needed, outside AppLayout): /legal/mentions · cgv · privacy · contact */}
       <Route path="/legal" element={<Navigate to="/legal/mentions" replace />} />
       <Route path="/legal/:doc" element={<LegalPage />} />
+      <Route path="/admin" element={session ? <AdminPage /> : <Navigate to="/welcome" replace />} />
       <Route
         path="/"
         element={session ? <AppLayout /> : <Navigate to="/welcome" replace />}

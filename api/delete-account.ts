@@ -15,7 +15,8 @@
 // Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (required) · STRIPE_SECRET_KEY (to cancel).
 // ─────────────────────────────────────────────────────────────────────────────
 import { createClient } from '@supabase/supabase-js'
-import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from './_account'
+import { bearerOf } from './_account'
+import { purgeAccount } from './_accountOps'
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') { res.status(405).json({ error: 'method_not_allowed' }); return }
@@ -34,29 +35,8 @@ export default async function handler(req: any, res: any) {
   if (authErr || !userId) { res.status(401).json({ error: 'unauthorized' }); return }
 
   try {
-    // 1) the subscription first: nobody gets billed for a deleted account
-    const { data: sub, error: subErr } = await db.from('subscriptions').select('status,ls_subscription_id').eq('user_id', userId).maybeSingle()
-    if (subErr) throw new Error(subErr.message)
-    const plan = deletionPlan(sub, !!stripeKey)
-    if (!plan.ok) { res.status(409).json({ error: plan.error }); return }
-    if (plan.cancelStripe) {
-      const r = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(plan.cancelStripe)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${stripeKey}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      })
-      if (!stripeCancelOk(r.status)) { res.status(502).json({ error: 'stripe_cancel_failed' }); return }
-    }
-
-    // 2) the user's data, table by table
-    for (const table of USER_TABLES) {
-      const { error } = await db.from(table).delete().eq('user_id', userId)
-      if (error) throw new Error(`${table}: ${error.message}`)
-    }
-
-    // 3) the account itself
-    const { error: delErr } = await db.auth.admin.deleteUser(userId)
-    if (delErr) throw new Error(delErr.message)
-
+    const r = await purgeAccount(db, userId, stripeKey)
+    if (!r.ok) { res.status(r.status).json({ error: r.error }); return }
     res.status(200).json({ ok: true })
   } catch (e: any) {
     console.error('[delete-account]', String(e?.message ?? e))
