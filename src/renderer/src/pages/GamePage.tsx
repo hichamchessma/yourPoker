@@ -936,15 +936,23 @@ export default function GamePage(): JSX.Element {
     const v = hudPop[idx], lines = hudLinesRef.current[idx]
     if (!rangeHud || noHelp || !v || !lines?.length) return null
     const x = parseFloat(pos.left), y = parseFloat(pos.top)
+    // Where the bubble opens, always towards the felt and off every avatar:
+    //  - flank seats of the middle band → beside the panel (inner side);
+    //  - LOW flank seats (next to the hero, e.g. CO / SB at 8-9 max) → ABOVE their own cards,
+    //    flush with their inner edge — beside them it landed on the hero's cards / badge;
+    //  - top seats → below the panel; the hero → well above his hole cards.
     const side: 'L' | 'R' | 'T' | 'B' = x < 33 ? 'L' : x > 67 ? 'R' : y < 50 ? 'T' : 'B'
+    const low = (side === 'L' || side === 'R') && y >= 62
     const g = (px: number) => `calc(100% + ${px / k}px)`
     const upper = y < 50                                   // side seats of the upper half grow downwards
     const box: React.CSSProperties =
-      side === 'L' ? { left: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
+      low ? { bottom: g(8), ...(side === 'L' ? { left: 0 } : { right: 0 }) }
+      : side === 'L' ? { left: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
       : side === 'R' ? { right: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
       : side === 'T' ? { top: g(8), left: '50%' }
-      : { bottom: g(8), left: '50%' }
-    const origin = side === 'L' ? (upper ? 'left top' : 'left bottom') : side === 'R' ? (upper ? 'right top' : 'right bottom')
+      : { bottom: g(56), left: '50%' }
+    const origin = low ? (side === 'L' ? 'left bottom' : 'right bottom')
+      : side === 'L' ? (upper ? 'left top' : 'left bottom') : side === 'R' ? (upper ? 'right top' : 'right bottom')
       : side === 'T' ? 'center top' : 'center bottom'
     const folded = v.style === 'folded'
     // The latest line always shows its WHOLE range; an earlier line keeps its range only when it is
@@ -962,7 +970,8 @@ export default function GamePage(): JSX.Element {
               <div key={i} className={`leading-snug ${i ? 'mt-0.5' : ''} ${on ? 'text-white' : 'text-white/45'}`}>
                 <span className={`font-black ${l.fold ? 'text-red-300/70' : on ? 'text-emerald-300' : ''}`}>{l.label}</span>
                 {!l.fold && <span className={`ml-1 px-1 py-[0.5px] rounded text-[9px] font-bold align-[1px] ${on ? 'bg-emerald-400/15 text-emerald-200/90' : 'bg-white/5 text-white/40'}`}>{t('hud.pct', { pct: l.pct })}</span>}
-                {!l.fold && (on || folded || l.text.length <= 60) && <span className="font-semibold tracking-tight"> : {l.text}</span>}
+                {!l.fold && l.all && <span className="font-semibold tracking-tight"> : {t('hud.all')}</span>}
+                {!l.fold && !l.all && (on || folded || l.text.length <= 60) && <span className="font-semibold tracking-tight"> : {l.text}</span>}
               </div>
             )
           })}

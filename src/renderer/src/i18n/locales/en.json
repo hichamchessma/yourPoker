@@ -2269,6 +2269,7 @@
   "hud": {
     "toggle": "Ranges {{state}}",
     "pct": "{{pct}}% of hands",
+    "all": "Any two cards (ATC)",
     "folded": "Folded"
   }
 }

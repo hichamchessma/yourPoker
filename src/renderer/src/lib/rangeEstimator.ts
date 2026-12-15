@@ -161,6 +161,7 @@ const JAM_CALL_EQ: Record<string, number> = {
 }
 // A re-raise this big (in BB to call) is a call-OFF decision: pot odds, not flat ranges.
 const CALL_OFF_BB = 18
+const ISO_TIGHT = 0.5, ISO_TIGHT_PER = 0.25   // iso-raise over limpers: +0.5 Chen, +0.25 per extra limper
 export function preflopProbs(psv: number, posBonus: number, priorRaises: number, tier: number, toCall: number, priceBB = 0, st: PreflopStyle = {}): Record<ActCat, number> {
   // Chen-scale thresholds. openTh maps to realistic widths:
   //   UTG≈6.7 (~17%) · HJ≈5.9 (~24%) · CO≈5.3 (~27%) · BTN≈4.7 (~42%).
@@ -176,7 +177,12 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
   const live = !!st.live
   const limpers = st.limpers ?? 0
   const isoWiden = live && !fish && priorRaises <= 0 && limpers > 0 ? 0.6 + 0.25 * Math.min(3, limpers) : 0
-  const openTh = (10.0 - posBonus * 5.3) - (fish ? 0.9 : 0) + (shark ? 0.3 : 0) - isoWiden
+  // ISO-RAISE over limpers is TIGHTER than a raise-first-in: the limpers' calling ranges
+  // stay in, so the raiser needs hands that play well multiway / dominate a limp range —
+  // ~18-25 % from HJ / CO, ~25-32 % on the button (never 32s / 65o). More limpers → tighter.
+  // Not on the LIVE preset: there the regs deliberately punish the recreational limpers WIDER.
+  const isoTight = !fish && !live && priorRaises <= 0 && limpers > 0 ? ISO_TIGHT + ISO_TIGHT_PER * (Math.min(3, limpers) - 1) : 0
+  const openTh = (10.0 - posBonus * 5.3) - (fish ? 0.9 : 0) + (shark ? 0.3 : 0) - isoWiden + isoTight
   const RAISE: Record<ActCat, number> = { fold: 0, check: 0, call: 0, aggr: 1 }
   const CALL: Record<ActCat, number> = { fold: 0, check: 0, call: 1, aggr: 0 }
   const key = st.key ?? ''

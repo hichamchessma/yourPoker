@@ -5,7 +5,11 @@
 // GamePage.trackRange): the HUD only writes them down line by line.
 import { RANKS, handCombos, type RangeWeights } from './rangeEstimator'
 
-export interface HudLine { label: string; text: string; pct: number; fold?: boolean }
+export interface HudLine { label: string; text: string; pct: number; fold?: boolean; all?: boolean }
+
+/** At or above this share of the combos a range is "any two cards": the bubble says so in one line
+ *  instead of listing ~25 intervals. */
+export const HUD_ALL_PCT = 95
 
 const R = (r: string) => RANKS.indexOf(r)   // 0 = A … 12 = 2
 
@@ -103,7 +107,9 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 export function hudStep(prev: HudLine[] | undefined, action: HudAction, label: string, range: RangeWeights):
   { line: HudLine; pop: boolean } | null {
   if (action === 'FOLD') return prev && prev.length ? { line: { label: 'Fold', text: '', pct: 0, fold: true }, pop: false } : null
-  return { line: { label, text: rangeNotation(inRange(range), nearRange(range)), pct: rangePct(range) }, pop: true }
+  const pct = rangePct(range)
+  if (pct >= HUD_ALL_PCT) return { line: { label, text: '', pct, all: true }, pop: true }
+  return { line: { label, text: rangeNotation(inRange(range), nearRange(range)), pct }, pop: true }
 }
 
 /** Hover: which bubble (if any) a seat shows. Folded with a history → the greyed "folded" bubble;

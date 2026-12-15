@@ -2269,6 +2269,7 @@
   "hud": {
     "toggle": "Ranges {{state}}",
     "pct": "{{pct}} % des mains",
+    "all": "Toutes les mains (ATC)",
     "folded": "Couché"
   }
 }

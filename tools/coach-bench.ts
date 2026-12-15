@@ -32,7 +32,7 @@ import locEn from '../src/renderer/src/i18n/locales/en.json'
 import locEs from '../src/renderer/src/i18n/locales/es.json'
 import { frontierDistance, borderlineCells, whyFamily, trainerAction } from '../src/renderer/src/lib/borderline'
 import { classifyTurn, sprBucket, turnAction, generateTurnSpot, drawOuts, turnImpact, spotMoney, nextPlan, type SpotKind, type TPSpot } from '../src/renderer/src/lib/turnProjection'
-import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS } from '../src/renderer/src/lib/rangeEstimator'
+import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS, HAND_KEYS, handCombos } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
 
@@ -1464,6 +1464,21 @@ console.log('\nAB. Live Range HUD:')
   t(hudHoverStyle([first!.line], false) === 'active' && hudHoverStyle([first!.line, foldLater!.line], true) === 'folded' &&
     hudHoverStyle(undefined, true) === null && hudHoverStyle([], false) === null,
     'HUD survol : en jeu → bulle normale ; couché après avoir investi → bulle grisée ; couché sans rien investir → aucune bulle')
+}
+
+{
+  // Iso-raise over limpers: tighter than the raise-first-in, by position (estimator ⇄ live bots share preflopProbs).
+  const rep2 = (k: string) => [{ rank: k[0], suit: 'h' }, { rank: k[1], suit: k[2] === 's' ? 'h' : 'd' }] as unknown as Parameters<typeof preflopStrength>
+  const width = (pos: string, limpers: number) => { let w = 0; for (const k of HAND_KEYS) { const [a, b] = rep2(k); w += handCombos(k) * preflopProbs(preflopStrength(a, b), POS_BONUS[pos], 0, 2, 1, 1, { key: k, limpers }).aggr } return w / 1326 * 100 }
+  const isoHas = (pos: string, k: string) => { const [a, b] = rep2(k); return preflopProbs(preflopStrength(a, b), POS_BONUS[pos], 0, 2, 1, 1, { key: k, limpers: 1 }).aggr > 0 }
+  const co = width('CO', 1), hj = width('HJ', 1), btn = width('BTN', 1)
+  t(co >= 17 && co <= 26 && hj >= 15 && hj <= 25 && btn >= 24 && btn <= 33 && btn < width('BTN', 0) && width('CO', 2) <= co &&
+    !isoHas('BTN', '32s') && !isoHas('BTN', '65o') && isoHas('CO', 'AJo') && isoHas('CO', 'KTs') && isoHas('HJ', '77'),
+    `HUD / bots : iso-raise vs limpers réaliste — HJ ${hj.toFixed(0)} %, CO ${co.toFixed(0)} %, BTN ${btn.toFixed(0)} % (< open), plus serré à 2 limpers, jamais 32s / 65o`)
+  const any: Record<string, number> = {}; for (const k of HAND_KEYS) any[k] = handCombos(k)
+  const atc = hudStep(undefined, 'CALL', 'Limp', any)
+  t(!!atc && !!atc.line.all && atc.line.text === '' && atc.line.pct >= 95 && !hudStep(undefined, 'RAISE', 'Open', { AA: 6, KK: 6 })!.line.all,
+    'HUD : range ≥ 95 % des combos → « Toutes les mains (ATC) » sur une ligne, jamais 25 intervalles')
 }
 
 console.log('\n' + '═'.repeat(52))

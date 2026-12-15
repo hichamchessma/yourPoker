@@ -2269,6 +2269,7 @@
   "hud": {
     "toggle": "Rangos {{state}}",
     "pct": "{{pct}} % de manos",
+    "all": "Todas las manos (ATC)",
     "folded": "Retirado"
   }
 }
