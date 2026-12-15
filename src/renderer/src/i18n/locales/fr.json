@@ -2268,6 +2268,7 @@
   },
   "hud": {
     "toggle": "Ranges {{state}}",
+    "pct": "{{pct}} % des mains",
     "folded": "Couché"
   }
 }

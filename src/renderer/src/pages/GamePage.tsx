@@ -304,7 +304,7 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter, hud }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
@@ -318,6 +318,8 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
   profile?:ExploitRead
   /** Live Range HUD: hovering the seat replays its range bubble. */
   onEnter?:()=>void
+  /** Live Range HUD bubble, anchored on this panel (towards the table centre). */
+  hud?:React.ReactNode
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -353,7 +355,8 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
 
   return (
     <div className={`absolute flex flex-col items-center gap-0.5 transition-all duration-500 ${seat.isSittingOut?'opacity-50':''}`}
-      style={{...style,zIndex:seat.isActive?20:8}} onMouseEnter={onEnter}>
+      style={{...style,zIndex:hud?30:seat.isActive?20:8}} onMouseEnter={onEnter}>
+      <AnimatePresence>{hud}</AnimatePresence>
       {/* Hole cards — hovering here shows the RANGE (not the bet panel). Only the
           cards are dimmed when folded; name & stack stay readable. Height is RESERVED
           permanently (always 80) so the profile zone never shifts up/down during the
@@ -923,6 +926,49 @@ export default function GamePage(): JSX.Element {
     // Short phone felt: the top seats sit up on the rim, right under their cards.
     if (compactTable && y < 20) y -= 2
     return { left: `${x}%`, top: `${y}%`, transform: 'translate(-50%,-50%)' }
+  }
+
+  /** Live Range HUD bubble of one seat — a child of its SeatPanel, anchored TOWARDS the table centre
+   *  with a clear gap so it never covers the avatar / name: left-side seats → to the right of the panel,
+   *  right-side seats → to its left, top seats → below it, bottom (hero) seat → above its cards.
+   *  `k` = the panel's own scale (compact / portrait): the bubble is counter-scaled to stay readable. */
+  function hudBubble(idx: number, pos: { left: string; top: string }, k: number): React.ReactNode {
+    const v = hudPop[idx], lines = hudLinesRef.current[idx]
+    if (!rangeHud || noHelp || !v || !lines?.length) return null
+    const x = parseFloat(pos.left), y = parseFloat(pos.top)
+    const side: 'L' | 'R' | 'T' | 'B' = x < 33 ? 'L' : x > 67 ? 'R' : y < 50 ? 'T' : 'B'
+    const g = (px: number) => `calc(100% + ${px / k}px)`
+    const upper = y < 50                                   // side seats of the upper half grow downwards
+    const box: React.CSSProperties =
+      side === 'L' ? { left: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
+      : side === 'R' ? { right: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
+      : side === 'T' ? { top: g(8), left: '50%' }
+      : { bottom: g(8), left: '50%' }
+    const origin = side === 'L' ? (upper ? 'left top' : 'left bottom') : side === 'R' ? (upper ? 'right top' : 'right bottom')
+      : side === 'T' ? 'center top' : 'center bottom'
+    const folded = v.style === 'folded'
+    // The latest line always shows its WHOLE range; an earlier line keeps its range only when it is
+    // short (a tight open, a 3-bet) — a wide limp / call earlier in the hand collapses to « label + % ».
+    const hi = lines.reduce((h, l, i) => (l.fold ? h : i), -1)
+    return (
+      <motion.div key={`hud${v.n}`} className="absolute pointer-events-none" style={{ ...box, transform: side === 'T' || side === 'B' ? 'translateX(-50%)' : undefined }}
+        initial={{ opacity: 0 }} animate={{ opacity: folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
+        <div className={`rounded-xl border px-2.5 py-1.5 shadow-2xl ${folded ? 'border-white/15 bg-[#1a1d24]/95 grayscale' : 'border-emerald-400/45 bg-[#06130f]/95'}`}
+          style={{ width: 'max-content', maxWidth: portraitTable ? (side === 'L' || side === 'R' ? 'min(185px, 47vw)' : 'min(210px, 54vw)') : 270, fontSize: 11, transform: k !== 1 ? `scale(${1 / k})` : undefined, transformOrigin: origin, textAlign: 'left' }}>
+          {folded && <span className="inline-block mb-1 px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
+          {lines.map((l, i) => {
+            const on = i === hi && !folded
+            return (
+              <div key={i} className={`leading-snug ${i ? 'mt-0.5' : ''} ${on ? 'text-white' : 'text-white/45'}`}>
+                <span className={`font-black ${l.fold ? 'text-red-300/70' : on ? 'text-emerald-300' : ''}`}>{l.label}</span>
+                {!l.fold && <span className={`ml-1 px-1 py-[0.5px] rounded text-[9px] font-bold align-[1px] ${on ? 'bg-emerald-400/15 text-emerald-200/90' : 'bg-white/5 text-white/40'}`}>{t('hud.pct', { pct: l.pct })}</span>}
+                {!l.fold && (on || folded || l.text.length <= 60) && <span className="font-semibold tracking-tight"> : {l.text}</span>}
+              </div>
+            )
+          })}
+        </div>
+      </motion.div>
+    )
   }
 
   // Collect a player's committed bet stack and slide it into the central pot.
@@ -3697,6 +3743,7 @@ export default function GamePage(): JSX.Element {
                   onTag={cfg.hideProfiles && !seat.isHero ? () => cycleTag(seat.idx) : undefined}
                   fire={cineOn && !seat.isFolded ? seat.fire : undefined}
                   profile={seatReads?.[seat.idx]}
+                  hud={hudBubble(seat.idx, pos, compactTable ? 0.66 : portraitTable ? (seat.isHero ? 0.94 : 0.6) : 1)}
                   onEnter={rangeHud && !noHelp ? () => { const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
@@ -3736,44 +3783,6 @@ export default function GamePage(): JSX.Element {
                 />
               )
             })}
-
-            {/* Live Range HUD bubbles — never catch a click (pointer-events: none), kept inside the
-                table horizontally, and opened BELOW the seats of the top half so a 3-4 line bubble
-                never leaves the screen. */}
-            {rangeHud && !noHelp && (
-              <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 30 }}>
-                <AnimatePresence>
-                  {Object.entries(hudPop).map(([k, v]) => {
-                    const idx = Number(k), lines = hudLinesRef.current[idx]
-                    if (!lines?.length) return null
-                    const pos = getSeatPosPct(idx, gs.seats.length)
-                    const x = Math.max(24, Math.min(76, parseFloat(pos.left))), y = parseFloat(pos.top)
-                    const below = y < 40
-                    const off = compactTable ? 46 : portraitTable ? 44 : 72
-                    const folded = v.style === 'folded'
-                    const hi = lines.reduce((h, l, i) => (l.fold ? h : i), -1)
-                    return (
-                      <motion.div key={idx} className="absolute" style={{ left: `${x}%`, top: below ? `calc(${y}% + ${off}px)` : `calc(${y}% - ${off}px)`,
-                        transform: below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)' }}
-                        initial={{ opacity: 0 }} animate={{ opacity: folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-                        <div
-                          className={`rounded-xl border px-2.5 py-1.5 shadow-2xl backdrop-blur-sm ${folded ? 'border-white/15 bg-[#1a1d24]/90 grayscale' : 'border-emerald-400/45 bg-[#06130f]/92'}`}
-                          style={{ width: 'max-content', maxWidth: compactTable || portraitTable ? 'min(210px, 44vw)' : 260 }}>
-                          {folded && <span className="inline-block mb-1 px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
-                          {lines.map((l, i) => (
-                            <div key={i} className={`leading-snug ${compactTable || portraitTable ? 'text-[9.5px]' : 'text-[11px]'} ${i === hi && !folded ? 'text-white' : 'text-white/45'}`}>
-                              <span className={`font-black mr-1 ${l.fold ? 'text-red-300/70' : i === hi && !folded ? 'text-emerald-300' : ''}`}>{l.label}{l.fold ? '' : ' :'}</span>
-                              {!l.fold && <span className="font-mono">{l.text}</span>}
-                              {!l.fold && <span className="ml-1 text-white/35">({l.pct}%)</span>}
-                            </div>
-                          ))}
-                        </div>
-                      </motion.div>
-                    )
-                  })}
-                </AnimatePresence>
-              </div>
-            )}
 
             {/* All-in energy arcs: a 400ms lightning bolt from the first all-in to each caller. */}
             {fireArcs.length > 0 && (

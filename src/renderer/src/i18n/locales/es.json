@@ -2268,6 +2268,7 @@
   },
   "hud": {
     "toggle": "Rangos {{state}}",
+    "pct": "{{pct}} % de manos",
     "folded": "Retirado"
   }
 }

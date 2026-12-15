@@ -28,13 +28,26 @@ function runs(idx: number[]): number[][] {
   return out
 }
 
-/** Classic notation of a set of hand classes: pairs ("77+", "55-99", "22"), then suited and offsuit
- *  grouped by high card ("ATs+", "K9s-K7s", "AQo"). Strongest groups first, at most `maxGroups`
- *  (then "…"). Empty set → "—". */
-export function rangeNotation(hands: Set<string>, maxGroups = 6): string {
+/** Hand classes that are NOT in the range but still played at a real frequency (≥ `cut` × the best):
+ *  they may close a one-class hole inside a run ("K9s, K7s-K2s" → "K9s-K2s") so the bubble stays
+ *  on 1-2 lines without inventing hands nobody plays. */
+export function nearRange(range: RangeWeights, cut = 0.25): Set<string> { return inRange(range, cut) }
+
+/** Fill single-class holes of one row (pairs, or one high card + suffix) with `bridge` members. */
+function bridged(members: number[], bridgeable: (i: number) => boolean): number[] {
+  const set = new Set(members)
+  for (const i of members) if (!set.has(i + 1) && set.has(i + 2) && bridgeable(i + 1)) set.add(i + 1)
+  return [...set]
+}
+
+/** Classic notation of a set of hand classes, COMPLETE (no "…"): pairs ("77+", "55-99", "22"), then
+ *  suited and offsuit grouped by high card ("ATs+", "K9s-K2s", "AQo"), strongest groups first.
+ *  `bridge` (optional) = near-range classes allowed to close a one-class hole in a run.
+ *  Empty set → "—". */
+export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set()): string {
   const groups: { s: string; w: number }[] = []
   // pairs
-  const pairs = [...hands].filter(k => k.length === 2).map(k => R(k[0]))
+  const pairs = bridged([...hands].filter(k => k.length === 2).map(k => R(k[0])), i => bridge.has(RANKS[i] + RANKS[i]))
   for (const run of runs(pairs)) {
     const hi = RANKS[run[0]], lo = RANKS[run[run.length - 1]]
     groups.push({ s: run[0] === 0 && run.length > 1 ? `${lo}${lo}+` : run.length === 1 ? `${hi}${hi}` : `${lo}${lo}-${hi}${hi}`, w: run[0] })
@@ -42,9 +55,11 @@ export function rangeNotation(hands: Set<string>, maxGroups = 6): string {
   // suited / offsuit, by high card
   for (const suf of ['s', 'o'] as const) {
     for (let h = 0; h < 12; h++) {
-      const kick = [...hands].filter(k => k.length === 3 && k[2] === suf && R(k[0]) === h).map(k => R(k[1]))
+      const hi = RANKS[h]
+      const kick = bridged([...hands].filter(k => k.length === 3 && k[2] === suf && R(k[0]) === h).map(k => R(k[1])),
+        i => i < 13 && bridge.has(`${hi}${RANKS[i]}${suf}`))
       for (const run of runs(kick)) {
-        const top = RANKS[run[0]], bot = RANKS[run[run.length - 1]], hi = RANKS[h]
+        const top = RANKS[run[0]], bot = RANKS[run[run.length - 1]]
         const s = run[0] === h + 1 && run.length > 1 ? `${hi}${bot}${suf}+`        // up to the best kicker → "ATs+"
           : run.length === 1 ? `${hi}${top}${suf}` : `${hi}${top}${suf}-${hi}${bot}${suf}`
         groups.push({ s, w: (suf === 's' ? 13 : 26) + h + run[0] / 13 })   // pairs < suited < offsuit, strongest first
@@ -53,8 +68,7 @@ export function rangeNotation(hands: Set<string>, maxGroups = 6): string {
   }
   if (!groups.length) return '—'
   groups.sort((a, b) => a.w - b.w)
-  const shown = groups.slice(0, maxGroups).map(g => g.s)
-  return shown.join(', ') + (groups.length > maxGroups ? ', …' : '')
+  return groups.map(g => g.s).join(', ')
 }
 
 /** % of the 1326 starting combos still in the range (the "how wide" number next to the notation). */
@@ -89,7 +103,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 export function hudStep(prev: HudLine[] | undefined, action: HudAction, label: string, range: RangeWeights):
   { line: HudLine; pop: boolean } | null {
   if (action === 'FOLD') return prev && prev.length ? { line: { label: 'Fold', text: '', pct: 0, fold: true }, pop: false } : null
-  return { line: { label, text: rangeNotation(inRange(range)), pct: rangePct(range) }, pop: true }
+  return { line: { label, text: rangeNotation(inRange(range), nearRange(range)), pct: rangePct(range) }, pop: true }
 }
 
 /** Hover: which bubble (if any) a seat shows. Folded with a history → the greyed "folded" bubble;

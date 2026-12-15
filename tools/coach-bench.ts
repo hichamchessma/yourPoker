@@ -1441,8 +1441,12 @@ console.log('\nAB. Live Range HUD:')
     rangeNotation(S(['77', '88', '99', 'TT', 'JJ', 'AQs', 'KQs'])) === '77-JJ, AQs, KQs' &&
     rangeNotation(S(['22', 'A5s', 'A4s', 'A3s', 'KTo'])) === '22, A5s-A3s, KTo' && rangeNotation(S([])) === '—',
     'HUD : notation classique — paires, puis assorties, puis dépareillées ; « + » jusqu’au meilleur kicker, sinon intervalle')
-  t(rangeNotation(S(['AA', 'KK', '55', '33', 'AKs', 'QJs', 'T9s', '87s', 'AKo', 'KQo']), 4) === 'KK+, 55, 33, AKs, …',
-    'HUD : au-delà de N groupes, les plus forts d’abord puis « … » (bulle lisible)')
+  t(rangeNotation(S(['AA', 'KK', '55', '33', 'AKs', 'QJs', 'T9s', '87s', 'AKo', 'KQo'])) === 'KK+, 55, 33, AKs, QJs, T9s, 87s, AKo, KQo' &&
+    !rangeNotation(S(['22', '33', '44', '55', '66', '77', '88', '99', 'TT', 'JJ', 'QQ', 'KK', 'AA', 'A2s', 'K2s', 'Q2s', 'J7s', 'T7s', 'ATo', 'KJo', 'QJo'])).includes('…'),
+    'HUD : la range est COMPLÈTE — tous les groupes, jamais tronquée par « … »')
+  t(rangeNotation(S(['K9s', 'K7s', 'K6s', 'K5s', '99', '77']), S(['K8s', '88'])) === '77-99, K9s-K5s' &&
+    rangeNotation(S(['K9s', 'K7s']), S([])) === 'K9s, K7s' && rangeNotation(S(['K9s', 'K6s']), S(['K8s', 'K7s'])) === 'K9s, K6s',
+    'HUD : un trou d’UNE classe jouée à fréquence réelle referme l’intervalle (K9s-K5s) ; jamais un trou absent ni un trou de 2')
   const r: Record<string, number> = {}; for (const k of ['AA', 'AKs', 'AKo', '72o']) r[k] = 0
   r.AA = 6; r.AKs = 4; r.AKo = 3; r['72o'] = 12 * 0.2
   const inn = inRange(r)
