@@ -4,8 +4,16 @@
 // The ranges themselves come from the ONE estimator (rangeEstimator.applyAction, fed by
 // GamePage.trackRange): the HUD only writes them down line by line.
 import { RANKS, handCombos, type RangeWeights } from './rangeEstimator'
+import { bestHandScore } from './pokerEngine'
+import type { Card } from './handTypes'
 
-export interface HudLine { label: string; text: string; pct: number; fold?: boolean; all?: boolean }
+/** Postflop: what the range HOLDS on this board, by family (share of the range's combos).
+ *  strong = straight or better made with the hole cards · set = trips / set · two = two pair ·
+ *  over = overpair · top = top pair (r = board rank) · mid / low = middle / small pair ·
+ *  fd = flush draw (r = suit) · sd = straight draw · air = nothing. */
+export type HudCatKey = 'strong' | 'set' | 'two' | 'over' | 'top' | 'mid' | 'low' | 'fd' | 'sd' | 'air'
+export interface HudCat { k: HudCatKey; r?: string; p: number }
+export interface HudLine { label: string; text: string; pct: number; fold?: boolean; all?: boolean; cats?: HudCat[] }
 
 /** At or above this share of the combos a range is "any two cards": the bubble says so in one line
  *  instead of listing ~25 intervals. */
@@ -44,17 +52,18 @@ function bridged(members: number[], bridgeable: (i: number) => boolean): number[
   return [...set]
 }
 
-/** Classic notation of a set of hand classes, COMPLETE (no "…"): pairs ("77+", "55-99", "22"), then
- *  suited and offsuit grouped by high card ("ATs+", "K9s-K2s", "AQo"), strongest groups first.
- *  `bridge` (optional) = near-range classes allowed to close a one-class hole in a run.
- *  Empty set → "—". */
-export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set()): string {
-  const groups: { s: string; w: number }[] = []
+/** Classic notation of a set of hand classes: pairs ("77+", "55-99", "22"), then suited and offsuit
+ *  grouped by high card ("ATs+", "K9s-K2s", "AQo"), strongest groups first. `bridge` (optional) =
+ *  near-range classes allowed to close a one-class hole in a run. CONCISE: only the `maxGroups`
+ *  BIGGEST families (by combos) are kept, within `maxChars` — the % badge next to it says how wide
+ *  the whole range is. Empty set → "—". */
+export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set(), maxGroups = 6, maxChars = 90): string {
+  const groups: { s: string; w: number; c: number }[] = []
   // pairs
   const pairs = bridged([...hands].filter(k => k.length === 2).map(k => R(k[0])), i => bridge.has(RANKS[i] + RANKS[i]))
   for (const run of runs(pairs)) {
     const hi = RANKS[run[0]], lo = RANKS[run[run.length - 1]]
-    groups.push({ s: run[0] === 0 && run.length > 1 ? `${lo}${lo}+` : run.length === 1 ? `${hi}${hi}` : `${lo}${lo}-${hi}${hi}`, w: run[0] })
+    groups.push({ s: run[0] === 0 && run.length > 1 ? `${lo}${lo}+` : run.length === 1 ? `${hi}${hi}` : `${lo}${lo}-${hi}${hi}`, w: run[0], c: 6 * run.length })
   }
   // suited / offsuit, by high card
   for (const suf of ['s', 'o'] as const) {
@@ -66,13 +75,76 @@ export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set(
         const top = RANKS[run[0]], bot = RANKS[run[run.length - 1]]
         const s = run[0] === h + 1 && run.length > 1 ? `${hi}${bot}${suf}+`        // up to the best kicker → "ATs+"
           : run.length === 1 ? `${hi}${top}${suf}` : `${hi}${top}${suf}-${hi}${bot}${suf}`
-        groups.push({ s, w: (suf === 's' ? 13 : 26) + h + run[0] / 13 })   // pairs < suited < offsuit, strongest first
+        groups.push({ s, w: (suf === 's' ? 13 : 26) + h + run[0] / 13, c: (suf === 's' ? 4 : 12) * run.length })   // pairs < suited < offsuit
       }
     }
   }
   if (!groups.length) return '—'
-  groups.sort((a, b) => a.w - b.w)
-  return groups.map(g => g.s).join(', ')
+  // keep the biggest families (ties → the stronger one), then print them in the classic order
+  const keep = [...groups].sort((a, b) => b.c - a.c || a.w - b.w).slice(0, maxGroups)
+  keep.sort((a, b) => a.w - b.w)
+  let out = ''
+  for (const g of keep) { const next = out ? `${out}, ${g.s}` : g.s; if (out && next.length > maxChars) break; out = next }
+  return out
+}
+
+/** The category of ONE combo on the board (see HudCatKey). */
+export function comboCat(hole: [Card, Card], board: Card[]): { k: HudCatKey; r?: string } {
+  const V = (r: string) => 14 - R(r)                       // A = 14 … 2 = 2
+  const all = [...hole, ...board]
+  const cat = bestHandScore(all).cat
+  const cnt: Record<string, number> = {}
+  for (const c of board) cnt[c.rank] = (cnt[c.rank] ?? 0) + 1
+  const mult = Object.values(cnt).sort((a, b) => b - a)
+  const bcat = board.length >= 5 ? bestHandScore(board).cat : mult[0] >= 3 ? 3 : mult[0] === 2 ? (mult[1] === 2 ? 2 : 1) : 0
+  if (cat >= 4 && cat > bcat) return { k: 'strong' }
+  if (cat === 3 && bcat < 3) return { k: 'set' }
+  if (cat === 2 && bcat < 2) return { k: 'two' }
+  const bRanks = [...new Set(board.map(c => c.rank))].sort((a, b) => V(b) - V(a))
+  const [a, b] = hole
+  if (a.rank === b.rank) {
+    if (V(a.rank) > V(bRanks[0])) return { k: 'over' }
+    if (!cnt[a.rank]) return V(a.rank) > V(bRanks[Math.min(1, bRanks.length - 1)]) ? { k: 'mid' } : { k: 'low' }
+  }
+  const hit = [a, b].filter(c => cnt[c.rank]).map(c => bRanks.indexOf(c.rank)).sort((x, y) => x - y)[0]
+  if (hit !== undefined) return hit === 0 ? { k: 'top', r: bRanks[0] } : hit === 1 ? { k: 'mid' } : { k: 'low' }
+  if (board.length < 5) {
+    for (const h of hole) {
+      if (all.filter(c => c.suit === h.suit).length >= 4) return { k: 'fd', r: h.suit }
+    }
+    const vals = new Set(all.flatMap(c => (c.rank === 'A' ? [14, 1] : [V(c.rank)])))
+    const holeV = new Set(hole.flatMap(c => (c.rank === 'A' ? [14, 1] : [V(c.rank)])))
+    for (let lo = 1; lo <= 10; lo++) {
+      const win = [0, 1, 2, 3, 4].map(d => lo + d)
+      if (win.filter(v => vals.has(v)).length >= 4 && win.some(v => holeV.has(v))) return { k: 'sd' }
+    }
+  }
+  return { k: 'air' }
+}
+
+const SUITS = ['♠', '♥', '♦', '♣'] as const
+/** Postflop read of a weighted range on the board: share of each family over the LIVE combos
+ *  (board cards removed), biggest first — families under `minShare` dropped, at most `max`. */
+export function boardCats(range: RangeWeights, board: Card[], max = 4, minShare = 0.07): HudCat[] {
+  const dead = new Set(board.map(c => c.rank + c.suit))
+  const acc = new Map<string, { k: HudCatKey; r?: string; w: number }>()
+  let tot = 0
+  for (const [key, w] of Object.entries(range)) {
+    if (!w || w <= 0) continue
+    const per = w / handCombos(key)
+    const r1 = key[0], r2 = key[1]
+    for (const s1 of SUITS) for (const s2 of SUITS) {
+      if (key.length === 2 ? s1 >= s2 : key[2] === 's' ? s1 !== s2 : s1 === s2) continue
+      if (dead.has(r1 + s1) || dead.has(r2 + s2)) continue
+      const c = comboCat([{ rank: r1, suit: s1 }, { rank: r2, suit: s2 }] as [Card, Card], board)
+      const id = c.k + (c.r ?? '')
+      const e = acc.get(id) ?? { k: c.k, r: c.r, w: 0 }
+      e.w += per; acc.set(id, e); tot += per
+    }
+  }
+  if (tot <= 0) return []
+  return [...acc.values()].map(e => ({ k: e.k, ...(e.r ? { r: e.r } : {}), p: Math.round((e.w / tot) * 100) }))
+    .filter(e => e.p >= minShare * 100).sort((a, b) => b.p - a.p).slice(0, max)
 }
 
 /** % of the 1326 starting combos still in the range (the "how wide" number next to the notation). */
@@ -103,14 +175,19 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 /** A line for the HUD after an action, or null when it adds nothing.
  *  - any voluntary action (check / call / bet / raise / all-in) → a line, and the bubble pops;
  *  - a fold AFTER having acted → a silent "Fold" line (no bubble);
- *  - a fold as the first action (never invested anything voluntarily) → nothing. */
-export function hudStep(prev: HudLine[] | undefined, action: HudAction, label: string, range: RangeWeights):
+ *  - a fold as the first action (never invested anything voluntarily) → nothing.
+ *  Postflop (`board` ≥ 3 cards) the line carries the range's FAMILIES on the board (`cats`). */
+export function hudStep(prev: HudLine[] | undefined, action: HudAction, label: string, range: RangeWeights, board: Card[] = []):
   { line: HudLine; pop: boolean } | null {
   if (action === 'FOLD') return prev && prev.length ? { line: { label: 'Fold', text: '', pct: 0, fold: true }, pop: false } : null
   const pct = rangePct(range)
+  if (board.length >= 3) return { line: { label, text: '', pct, cats: boardCats(range, board) }, pop: true }   // postflop: families, not combos
   if (pct >= HUD_ALL_PCT) return { line: { label, text: '', pct, all: true }, pop: true }
   return { line: { label, text: rangeNotation(inRange(range), nearRange(range)), pct }, pop: true }
 }
+
+/** The lines a bubble shows: at most `max` — the LAST detailed, the ones before it compacted. */
+export function hudVisible(lines: HudLine[], max = 3): HudLine[] { return lines.slice(-max) }
 
 /** Hover: which bubble (if any) a seat shows. Folded with a history → the greyed "folded" bubble;
  *  folded without one (never put money in voluntarily) → none. */

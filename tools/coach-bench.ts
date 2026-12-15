@@ -22,7 +22,7 @@ import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
 import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
 import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_account'
-import { rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
+import { comboCat, boardCats, hudVisible, rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
 import { isAdminEmail, isProRow as adminIsPro, hasLiveStripe, extendPro, isEditableTable, pkOf, cleanPatch, cleanInsert } from '../api/_admin'
 import { bearerOf as portalBearerOf, portalEligibility, portalReturnUrl, customerOf, DEFAULT_APP_URL } from '../api/_portal'
 import { providersFor, configuredProviders, needsConsentBanner, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps, QUEUE_CAP, type Queued } from '../src/renderer/src/lib/analyticsCore'
@@ -1441,9 +1441,13 @@ console.log('\nAB. Live Range HUD:')
     rangeNotation(S(['77', '88', '99', 'TT', 'JJ', 'AQs', 'KQs'])) === '77-JJ, AQs, KQs' &&
     rangeNotation(S(['22', 'A5s', 'A4s', 'A3s', 'KTo'])) === '22, A5s-A3s, KTo' && rangeNotation(S([])) === '—',
     'HUD : notation classique — paires, puis assorties, puis dépareillées ; « + » jusqu’au meilleur kicker, sinon intervalle')
-  t(rangeNotation(S(['AA', 'KK', '55', '33', 'AKs', 'QJs', 'T9s', '87s', 'AKo', 'KQo'])) === 'KK+, 55, 33, AKs, QJs, T9s, 87s, AKo, KQo' &&
-    !rangeNotation(S(['22', '33', '44', '55', '66', '77', '88', '99', 'TT', 'JJ', 'QQ', 'KK', 'AA', 'A2s', 'K2s', 'Q2s', 'J7s', 'T7s', 'ATo', 'KJo', 'QJo'])).includes('…'),
-    'HUD : la range est COMPLÈTE — tous les groupes, jamais tronquée par « … »')
+  {
+    const wide = S(['22', '33', '44', '55', '66', '77', '88', '99', 'TT', 'JJ', 'QQ', 'KK', 'AA', 'A2s', 'A3s', 'A4s', 'A5s', 'A6s', 'A7s', 'A8s', 'A9s', 'ATs', 'AJs', 'AQs', 'AKs',
+      'K9s', 'KTs', 'KJs', 'KQs', 'Q9s', 'QTs', 'QJs', 'J9s', 'JTs', 'T9s', '98s', '87s', 'ATo', 'AJo', 'AQo', 'AKo', 'KJo', 'KQo', 'QJo', 'JTo', '76s', '65s'])
+    const txt = rangeNotation(wide)
+    t(txt.split(', ').length <= 6 && txt.length <= 90 && !txt.includes('…') && txt.startsWith('22+') && txt.includes('A2s+') && txt.includes('ATo+') && !txt.includes('65s'),
+      `HUD préflop concis : ≤ 6 familles, ≤ 90 caractères, les plus grosses gardées (${txt})`)
+  }
   t(rangeNotation(S(['K9s', 'K7s', 'K6s', 'K5s', '99', '77']), S(['K8s', '88'])) === '77-99, K9s-K5s' &&
     rangeNotation(S(['K9s', 'K7s']), S([])) === 'K9s, K7s' && rangeNotation(S(['K9s', 'K6s']), S(['K8s', 'K7s'])) === 'K9s, K6s',
     'HUD : un trou d’UNE classe jouée à fréquence réelle referme l’intervalle (K9s-K5s) ; jamais un trou absent ni un trou de 2')
@@ -1479,6 +1483,23 @@ console.log('\nAB. Live Range HUD:')
   const atc = hudStep(undefined, 'CALL', 'Limp', any)
   t(!!atc && !!atc.line.all && atc.line.text === '' && atc.line.pct >= 95 && !hudStep(undefined, 'RAISE', 'Open', { AA: 6, KK: 6 })!.line.all,
     'HUD : range ≥ 95 % des combos → « Toutes les mains (ATC) » sur une ligne, jamais 25 intervalles')
+}
+
+{
+  // Postflop HUD: families on the board, not combos.
+  const C = (r: string, su: string) => ({ rank: r, suit: su }) as unknown as Parameters<typeof comboCat>[1][number]
+  const board = [C('9', '♦'), C('7', '♣'), C('2', '♦')]
+  const k = (a: string, b: string) => comboCat([C(a[0], a[1]), C(b[0], b[1])], board)
+  t(k('A♠', '9♣').k === 'top' && k('A♠', '9♣').r === '9' && k('Q♠', 'Q♣').k === 'over' && k('7♠', '7♥').k === 'set' && k('9♠', '7♥').k === 'two' &&
+    k('8♠', '7♥').k === 'mid' && k('A♦', 'K♦').k === 'fd' && k('A♦', 'K♦').r === '♦' && k('T♠', '8♥').k === 'sd' && k('A♠', 'K♣').k === 'air' && k('3♠', '2♣').k === 'low',
+    'HUD postflop : top paire (9x), overpair, brelan, double paire, paire moy., tirage couleur ♦, tirage quinte, air, petite paire')
+  const cats = boardCats({ AA: 6, KK: 6, '99': 6, AKs: 4 }, board)
+  t(cats.length >= 2 && cats.length <= 4 && cats.every(c => c.p >= 7) && cats[0].p >= cats[cats.length - 1].p && cats.some(c => c.k === 'over') && cats.some(c => c.k === 'set'),
+    'HUD postflop : familles pondérées par combos vivants, triées, ≥ 7 %, 4 au plus')
+  const l = (label: string) => ({ label, text: 'x', pct: 10 })
+  t(hudVisible([l('Open'), l('Flop Bet'), l('Turn Bet'), l('River Bet')]).map(x => x.label).join('|') === 'Flop Bet|Turn Bet|River Bet' &&
+    !!hudStep(undefined, 'BET', 'Flop Bet', { AA: 6 }, board)!.line.cats && hudStep(undefined, 'BET', 'Flop Bet', { AA: 6 }, board)!.line.text === '',
+    'HUD : 3 lignes au plus (la dernière détaillée) ; postflop la ligne porte des familles, jamais des combos')
 }
 
 console.log('\n' + '═'.repeat(52))

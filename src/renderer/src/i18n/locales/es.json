@@ -2268,8 +2268,20 @@
   },
   "hud": {
     "toggle": "Rangos {{state}}",
-    "pct": "{{pct}} % de manos",
+    "pct": "{{pct}} % de manos",
     "all": "Todas las manos (ATC)",
+    "cat": {
+      "strong": "Escalera+",
+      "set": "Trío",
+      "two": "Doble pareja",
+      "over": "Overpair",
+      "top": "Top pair ({{r}}x)",
+      "mid": "Pareja media",
+      "low": "Pareja baja",
+      "fd": "Proyecto de color {{r}}",
+      "sd": "Proyecto de escalera",
+      "air": "Aire"
+    },
     "folded": "Retirado"
   }
 }

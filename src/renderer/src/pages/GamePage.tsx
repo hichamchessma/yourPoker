@@ -40,7 +40,7 @@ import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
 import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
 import { useFxStore } from '../store/fxStore'
-import { hudLabel, hudStep, hudHoverStyle, type HudLine, type HudAction, type Street } from '../lib/rangeHud'
+import { hudLabel, hudStep, hudHoverStyle, hudVisible, type HudLine, type HudCat, type HudAction, type Street } from '../lib/rangeHud'
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
 import { useUsage } from '../store/usageStore'
@@ -928,6 +928,12 @@ export default function GamePage(): JSX.Element {
     return { left: `${x}%`, top: `${y}%`, transform: 'translate(-50%,-50%)' }
   }
 
+  /** Postflop HUD line: the range's families on the board, one short line ("Top paire (9x) 34 %, Tirage couleur ♦ 18 %"). */
+  function hudCatsText(cats: HudCat[]): string {
+    if (!cats.length) return '—'
+    return cats.map(c => `${t(`hud.cat.${c.k}`, { r: c.r ?? '' })}\u00a0${c.p}\u202f%`).join(', ')
+  }
+
   /** Live Range HUD bubble of one seat — a child of its SeatPanel, anchored TOWARDS the table centre
    *  with a clear gap so it never covers the avatar / name: left-side seats → to the right of the panel,
    *  right-side seats → to its left, top seats → below it, bottom (hero) seat → above its cards.
@@ -950,28 +956,32 @@ export default function GamePage(): JSX.Element {
       : side === 'L' ? { left: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
       : side === 'R' ? { right: g(10), ...(upper ? { top: 80 } : { bottom: 0 }) }
       : side === 'T' ? { top: g(8), left: '50%' }
-      : { bottom: g(56), left: '50%' }
+      : portraitTable ? { bottom: g(8), left: '50%' }      // portrait: no room beside the hero → just above his cards
+      : { left: g(10), top: 80 }                           // landscape: RIGHT of the hero's cards, clear of POT TOTAL
+    const heroSide = side === 'B' && !portraitTable
     const origin = low ? (side === 'L' ? 'left bottom' : 'right bottom')
       : side === 'L' ? (upper ? 'left top' : 'left bottom') : side === 'R' ? (upper ? 'right top' : 'right bottom')
-      : side === 'T' ? 'center top' : 'center bottom'
+      : side === 'T' ? 'center top' : heroSide ? 'left bottom' : 'center bottom'
     const folded = v.style === 'folded'
     // The latest line always shows its WHOLE range; an earlier line keeps its range only when it is
     // short (a tight open, a 3-bet) — a wide limp / call earlier in the hand collapses to « label + % ».
-    const hi = lines.reduce((h, l, i) => (l.fold ? h : i), -1)
+    const shown = hudVisible(lines)
+    const hiShown = shown.reduce((h, l, i) => (l.fold ? h : i), -1)
     return (
-      <motion.div key={`hud${v.n}`} className="absolute pointer-events-none" style={{ ...box, transform: side === 'T' || side === 'B' ? 'translateX(-50%)' : undefined }}
+      <motion.div key="hud" className="absolute pointer-events-none" style={{ ...box, transform: heroSide ? 'translateY(-100%)' : side === 'T' || side === 'B' ? 'translateX(-50%)' : undefined }}
         initial={{ opacity: 0 }} animate={{ opacity: folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
         <div className={`rounded-xl border px-2.5 py-1.5 shadow-2xl ${folded ? 'border-white/15 bg-[#1a1d24]/95 grayscale' : 'border-emerald-400/45 bg-[#06130f]/95'}`}
-          style={{ width: 'max-content', maxWidth: portraitTable ? (side === 'L' || side === 'R' ? 'min(185px, 47vw)' : 'min(210px, 54vw)') : 270, fontSize: 11, transform: k !== 1 ? `scale(${1 / k})` : undefined, transformOrigin: origin, textAlign: 'left' }}>
+          style={{ width: 'max-content', maxWidth: heroSide ? 'min(190px, 15vw)' : portraitTable ? (side === 'L' || side === 'R' ? 'min(185px, 47vw)' : side === 'B' ? 'min(190px, 48vw)' : 'min(210px, 54vw)') : 270, whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11, transform: k !== 1 ? `scale(${1 / k})` : undefined, transformOrigin: origin, textAlign: 'left' }}>
           {folded && <span className="inline-block mb-1 px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
-          {lines.map((l, i) => {
-            const on = i === hi && !folded
+          {shown.map((l, i) => {
+            const on = i === hiShown && !folded
+            const detail = i === hiShown                       // only the latest action is spelled out
             return (
               <div key={i} className={`leading-snug ${i ? 'mt-0.5' : ''} ${on ? 'text-white' : 'text-white/45'}`}>
                 <span className={`font-black ${l.fold ? 'text-red-300/70' : on ? 'text-emerald-300' : ''}`}>{l.label}</span>
-                {!l.fold && <span className={`ml-1 px-1 py-[0.5px] rounded text-[9px] font-bold align-[1px] ${on ? 'bg-emerald-400/15 text-emerald-200/90' : 'bg-white/5 text-white/40'}`}>{t('hud.pct', { pct: l.pct })}</span>}
-                {!l.fold && l.all && <span className="font-semibold tracking-tight"> : {t('hud.all')}</span>}
-                {!l.fold && !l.all && (on || folded || l.text.length <= 60) && <span className="font-semibold tracking-tight"> : {l.text}</span>}
+                {!l.fold && !detail && <span className="font-semibold"> · {l.pct}{'\u202f'}%</span>}
+                {!l.fold && detail && <span className={`ml-1 px-1 py-[0.5px] rounded text-[9px] font-bold align-[1px] ${on ? 'bg-emerald-400/15 text-emerald-200/90' : 'bg-white/5 text-white/40'}`}>{t('hud.pct', { pct: l.pct })}</span>}
+                {!l.fold && detail && <span className="font-semibold tracking-tight"> : {l.all ? t('hud.all') : l.cats ? hudCatsText(l.cats) : l.text}</span>}
               </div>
             )
           })}
@@ -1466,7 +1476,7 @@ export default function GamePage(): JSX.Element {
     if ((['CHECK', 'CALL', 'BET', 'RAISE', 'ALL-IN', 'FOLD'] as string[]).includes(action)) {
       const street: Street = preflop ? 'preflop' : board.length === 3 ? 'flop' : board.length === 4 ? 'turn' : 'river'
       const step = hudStep(hudLinesRef.current[seatIdx], action as HudAction,
-        hudLabel(action as HudAction, street, raisesSoFar, ctx.limpers), rangeRef.current[seatIdx])
+        hudLabel(action as HudAction, street, raisesSoFar, ctx.limpers), rangeRef.current[seatIdx], board)
       if (step) {
         ;(hudLinesRef.current[seatIdx] ??= []).push(step.line)
         if (step.pop && rangeHudRef.current && !noHelp) popHud(seatIdx, 'active')
@@ -3753,7 +3763,7 @@ export default function GamePage(): JSX.Element {
                   fire={cineOn && !seat.isFolded ? seat.fire : undefined}
                   profile={seatReads?.[seat.idx]}
                   hud={hudBubble(seat.idx, pos, compactTable ? 0.66 : portraitTable ? (seat.isHero ? 0.94 : 0.6) : 1)}
-                  onEnter={rangeHud && !noHelp ? () => { const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
+                  onEnter={rangeHud && !noHelp ? () => { if (hudPop[seat.idx]) return; const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
                     : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}

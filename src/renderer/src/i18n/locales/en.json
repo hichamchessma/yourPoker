@@ -2270,6 +2270,18 @@
     "toggle": "Ranges {{state}}",
     "pct": "{{pct}}% of hands",
     "all": "Any two cards (ATC)",
+    "cat": {
+      "strong": "Straight+",
+      "set": "Set / trips",
+      "two": "Two pair",
+      "over": "Overpair",
+      "top": "Top pair ({{r}}x)",
+      "mid": "Middle pair",
+      "low": "Small pair",
+      "fd": "Flush draw {{r}}",
+      "sd": "Straight draw",
+      "air": "Air"
+    },
     "folded": "Folded"
   }
 }

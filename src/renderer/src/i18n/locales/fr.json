@@ -2268,8 +2268,20 @@
   },
   "hud": {
     "toggle": "Ranges {{state}}",
-    "pct": "{{pct}} % des mains",
+    "pct": "{{pct}} % des mains",
     "all": "Toutes les mains (ATC)",
+    "cat": {
+      "strong": "Quinte+",
+      "set": "Brelan",
+      "two": "Double paire",
+      "over": "Overpair",
+      "top": "Top paire ({{r}}x)",
+      "mid": "Paire moy.",
+      "low": "Petite paire",
+      "fd": "Tirage couleur {{r}}",
+      "sd": "Tirage quinte",
+      "air": "Air"
+    },
     "folded": "Couché"
   }
 }
