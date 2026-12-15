@@ -52,22 +52,29 @@ function bridged(members: number[], bridgeable: (i: number) => boolean): number[
   return [...set]
 }
 
-/** Classic notation of a set of hand classes: pairs ("77+", "55-99", "22"), then suited and offsuit
- *  grouped by high card ("ATs+", "K9s-K2s", "AQo"), strongest groups first. `bridge` (optional) =
- *  near-range classes allowed to close a one-class hole in a run. CONCISE: only the `maxGroups`
- *  BIGGEST families (by combos) are kept, within `maxChars` — the % badge next to it says how wide
- *  the whole range is. Empty set → "—". */
+/** Classic notation of a set of hand classes, CONCISE:
+ *  - pairs: "77+", "55-99", "22";
+ *  - suited with an A / K / Q high card: by row ("ATs+", "K9s-K5s");
+ *  - suited J-high and below: by DIAGONAL — connectors "JTs-65s", one-gappers "J9s-86s",
+ *    two-gappers "J8s-75s"… (how players actually think of them);
+ *  - offsuit: by row ("ATo+", "KJo+", "QJo").
+ *  `bridge` (optional) = near-range classes allowed to close a one-class hole in a run.
+ *  At most `maxGroups` families within `maxChars`: the biggest pair group, the suited connectors
+ *  and one-gappers are ALWAYS kept when the range has them (4 combos each, a pure size sort
+ *  dropped them behind every "…o+"), the rest by combos. Printed strongest first. Empty → "—". */
 export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set(), maxGroups = 6, maxChars = 90): string {
-  const groups: { s: string; w: number; c: number }[] = []
+  type G = { s: string; w: number; c: number; must?: boolean }
+  const groups: G[] = []
   // pairs
   const pairs = bridged([...hands].filter(k => k.length === 2).map(k => R(k[0])), i => bridge.has(RANKS[i] + RANKS[i]))
   for (const run of runs(pairs)) {
     const hi = RANKS[run[0]], lo = RANKS[run[run.length - 1]]
     groups.push({ s: run[0] === 0 && run.length > 1 ? `${lo}${lo}+` : run.length === 1 ? `${hi}${hi}` : `${lo}${lo}-${hi}${hi}`, w: run[0], c: 6 * run.length })
   }
-  // suited / offsuit, by high card
+  const J = R('J')
+  // rows: suited A / K / Q, offsuit every high card
   for (const suf of ['s', 'o'] as const) {
-    for (let h = 0; h < 12; h++) {
+    for (let h = 0; h < (suf === 's' ? J : 12); h++) {
       const hi = RANKS[h]
       const kick = bridged([...hands].filter(k => k.length === 3 && k[2] === suf && R(k[0]) === h).map(k => R(k[1])),
         i => i < 13 && bridge.has(`${hi}${RANKS[i]}${suf}`))
@@ -75,17 +82,34 @@ export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set(
         const top = RANKS[run[0]], bot = RANKS[run[run.length - 1]]
         const s = run[0] === h + 1 && run.length > 1 ? `${hi}${bot}${suf}+`        // up to the best kicker → "ATs+"
           : run.length === 1 ? `${hi}${top}${suf}` : `${hi}${top}${suf}-${hi}${bot}${suf}`
-        groups.push({ s, w: (suf === 's' ? 13 : 26) + h + run[0] / 13, c: (suf === 's' ? 4 : 12) * run.length })   // pairs < suited < offsuit
+        groups.push({ s, w: (suf === 's' ? 13 : 40) + h + run[0] / 13, c: (suf === 's' ? 4 : 12) * run.length })
       }
     }
   }
+  // diagonals: suited J-high and below, by gap (0 = connectors, 1 = one-gappers…)
+  for (let gap = 0; gap <= 10; gap++) {
+    const key = (i: number) => `${RANKS[i]}${RANKS[i + gap + 1]}s`
+    const tops: number[] = []
+    for (let i = J; i + gap + 1 <= 12; i++) if (hands.has(key(i))) tops.push(i)
+    for (const run of runs(bridged(tops, i => i + gap + 1 <= 12 && bridge.has(key(i))))) {
+      const a = key(run[0]), z = key(run[run.length - 1])
+      groups.push({ s: run.length === 1 ? a : `${a}-${z}`, w: 26 + gap + run[0] / 13, c: 4 * run.length, must: gap <= 1 && run.length >= 2 })
+    }
+  }
   if (!groups.length) return '—'
-  // keep the biggest families (ties → the stronger one), then print them in the classic order
-  const keep = [...groups].sort((a, b) => b.c - a.c || a.w - b.w).slice(0, maxGroups)
+  const bigPair = groups.filter(g => g.w < 13).sort((a, b) => b.c - a.c)[0]
+  if (bigPair) bigPair.must = true
+  const must = groups.filter(g => g.must).sort((a, b) => b.c - a.c).slice(0, maxGroups)
+  const rest = groups.filter(g => !must.includes(g)).sort((a, b) => b.c - a.c || a.w - b.w)
+  const keep = [...must, ...rest.slice(0, Math.max(0, maxGroups - must.length))]
   keep.sort((a, b) => a.w - b.w)
-  let out = ''
-  for (const g of keep) { const next = out ? `${out}, ${g.s}` : g.s; if (out && next.length > maxChars) break; out = next }
-  return out
+  // ≤ maxChars, never dropping a "must" family for a bigger one printed earlier
+  let out = keep.map(g => g.s)
+  while (out.length > 1 && out.join(', ').length > maxChars) {
+    const drop = keep.filter(g => out.includes(g.s) && !g.must).sort((a, b) => a.c - b.c)[0] ?? keep.filter(g => out.includes(g.s)).sort((a, b) => a.c - b.c)[0]
+    out = out.filter(x => x !== drop.s)
+  }
+  return out.join(', ')
 }
 
 /** The category of ONE combo on the board (see HudCatKey). */

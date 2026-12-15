@@ -1445,7 +1445,7 @@ console.log('\nAB. Live Range HUD:')
     const wide = S(['22', '33', '44', '55', '66', '77', '88', '99', 'TT', 'JJ', 'QQ', 'KK', 'AA', 'A2s', 'A3s', 'A4s', 'A5s', 'A6s', 'A7s', 'A8s', 'A9s', 'ATs', 'AJs', 'AQs', 'AKs',
       'K9s', 'KTs', 'KJs', 'KQs', 'Q9s', 'QTs', 'QJs', 'J9s', 'JTs', 'T9s', '98s', '87s', 'ATo', 'AJo', 'AQo', 'AKo', 'KJo', 'KQo', 'QJo', 'JTo', '76s', '65s'])
     const txt = rangeNotation(wide)
-    t(txt.split(', ').length <= 6 && txt.length <= 90 && !txt.includes('…') && txt.startsWith('22+') && txt.includes('A2s+') && txt.includes('ATo+') && !txt.includes('65s'),
+    t(txt.split(', ').length <= 6 && txt.length <= 90 && !txt.includes('…') && txt.startsWith('22+') && txt.includes('A2s+') && txt.includes('JTs-65s'),
       `HUD préflop concis : ≤ 6 familles, ≤ 90 caractères, les plus grosses gardées (${txt})`)
   }
   t(rangeNotation(S(['K9s', 'K7s', 'K6s', 'K5s', '99', '77']), S(['K8s', '88'])) === '77-99, K9s-K5s' &&
@@ -1500,6 +1500,22 @@ console.log('\nAB. Live Range HUD:')
   t(hudVisible([l('Open'), l('Flop Bet'), l('Turn Bet'), l('River Bet')]).map(x => x.label).join('|') === 'Flop Bet|Turn Bet|River Bet' &&
     !!hudStep(undefined, 'BET', 'Flop Bet', { AA: 6 }, board)!.line.cats && hudStep(undefined, 'BET', 'Flop Bet', { AA: 6 }, board)!.line.text === '',
     'HUD : 3 lignes au plus (la dernière détaillée) ; postflop la ligne porte des familles, jamais des combos')
+}
+
+{
+  // Suited connectors / gappers: valued above the medium offsuit hands, and always shown (diagonal notation).
+  const rep3 = (k: string) => [{ rank: k[0], suit: '♥' }, { rank: k[1], suit: k[2] === 's' ? '♥' : '♦' }] as unknown as Parameters<typeof preflopStrength>
+  const ps = (k: string) => preflopStrength(...rep3(k))
+  const isoSet = (pos: string) => { const set = new Set<string>(); for (const k of HAND_KEYS) if (preflopProbs(ps(k), POS_BONUS[pos], 0, 2, 1, 1, { key: k, limpers: 1 }).aggr > 0) set.add(k); return set }
+  const co = isoSet('CO')
+  const hj = new Set<string>(); for (const k of HAND_KEYS) if (preflopProbs(ps(k), POS_BONUS.HJ, 0, 2, 1, 1, { key: k }).aggr > 0) hj.add(k)
+  t(['87s', '76s', '65s', 'T8s', '97s'].every(k => hj.has(k)) && !hj.has('J9o') && !hj.has('T9o') && hj.has('KJo') &&
+    ['JTs', 'T9s', '98s', '87s', '76s', '65s', 'T8s', '97s', 'QJs', 'KJs'].every(k => co.has(k)) && !co.has('J9o') && !co.has('Q9o') && !co.has('K9o'),
+    'préflop (open / iso) : suited connectors / gappers devant J9o / T9o / Q9o / K9o — open HJ et iso CO les contiennent, pas les offsuit moyens')
+  const txt = rangeNotation(co)
+  t(/JTs-[0-9]{2}s/.test(txt) && /J9s-[0-9]{2}s/.test(txt) && txt.split(', ').length <= 6 && txt.length <= 90 &&
+    rangeNotation(new Set(['AA', 'KK', 'AKs', 'AKo', 'AQo', 'AJo', 'ATo', 'KQo', 'KJo', 'QJo', 'JTo', 'T9s', '98s', '87s'])).includes('T9s-87s'),
+    `HUD : connecteurs / gappers suited en diagonale (JTs-65s, J9s-86s), toujours dans les 6 familles (${txt})`)
 }
 
 console.log('\n' + '═'.repeat(52))

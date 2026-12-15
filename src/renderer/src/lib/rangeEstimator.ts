@@ -96,7 +96,7 @@ export const POS_BONUS: Record<string, number> = {
 
 // Chen formula — a fine-grained, widely-used preflop hand ranking (~ -1 … 20).
 // Far more resolution than a coarse chart, so position-based thresholds map to
-// realistic range widths. MUST stay identical to the copy in GamePage.tsx.
+// realistic range widths. The ONLY copy: GamePage's bots import it from here.
 export function preflopStrength(c1: Card, c2: Card): number {
   const r1 = RV[c1.rank] ?? 2, r2 = RV[c2.rank] ?? 2
   const hi = Math.max(r1, r2), lo = Math.min(r1, r2)
@@ -161,6 +161,8 @@ const JAM_CALL_EQ: Record<string, number> = {
 }
 // A re-raise this big (in BB to call) is a call-OFF decision: pot odds, not flat ranges.
 const CALL_OFF_BB = 18
+// J9o, T9o, Q9o, K9o, 98o… = offsuit, no ace, second card below T (KJo / QJo / KTo / QTo / JTo stay broadway)
+const OFFSUIT_MEDIUM = /^[KQJT98765432][98765432]o$/, OFFSUIT_MEDIUM_PENALTY = 0.4
 const ISO_TIGHT = 0.5, ISO_TIGHT_PER = 0.25   // iso-raise over limpers: +0.5 Chen, +0.25 per extra limper
 export function preflopProbs(psv: number, posBonus: number, priorRaises: number, tier: number, toCall: number, priceBB = 0, st: PreflopStyle = {}): Record<ActCat, number> {
   // Chen-scale thresholds. openTh maps to realistic widths:
@@ -192,6 +194,11 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
 
   // Unopened pot — open our position range, otherwise check (BB) / fold.
   if (priorRaises <= 0) {
+    // RAISING first in (open / iso): offsuit NON-broadway, non-ace hands (J9o, T9o, Q9o, K9o, 98o…)
+    // rank BELOW the suited connectors / gappers of the same Chen value — they play badly multiway
+    // and are dominated — so the raising range fills with 87s-65s, T8s, 97s before J9o / T9o.
+    // Scoped to the raise decision: flat / limp ranges (and everything read from them) are unchanged.
+    if (!fish && !live && OFFSUIT_MEDIUM.test(key)) psv -= OFFSUIT_MEDIUM_PENALTY
     if (toCall <= 0) return psv >= openTh ? RAISE : { fold: 0, check: 1, call: 0, aggr: 0 }  // BB option: raise limpers or check free
     if (psv >= openTh) {
       // The fish OPEN-LIMPS half of its (non-premium) opening range instead of raising

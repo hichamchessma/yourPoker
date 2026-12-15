@@ -19,7 +19,7 @@ import { playSound, playDeal, playSiren } from '../lib/sound'
 import SoundToggle from '../components/SoundToggle'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 import {
-  initRange, applyAction, rangeView, actionSummary, preflopProbs, HAND_KEYS, POS_BONUS,
+  initRange, applyAction, rangeView, actionSummary, preflopProbs, preflopStrength, HAND_KEYS, POS_BONUS,
   // madeStrength / hasStrongDraw live in the estimator so the BOTS and the shown RANGES
   // read a hand exactly the same way (they used to be duplicated here and drifted apart).
   madeStrength, hasStrongDraw,
@@ -121,7 +121,6 @@ interface ChipFlight {
 // ─── Constants ───────────────────────────────────────────────────────────────
 const SUITS: Suit[] = ['♠', '♥', '♦', '♣']
 const RANKS = ['2','3','4','5','6','7','8','9','T','J','Q','K','A']
-const RV: Record<string, number> = {2:2,3:3,4:4,5:5,6:6,7:7,8:8,9:9,T:10,J:11,Q:12,K:13,A:14}
 const POS: Record<number, string[]> = {
   2:['BTN/SB','BB'], 3:['BTN','SB','BB'], 4:['BTN','SB','BB','UTG'],
   5:['BTN','SB','BB','UTG','CO'], 6:['BTN','SB','BB','UTG','HJ','CO'],
@@ -195,21 +194,7 @@ function sampleHandFromRange(range: RangeWeights, used: Set<string>): [Card, Car
 }
 
 // ─── Bot AI helpers ───────────────────────────────────────────────────────────
-// Chen formula — fine-grained preflop hand ranking (~ -1 … 20). MUST stay
-// identical to the copy in lib/rangeEstimator.ts so bots & the range estimator
-// share the exact same preflop strength scale.
-function preflopStrength(c1: Card, c2: Card): number {
-  const r1 = RV[c1.rank] ?? 2, r2 = RV[c2.rank] ?? 2
-  const hi = Math.max(r1, r2), lo = Math.min(r1, r2)
-  const val = (r: number) => r === 14 ? 10 : r === 13 ? 8 : r === 12 ? 7 : r === 11 ? 6 : r / 2
-  if (r1 === r2) return Math.max(5, val(hi) * 2)            // pair
-  let s = val(hi)
-  if (c1.suit === c2.suit) s += 2                            // suited bonus
-  const gap = hi - lo - 1                                    // cards between
-  if (gap === 1) s -= 1; else if (gap === 2) s -= 2; else if (gap === 3) s -= 4; else if (gap >= 4) s -= 5
-  if (hi - lo <= 2 && hi < 12) s += 1                        // straight bonus (both below Q)
-  return s                                                   // unrounded → finer thresholds
-}
+// Preflop hand strength: imported from lib/rangeEstimator (ONE scale for bots + estimator).
 
 // ─── Deck & evaluation ───────────────────────────────────────────────────────
 function mkDeck(): Card[] { return SUITS.flatMap(s => RANKS.map(r => ({ rank: r, suit: s }))) }
@@ -355,7 +340,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
 
   return (
     <div className={`absolute flex flex-col items-center gap-0.5 transition-all duration-500 ${seat.isSittingOut?'opacity-50':''}`}
-      style={{...style,zIndex:hud?30:seat.isActive?20:8}} onMouseEnter={onEnter}>
+      style={{...style,zIndex:hud?55:seat.isActive?20:8}}   /* range bubble above bet stacks (22-26) and chip flights (50) */ onMouseEnter={onEnter}>
       <AnimatePresence>{hud}</AnimatePresence>
       {/* Hole cards — hovering here shows the RANGE (not the bet panel). Only the
           cards are dimmed when folded; name & stack stay readable. Height is RESERVED
@@ -732,12 +717,15 @@ export default function GamePage(): JSX.Element {
   const hudLinesRef = useRef<Record<number, HudLine[]>>({})
   const [rangeHud, setRangeHud] = useState<boolean>(() => { try { return localStorage.getItem('yourpoker_range_hud') === '1' } catch { return false } })
   const rangeHudRef = useRef(rangeHud)
-  const [hudPop, setHudPop] = useState<Record<number, { n: number; style: 'active' | 'folded' }>>({})
+  const [hudPop, setHudPop] = useState<Record<number, { n: number; style: 'active' | 'folded'; out?: boolean }>>({})
   const hudNonce = useRef(0)
   const popHud = (idx: number, style: 'active' | 'folded') => {
     const n = ++hudNonce.current
     setHudPop(p => ({ ...p, [idx]: { n, style } }))
-    setTimeout(() => setHudPop(p => (p[idx]?.n === n ? (({ [idx]: _, ...rest }) => rest)(p) : p)), 3000)
+    // Fade out IN PLACE first (the seat keeps its raised z-index while it fades, so no bet chip
+    // pops over the text), then drop the entry.
+    setTimeout(() => setHudPop(p => (p[idx]?.n === n ? { ...p, [idx]: { ...p[idx], out: true } } : p)), 3000)
+    setTimeout(() => setHudPop(p => (p[idx]?.n === n ? (({ [idx]: _, ...rest }) => rest)(p) : p)), 3300)
   }
   const toggleRangeHud = () => {
     const v = !rangeHudRef.current
@@ -969,7 +957,7 @@ export default function GamePage(): JSX.Element {
     const hiShown = shown.reduce((h, l, i) => (l.fold ? h : i), -1)
     return (
       <motion.div key="hud" className="absolute pointer-events-none" style={{ ...box, transform: heroSide ? 'translateY(-100%)' : side === 'T' || side === 'B' ? 'translateX(-50%)' : undefined }}
-        initial={{ opacity: 0 }} animate={{ opacity: folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
+        initial={{ opacity: 0 }} animate={{ opacity: v.out ? 0 : folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
         <div className={`rounded-xl border px-2.5 py-1.5 shadow-2xl ${folded ? 'border-white/15 bg-[#1a1d24]/95 grayscale' : 'border-emerald-400/45 bg-[#06130f]/95'}`}
           style={{ width: 'max-content', maxWidth: heroSide ? 'min(190px, 15vw)' : portraitTable ? (side === 'L' || side === 'R' ? 'min(185px, 47vw)' : side === 'B' ? 'min(190px, 48vw)' : 'min(210px, 54vw)') : 270, whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11, transform: k !== 1 ? `scale(${1 / k})` : undefined, transformOrigin: origin, textAlign: 'left' }}>
           {folded && <span className="inline-block mb-1 px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
@@ -3763,7 +3751,7 @@ export default function GamePage(): JSX.Element {
                   fire={cineOn && !seat.isFolded ? seat.fire : undefined}
                   profile={seatReads?.[seat.idx]}
                   hud={hudBubble(seat.idx, pos, compactTable ? 0.66 : portraitTable ? (seat.isHero ? 0.94 : 0.6) : 1)}
-                  onEnter={rangeHud && !noHelp ? () => { if (hudPop[seat.idx]) return; const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
+                  onEnter={rangeHud && !noHelp ? () => { if (hudPop[seat.idx] && !hudPop[seat.idx].out) return; const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
                     : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
