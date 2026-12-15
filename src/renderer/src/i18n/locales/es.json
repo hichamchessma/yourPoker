@@ -2265,5 +2265,9 @@
     "currentDenied": "Elección actual: rechazado",
     "close": "Cerrar",
     "manage": "Cookies"
+  },
+  "hud": {
+    "toggle": "Rangos {{state}}",
+    "folded": "Retirado"
   }
 }

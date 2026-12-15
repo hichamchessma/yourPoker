@@ -22,6 +22,7 @@ import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
 import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
 import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_account'
+import { rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
 import { isAdminEmail, isProRow as adminIsPro, hasLiveStripe, extendPro, isEditableTable, pkOf, cleanPatch, cleanInsert } from '../api/_admin'
 import { bearerOf as portalBearerOf, portalEligibility, portalReturnUrl, customerOf, DEFAULT_APP_URL } from '../api/_portal'
 import { providersFor, configuredProviders, needsConsentBanner, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps, QUEUE_CAP, type Queued } from '../src/renderer/src/lib/analyticsCore'
@@ -1430,6 +1431,35 @@ console.log('AA. Freemium (gratuit vs PRO):')
     t(JSON.stringify(s) === JSON.stringify({ cycle: 'yearly', score: 72 }), 'props : e-mail, ids, valeurs non primitives retirés')
     t(sanitizeProps({ email: 'x' }) === undefined && sanitizeProps(undefined) === undefined, 'props : rien de propre → undefined')
   }
+}
+
+// ════ AB. LIVE RANGE HUD (lib/rangeHud.ts) : notation, libellés, règles des bulles ════
+console.log('\nAB. Live Range HUD:')
+{
+  const S = (a: string[]) => new Set(a)
+  t(rangeNotation(S(['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77', 'AKs', 'AQs', 'AJs', 'ATs', 'KQs', 'KJs', 'AKo', 'AQo'])) === '77+, ATs+, KJs+, AQo+' &&
+    rangeNotation(S(['77', '88', '99', 'TT', 'JJ', 'AQs', 'KQs'])) === '77-JJ, AQs, KQs' &&
+    rangeNotation(S(['22', 'A5s', 'A4s', 'A3s', 'KTo'])) === '22, A5s-A3s, KTo' && rangeNotation(S([])) === '—',
+    'HUD : notation classique — paires, puis assorties, puis dépareillées ; « + » jusqu’au meilleur kicker, sinon intervalle')
+  t(rangeNotation(S(['AA', 'KK', '55', '33', 'AKs', 'QJs', 'T9s', '87s', 'AKo', 'KQo']), 4) === 'KK+, 55, 33, AKs, …',
+    'HUD : au-delà de N groupes, les plus forts d’abord puis « … » (bulle lisible)')
+  const r: Record<string, number> = {}; for (const k of ['AA', 'AKs', 'AKo', '72o']) r[k] = 0
+  r.AA = 6; r.AKs = 4; r.AKo = 3; r['72o'] = 12 * 0.2
+  const inn = inRange(r)
+  t(inn.has('AA') && inn.has('AKs') && !inn.has('AKo') && !inn.has('72o') && rangePct({ AA: 6, KK: 6 }) === 1,
+    'HUD : « dans la range » = fréquence par combo (poids ÷ combos) ≥ la moitié de la meilleure — jamais le poids brut')
+  t([hudLabel('RAISE', 'preflop', 0), hudLabel('RAISE', 'preflop', 0, 2), hudLabel('RAISE', 'preflop', 1), hudLabel('RAISE', 'preflop', 2), hudLabel('CALL', 'preflop', 0),
+    hudLabel('CALL', 'preflop', 1), hudLabel('CALL', 'preflop', 2), hudLabel('CHECK', 'preflop', 0), hudLabel('BET', 'flop', 0), hudLabel('RAISE', 'turn', 1),
+    hudLabel('CALL', 'river', 1), hudLabel('ALL-IN', 'preflop', 1), hudLabel('ALL-IN', 'flop', 0)].join('|') ===
+    'Open|Iso|3-Bet|4-Bet|Limp|Call|Call 3B|Check|Flop Bet|Turn Raise|River Call|All-in|Flop All-in',
+    'HUD : libellés Open / Iso / 3-Bet / 4-Bet / Limp / Call / Call 3B / Check BB, puis « Flop Bet », « Turn Raise »…')
+  const rg = { AA: 6, KK: 6 }
+  const first = hudStep(undefined, 'RAISE', 'Open', rg), foldFirst = hudStep(undefined, 'FOLD', 'Fold', rg), foldLater = hudStep([first!.line], 'FOLD', 'Fold', rg)
+  t(!!first && first.pop && first.line.text === 'KK+' && foldFirst === null && !!foldLater && !foldLater.pop && !!foldLater.line.fold,
+    'HUD : action volontaire → ligne + bulle ; fold d’entrée → rien ; fold après avoir misé → ligne « Fold » SILENCIEUSE (pas de bulle)')
+  t(hudHoverStyle([first!.line], false) === 'active' && hudHoverStyle([first!.line, foldLater!.line], true) === 'folded' &&
+    hudHoverStyle(undefined, true) === null && hudHoverStyle([], false) === null,
+    'HUD survol : en jeu → bulle normale ; couché après avoir investi → bulle grisée ; couché sans rien investir → aucune bulle')
 }
 
 console.log('\n' + '═'.repeat(52))

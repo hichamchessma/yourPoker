@@ -40,6 +40,7 @@ import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
 import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
 import { useFxStore } from '../store/fxStore'
+import { hudLabel, hudStep, hudHoverStyle, type HudLine, type HudAction, type Street } from '../lib/rangeHud'
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
 import { useUsage } from '../store/usageStore'
@@ -303,7 +304,7 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
@@ -315,6 +316,8 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
   fire?:'agg'|'call'
   /** EXPLOIT mode: the profiler's read of this opponent (archetype chip + VPIP/PFR). */
   profile?:ExploitRead
+  /** Live Range HUD: hovering the seat replays its range bubble. */
+  onEnter?:()=>void
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -350,7 +353,7 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
 
   return (
     <div className={`absolute flex flex-col items-center gap-0.5 transition-all duration-500 ${seat.isSittingOut?'opacity-50':''}`}
-      style={{...style,zIndex:seat.isActive?20:8}}>
+      style={{...style,zIndex:seat.isActive?20:8}} onMouseEnter={onEnter}>
       {/* Hole cards — hovering here shows the RANGE (not the bet panel). Only the
           cards are dimmed when folded; name & stack stay readable. Height is RESERVED
           permanently (always 80) so the profile zone never shifts up/down during the
@@ -722,6 +725,22 @@ export default function GamePage(): JSX.Element {
   // Per-seat HISTORY of range snapshots (one per action) so the hover popup can
   // replay the "film" of how that player's range narrowed across the hand.
   const rangeHistoryRef = useRef<Record<number, RangeStep[]>>({})
+  // ── Live Range HUD: one line per voluntary action, per seat, for the current hand (lib/rangeHud) ──
+  const hudLinesRef = useRef<Record<number, HudLine[]>>({})
+  const [rangeHud, setRangeHud] = useState<boolean>(() => { try { return localStorage.getItem('yourpoker_range_hud') === '1' } catch { return false } })
+  const rangeHudRef = useRef(rangeHud)
+  const [hudPop, setHudPop] = useState<Record<number, { n: number; style: 'active' | 'folded' }>>({})
+  const hudNonce = useRef(0)
+  const popHud = (idx: number, style: 'active' | 'folded') => {
+    const n = ++hudNonce.current
+    setHudPop(p => ({ ...p, [idx]: { n, style } }))
+    setTimeout(() => setHudPop(p => (p[idx]?.n === n ? (({ [idx]: _, ...rest }) => rest)(p) : p)), 3000)
+  }
+  const toggleRangeHud = () => {
+    const v = !rangeHudRef.current
+    rangeHudRef.current = v; setRangeHud(v); if (!v) setHudPop({})
+    try { localStorage.setItem('yourpoker_range_hud', v ? '1' : '0') } catch { /* private mode */ }
+  }
   // Opponent range popup kept open while the cursor is over it (so the scrubber is
   // usable); a short grace timer lets the cursor travel from the cards to the popup.
   const [oppPanelHover, setOppPanelHover] = useState(false)
@@ -1387,6 +1406,17 @@ export default function GamePage(): JSX.Element {
       view: rangeView(rangeRef.current[seatIdx]), move: meta.move, effect: meta.effect + sizingRead,
       caption: `${phaseLabel} · ${actLabel}`, ctx, observed: cat,
     })
+    // Live Range HUD: write the narrowed range down as a new line (a first-action fold adds
+    // nothing; a fold after acting adds a silent "Fold" line — no bubble).
+    if ((['CHECK', 'CALL', 'BET', 'RAISE', 'ALL-IN', 'FOLD'] as string[]).includes(action)) {
+      const street: Street = preflop ? 'preflop' : board.length === 3 ? 'flop' : board.length === 4 ? 'turn' : 'river'
+      const step = hudStep(hudLinesRef.current[seatIdx], action as HudAction,
+        hudLabel(action as HudAction, street, raisesSoFar, ctx.limpers), rangeRef.current[seatIdx])
+      if (step) {
+        ;(hudLinesRef.current[seatIdx] ??= []).push(step.line)
+        if (step.pop && rangeHudRef.current && !noHelp) popHud(seatIdx, 'active')
+      }
+    }
   }
 
   // ─── Action execution ────────────────────────────────────────────────────
@@ -2108,6 +2138,7 @@ export default function GamePage(): JSX.Element {
     currentHandActionsRef.current = []
     // Fresh estimated ranges for everyone (full range, narrowed by their actions).
     rangeRef.current = {}; rangeMetaRef.current = {}; rangeHistoryRef.current = {}
+    hudLinesRef.current = {}; setHudPop({})
     seats.forEach(s => { if (!s.isSittingOut) rangeRef.current[s.idx] = initRange() })
 
     // Current blinds — escalate each level in a tournament, fixed in cash.
@@ -3421,6 +3452,11 @@ export default function GamePage(): JSX.Element {
                   : { border: 'rgba(201,162,39,0.7)', bg: 'rgba(201,162,39,0.22)', fg: '#f2d375' }}
                 onClick={cycleSpeed}/>
             )}
+            {!simMode && !noHelp && (
+              <DockButton side="right" icon={<Target size={18}/>} label={t('hud.toggle', { state: rangeHud ? 'ON' : 'OFF' })}
+                active={rangeHud} tone={{ border: 'rgba(52,211,153,0.7)', bg: 'rgba(16,185,129,0.22)', fg: '#6ee7b7' }}
+                onClick={toggleRangeHud}/>
+            )}
             {simMode && (
               <DockButton side="right" icon={<RefreshCw size={18}/>} label="Restart" onClick={restartSim}
                 active tone={{ border: 'rgba(167,139,255,0.5)', bg: 'rgba(120,90,230,0.18)', fg: '#c8b6ff' }}/>
@@ -3661,6 +3697,7 @@ export default function GamePage(): JSX.Element {
                   onTag={cfg.hideProfiles && !seat.isHero ? () => cycleTag(seat.idx) : undefined}
                   fire={cineOn && !seat.isFolded ? seat.fire : undefined}
                   profile={seatReads?.[seat.idx]}
+                  onEnter={rangeHud && !noHelp ? () => { const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
                     : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
@@ -3699,6 +3736,44 @@ export default function GamePage(): JSX.Element {
                 />
               )
             })}
+
+            {/* Live Range HUD bubbles — never catch a click (pointer-events: none), kept inside the
+                table horizontally, and opened BELOW the seats of the top half so a 3-4 line bubble
+                never leaves the screen. */}
+            {rangeHud && !noHelp && (
+              <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 30 }}>
+                <AnimatePresence>
+                  {Object.entries(hudPop).map(([k, v]) => {
+                    const idx = Number(k), lines = hudLinesRef.current[idx]
+                    if (!lines?.length) return null
+                    const pos = getSeatPosPct(idx, gs.seats.length)
+                    const x = Math.max(24, Math.min(76, parseFloat(pos.left))), y = parseFloat(pos.top)
+                    const below = y < 40
+                    const off = compactTable ? 46 : portraitTable ? 44 : 72
+                    const folded = v.style === 'folded'
+                    const hi = lines.reduce((h, l, i) => (l.fold ? h : i), -1)
+                    return (
+                      <motion.div key={idx} className="absolute" style={{ left: `${x}%`, top: below ? `calc(${y}% + ${off}px)` : `calc(${y}% - ${off}px)`,
+                        transform: below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)' }}
+                        initial={{ opacity: 0 }} animate={{ opacity: folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
+                        <div
+                          className={`rounded-xl border px-2.5 py-1.5 shadow-2xl backdrop-blur-sm ${folded ? 'border-white/15 bg-[#1a1d24]/90 grayscale' : 'border-emerald-400/45 bg-[#06130f]/92'}`}
+                          style={{ width: 'max-content', maxWidth: compactTable || portraitTable ? 'min(210px, 44vw)' : 260 }}>
+                          {folded && <span className="inline-block mb-1 px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
+                          {lines.map((l, i) => (
+                            <div key={i} className={`leading-snug ${compactTable || portraitTable ? 'text-[9.5px]' : 'text-[11px]'} ${i === hi && !folded ? 'text-white' : 'text-white/45'}`}>
+                              <span className={`font-black mr-1 ${l.fold ? 'text-red-300/70' : i === hi && !folded ? 'text-emerald-300' : ''}`}>{l.label}{l.fold ? '' : ' :'}</span>
+                              {!l.fold && <span className="font-mono">{l.text}</span>}
+                              {!l.fold && <span className="ml-1 text-white/35">({l.pct}%)</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </motion.div>
+                    )
+                  })}
+                </AnimatePresence>
+              </div>
+            )}
 
             {/* All-in energy arcs: a 400ms lightning bolt from the first all-in to each caller. */}
             {fireArcs.length > 0 && (

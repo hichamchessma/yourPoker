@@ -2265,5 +2265,9 @@
     "currentDenied": "Current choice: declined",
     "close": "Close",
     "manage": "Cookies"
+  },
+  "hud": {
+    "toggle": "Ranges {{state}}",
+    "folded": "Folded"
   }
 }
