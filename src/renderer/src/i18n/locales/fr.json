@@ -2282,6 +2282,7 @@
       "sd": "Tirage quinte",
       "air": "Air"
     },
+    "help": "Notation : AKQJT = tous les broadways assortis ; (o) / (2o) après une carte = jouée offsuit avec les 1 / 2 cartes au-dessus (T(2o) = ATo, KTo).",
     "folded": "Couché"
   }
 }

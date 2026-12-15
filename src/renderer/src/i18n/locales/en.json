@@ -2282,6 +2282,7 @@
       "sd": "Straight draw",
       "air": "Air"
     },
+    "help": "Notation: AKQJT = every suited broadway; (o) / (2o) after a card = also played offsuit with the 1 / 2 cards above it (T(2o) = ATo, KTo).",
     "folded": "Folded"
   }
 }

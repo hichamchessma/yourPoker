@@ -40,7 +40,7 @@ import { POT_POS, betOffset } from '../lib/tableGeometry'
 import HandHistoryModal from '../components/HandHistoryModal'
 import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
 import { useFxStore } from '../store/fxStore'
-import { hudLabel, hudStep, hudHoverStyle, hudVisible, type HudLine, type HudCat, type HudAction, type Street } from '../lib/rangeHud'
+import { hudLabel, hudStep, hudHoverStyle, hudVisible, splitBroadwayMarkers, type HudLine, type HudCat, type HudAction, type Street } from '../lib/rangeHud'
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
 import { useUsage } from '../store/usageStore'
@@ -211,15 +211,15 @@ function bestHand(cards: Card[]): { score: number; name: string } {
 // ─── Seat Panel ───────────────────────────────────────────────────────────────
 // One tool in the table's side docks: a 44px tap target with an icon, and a label that
 // slides out toward the felt on hover (desktop) or while `tipOpen` (tap-to-explain).
-function DockButton({ icon, label, onClick, side, tone, active = false, badge, tipOpen = false, disabled = false }: {
-  icon: React.ReactNode; label: string; onClick?: () => void; side: 'left' | 'right'
+function DockButton({ icon, label, hint, onClick, side, tone, active = false, badge, tipOpen = false, disabled = false }: {
+  icon: React.ReactNode; label: string; /** Extra one-line help in the native tooltip. */ hint?: string; onClick?: () => void; side: 'left' | 'right'
   /** Colours when active (border / background / text). */
   tone?: { border: string; bg: string; fg: string }
   active?: boolean; badge?: React.ReactNode; tipOpen?: boolean; disabled?: boolean
 }) {
   const on = active && tone
   return (
-    <button onClick={onClick} disabled={disabled} aria-label={label} title={label}
+    <button onClick={onClick} disabled={disabled} aria-label={label} title={hint ? `${label} — ${hint}` : label}
       className="app-drag-none group relative w-11 h-11 rounded-xl border flex items-center justify-center transition-all disabled:opacity-30 enabled:hover:scale-[1.06]"
       style={on
         ? { borderColor: on.border, background: on.bg, color: on.fg, boxShadow: `0 0 14px -4px ${on.border}` }
@@ -958,18 +958,21 @@ export default function GamePage(): JSX.Element {
     return (
       <motion.div key="hud" className="absolute pointer-events-none" style={{ ...box, transform: heroSide ? 'translateY(-100%)' : side === 'T' || side === 'B' ? 'translateX(-50%)' : undefined }}
         initial={{ opacity: 0 }} animate={{ opacity: v.out ? 0 : folded ? 0.85 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-        <div className={`rounded-xl border px-2.5 py-1.5 shadow-2xl ${folded ? 'border-white/15 bg-[#1a1d24]/95 grayscale' : 'border-emerald-400/45 bg-[#06130f]/95'}`}
+        <div className={`flex flex-col gap-1 overflow-visible rounded-xl border px-2.5 py-1.5 shadow-2xl ${folded ? 'border-white/15 bg-[#1a1d24]/95 grayscale' : 'border-emerald-400/45 bg-[#06130f]/95'}`}
           style={{ width: 'max-content', maxWidth: heroSide ? 'min(190px, 15vw)' : portraitTable ? (side === 'L' || side === 'R' ? 'min(185px, 47vw)' : side === 'B' ? 'min(190px, 48vw)' : 'min(210px, 54vw)') : 270, whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11, transform: k !== 1 ? `scale(${1 / k})` : undefined, transformOrigin: origin, textAlign: 'left' }}>
-          {folded && <span className="inline-block mb-1 px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
+          {folded && <span className="self-start inline-block px-1.5 py-[1px] rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/55">{t('hud.folded')}</span>}
           {shown.map((l, i) => {
             const on = i === hiShown && !folded
             const detail = i === hiShown                       // only the latest action is spelled out
             return (
-              <div key={i} className={`leading-snug ${i ? 'mt-0.5' : ''} ${on ? 'text-white' : 'text-white/45'}`}>
+              <div key={i} className={`leading-[1.4] ${on ? 'text-white' : 'text-white/45'}`}>
                 <span className={`font-black ${l.fold ? 'text-red-300/70' : on ? 'text-emerald-300' : ''}`}>{l.label}</span>
                 {!l.fold && !detail && <span className="font-semibold"> · {l.pct}{'\u202f'}%</span>}
-                {!l.fold && detail && <span className={`ml-1 px-1 py-[0.5px] rounded text-[9px] font-bold align-[1px] ${on ? 'bg-emerald-400/15 text-emerald-200/90' : 'bg-white/5 text-white/40'}`}>{t('hud.pct', { pct: l.pct })}</span>}
-                {!l.fold && detail && <span className="font-semibold tracking-tight"> : {l.all ? t('hud.all') : l.cats ? hudCatsText(l.cats) : l.text}</span>}
+                {!l.fold && detail && <span className={`ml-1 inline-block leading-none px-1 py-[2px] rounded text-[9px] font-bold align-[1px] ${on ? 'bg-emerald-400/15 text-emerald-200/90' : 'bg-white/5 text-white/40'}`}>{t('hud.pct', { pct: l.pct })}</span>}
+                {!l.fold && detail && <span className="font-semibold tracking-tight"> : {l.all ? t('hud.all') : l.cats ? hudCatsText(l.cats)
+                  : splitBroadwayMarkers(l.text).map((part, j) => part.mark
+                    ? <span key={j} className={on ? 'text-amber-200/90' : ''} style={{ fontSize: '0.78em' }}>{part.t}</span>
+                    : <span key={j}>{part.t}</span>)}</span>}
               </div>
             )
           })}
@@ -3506,7 +3509,7 @@ export default function GamePage(): JSX.Element {
                 onClick={cycleSpeed}/>
             )}
             {!simMode && !noHelp && (
-              <DockButton side="right" icon={<Target size={18}/>} label={t('hud.toggle', { state: rangeHud ? 'ON' : 'OFF' })}
+              <DockButton side="right" icon={<Target size={18}/>} label={t('hud.toggle', { state: rangeHud ? 'ON' : 'OFF' })} hint={t('hud.help')}
                 active={rangeHud} tone={{ border: 'rgba(52,211,153,0.7)', bg: 'rgba(16,185,129,0.22)', fg: '#6ee7b7' }}
                 onClick={toggleRangeHud}/>
             )}

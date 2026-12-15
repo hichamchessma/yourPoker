@@ -2282,6 +2282,7 @@
       "sd": "Proyecto de escalera",
       "air": "Aire"
     },
+    "help": "Notación: AKQJT = todos los broadways del mismo palo; (o) / (2o) tras una carta = también jugada offsuit con las 1 / 2 cartas superiores (T(2o) = ATo, KTo).",
     "folded": "Retirado"
   }
 }

@@ -22,7 +22,7 @@ import { createHmac } from 'crypto'
 import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
 import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
 import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_account'
-import { comboCat, boardCats, hudVisible, rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
+import { broadwayBlock, splitBroadwayMarkers, comboCat, boardCats, hudVisible, rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
 import { isAdminEmail, isProRow as adminIsPro, hasLiveStripe, extendPro, isEditableTable, pkOf, cleanPatch, cleanInsert } from '../api/_admin'
 import { bearerOf as portalBearerOf, portalEligibility, portalReturnUrl, customerOf, DEFAULT_APP_URL } from '../api/_portal'
 import { providersFor, configuredProviders, needsConsentBanner, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps, QUEUE_CAP, type Queued } from '../src/renderer/src/lib/analyticsCore'
@@ -32,7 +32,7 @@ import locEn from '../src/renderer/src/i18n/locales/en.json'
 import locEs from '../src/renderer/src/i18n/locales/es.json'
 import { frontierDistance, borderlineCells, whyFamily, trainerAction } from '../src/renderer/src/lib/borderline'
 import { classifyTurn, sprBucket, turnAction, generateTurnSpot, drawOuts, turnImpact, spotMoney, nextPlan, type SpotKind, type TPSpot } from '../src/renderer/src/lib/turnProjection'
-import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS, HAND_KEYS, handCombos } from '../src/renderer/src/lib/rangeEstimator'
+import { applyAction, initRange, madeStrength, hasStrongDraw, preflopProbs, preflopStrength, POS_BONUS, HAND_KEYS, handCombos, OPEN_CHARTS } from '../src/renderer/src/lib/rangeEstimator'
 import { playTournament } from '../src/renderer/src/lib/simEngine'
 import { makeSimDecider } from '../src/renderer/src/lib/simDeciders'
 
@@ -1437,7 +1437,7 @@ console.log('AA. Freemium (gratuit vs PRO):')
 console.log('\nAB. Live Range HUD:')
 {
   const S = (a: string[]) => new Set(a)
-  t(rangeNotation(S(['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77', 'AKs', 'AQs', 'AJs', 'ATs', 'KQs', 'KJs', 'AKo', 'AQo'])) === '77+, ATs+, KJs+, AQo+' &&
+  t(rangeNotation(S(['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77', 'AKs', 'AQs', 'AJs', 'ATs', 'KQs', 'KJs', 'AKo', 'AQo'])) === '77+, AK(o)Q(o), ATs+, KJs+' &&
     rangeNotation(S(['77', '88', '99', 'TT', 'JJ', 'AQs', 'KQs'])) === '77-JJ, AQs, KQs' &&
     rangeNotation(S(['22', 'A5s', 'A4s', 'A3s', 'KTo'])) === '22, A5s-A3s, KTo' && rangeNotation(S([])) === '—',
     'HUD : notation classique — paires, puis assorties, puis dépareillées ; « + » jusqu’au meilleur kicker, sinon intervalle')
@@ -1530,6 +1530,25 @@ console.log('\nAB. Live Range HUD:')
   t(!mp.set.has('A8s') && mp.set.has('A9s') && !mp.set.has('A2s') && hj.set.has('A2s') && co.set.has('A2s') && btn.set.has('A2s') &&
     mp.pct >= 16 && mp.pct <= 19 && hj.pct >= 20 && hj.pct <= 24 && co.pct >= 27 && co.pct <= 31 && btn.pct >= 42 && btn.pct <= 48 && utg.pct < openOf('UTG+1').pct,
     `opens par position : MP ${mp.pct.toFixed(0)} % (A9s+), HJ ${hj.pct.toFixed(0)} %, CO ${co.pct.toFixed(0)} %, BTN ${btn.pct.toFixed(0)} % — A2s+ seulement à partir du HJ`)
+}
+
+{
+  // Broadway compression « AKQ(2o)J(o)T »: letters = all suited broadways among them; (No) after a
+  // card = also played offsuit with the N cards above it (from the ace).
+  const S = (a: string) => new Set(a.split(' '))
+  const SUITED_AKQJT = 'AKs AQs AJs ATs KQs KJs KTs QJs QTs JTs'
+  const bw = (a: string) => broadwayBlock(S(a))
+  t(bw(SUITED_AKQJT)?.s === 'AKQJT' && bw(SUITED_AKQJT + ' ATo')?.s === 'AKQJT(o)' && bw(SUITED_AKQJT + ' ATo KTo')?.s === 'AKQJT(2o)' &&
+    bw(SUITED_AKQJT + ' AQo KQo AJo')?.s === 'AKQ(2o)J(o)T' && bw(SUITED_AKQJT + ' AKo AQo KQo AJo KJo QJo ATo KTo QTo JTo')?.s === 'AK(o)Q(2o)J(3o)T(4o)',
+    'Broadway : AKQJT / AKQJT(o) = ATo / AKQJT(2o) = ATo KTo / AKQ(2o)J(o)T = AQo KQo AJo / tout offsuit = AK(o)Q(2o)J(3o)T(4o)')
+  t(bw('AKs AQs KQs AJs')?.s === 'AKQ' && bw('AKs AQs AJs ATs KQs KJs QJs')?.s === 'AKQJ' && bw('AQs AJs KQs') === null &&
+    bw(SUITED_AKQJT + ' KJo')?.s === 'AKQJT' && !bw(SUITED_AKQJT + ' KJo')!.covered.has('KJo') && bw(SUITED_AKQJT + ' ATo')!.covered.has('ATo'),
+    'Broadway : bloc = le plus grand A…X dont TOUS les assortis sont joués ; un offsuit hors préfixe (KJo sans AJo) n’est pas annoncé couvert')
+  const hj = rangeNotation(OPEN_CHARTS.HJ)
+  t(hj === '44+, AK(o)Q(2o)J(3o)T(4o), A8s+, A5s-A2s, JTs-76s, J9s-T8s' && rangeNotation(S('AA KK AKs AQs AJs ATs A9s A8s KQs KJs QJs')) === 'KK+, AKQJ, A8s+',
+    `notation complète : bloc broadway + « A8s+ » qui court jusqu’au meilleur kicker (open HJ : ${hj})`)
+  t(JSON.stringify(splitBroadwayMarkers('AK(o)Q(2o)T, KJo').map(p => p.mark ? p.t : '_')) === JSON.stringify(['_', '(o)', '_', '(2o)', '_']),
+    'Broadway : seuls les marqueurs « (o) » / « (2o) » sont stylés (jamais le « o » de KJo)')
 }
 
 console.log('\n' + '═'.repeat(52))

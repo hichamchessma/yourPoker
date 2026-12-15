@@ -52,16 +52,45 @@ function bridged(members: number[], bridgeable: (i: number) => boolean): number[
   return [...set]
 }
 
+/** BROADWAY compression of a range: one hierarchical string for the A-K-Q-J-T block.
+ *  - the letters ("AKQJT") = the broadway ranks whose SUITED combos are ALL played
+ *    (AKQJT → AKs…ATs, KQs…KTs, QJs, QTs, JTs);
+ *  - a marker after a letter = how many of the cards ABOVE it (from the ace) it is also played
+ *    OFFSUIT with: "T(o)" → ATo, "T(2o)" → ATo + KTo, "Q(2o)" → AQo + KQo, "K(o)" → AKo.
+ *  Markers are always in parentheses so they never read as an offsuit hand ("KJo").
+ *  Returns the string and the hand classes it covers; null when the range has no AKs + AQs block. */
+export function broadwayBlock(hands: Set<string>): { s: string; covered: Set<string> } | null {
+  const B = 'AKQJT'
+  let n = 0
+  for (let k = 5; k >= 3 && !n; k--) {
+    const R = B.slice(0, k)
+    let ok = true
+    for (let i = 0; i < k && ok; i++) for (let j = i + 1; j < k && ok; j++) if (!hands.has(R[i] + R[j] + 's')) ok = false
+    if (ok) n = k
+  }
+  if (!n) return null
+  const R = B.slice(0, n), covered = new Set<string>()
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) covered.add(R[i] + R[j] + 's')
+  let s = 'A'
+  for (let p = 1; p < n; p++) {
+    let off = 0
+    while (off < p && hands.has(R[off] + R[p] + 'o')) { covered.add(R[off] + R[p] + 'o'); off++ }
+    s += R[p] + (off === 0 ? '' : off === 1 ? '(o)' : `(${off}o)`)
+  }
+  return { s, covered }
+}
+
 /** Classic notation of a set of hand classes, CONCISE:
  *  - pairs: "77+", "55-99", "22";
- *  - suited with an A / K / Q high card: by row ("ATs+", "K9s-K5s");
- *  - suited J-high and below: by DIAGONAL — connectors "JTs-65s", one-gappers "J9s-86s",
- *    two-gappers "J8s-75s"… (how players actually think of them);
- *  - offsuit: by row ("ATo+", "KJo+", "QJo").
+ *  - the broadway block compressed: "AKQ(2o)J(o)T" (see broadwayBlock);
+ *  - suited with an A / K / Q high card beyond it: by row ("A8s+", "A5s-A2s", "K9s+");
+ *  - suited J-high and below: by DIAGONAL — connectors "JTs-65s", one-gappers "J9s-86s"…;
+ *  - offsuit beyond the block: by row ("A9o+", "K9o+").
+ *  A "+" means "up to the best kicker" over the WHOLE range (block included): "A8s+" = A8s…AKs.
  *  `bridge` (optional) = near-range classes allowed to close a one-class hole in a run.
- *  At most `maxGroups` families within `maxChars`: the biggest pair group, the suited connectors
- *  and one-gappers are ALWAYS kept when the range has them (4 combos each, a pure size sort
- *  dropped them behind every "…o+"), the rest by combos. Printed strongest first. Empty → "—". */
+ *  At most `maxGroups` families within `maxChars`: the biggest pair group, the broadway block,
+ *  the suited connectors and one-gappers are ALWAYS kept when the range has them, the rest by
+ *  combos. Printed strongest first. Empty → "—". */
 export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set(), maxGroups = 6, maxChars = 90): string {
   type G = { s: string; w: number; c: number; must?: boolean }
   const groups: G[] = []
@@ -71,45 +100,59 @@ export function rangeNotation(hands: Set<string>, bridge: Set<string> = new Set(
     const hi = RANKS[run[0]], lo = RANKS[run[run.length - 1]]
     groups.push({ s: run[0] === 0 && run.length > 1 ? `${lo}${lo}+` : run.length === 1 ? `${hi}${hi}` : `${lo}${lo}-${hi}${hi}`, w: run[0], c: 6 * run.length })
   }
+  // the broadway block
+  const bw = broadwayBlock(hands)
+  const covered = bw?.covered ?? new Set<string>()
+  if (bw) groups.push({ s: bw.s, w: 12.5, c: [...covered].reduce((t, k) => t + handCombos(k), 0), must: true })
   const J = R('J')
-  // rows: suited A / K / Q, offsuit every high card
+  // rows: suited A / K / Q, offsuit every high card — what the block didn't already say
   for (const suf of ['s', 'o'] as const) {
     for (let h = 0; h < (suf === 's' ? J : 12); h++) {
       const hi = RANKS[h]
-      const kick = bridged([...hands].filter(k => k.length === 3 && k[2] === suf && R(k[0]) === h).map(k => R(k[1])),
+      const has = (i: number) => hands.has(`${hi}${RANKS[i]}${suf}`)
+      const kick = bridged([...hands].filter(k => k.length === 3 && k[2] === suf && R(k[0]) === h && !covered.has(k)).map(k => R(k[1])),
         i => i < 13 && bridge.has(`${hi}${RANKS[i]}${suf}`))
       for (const run of runs(kick)) {
         const top = RANKS[run[0]], bot = RANKS[run[run.length - 1]]
-        const s = run[0] === h + 1 && run.length > 1 ? `${hi}${bot}${suf}+`        // up to the best kicker → "ATs+"
+        let upTo = true                                   // every better kicker played too → "A8s+"
+        for (let i = h + 1; i < run[0]; i++) if (!has(i)) { upTo = false; break }
+        const s = upTo && (run.length > 1 || run[0] > h + 1) ? `${hi}${bot}${suf}+`
           : run.length === 1 ? `${hi}${top}${suf}` : `${hi}${top}${suf}-${hi}${bot}${suf}`
         groups.push({ s, w: (suf === 's' ? 13 : 40) + h + run[0] / 13, c: (suf === 's' ? 4 : 12) * run.length })
       }
     }
   }
-  // diagonals: suited J-high and below, by gap (0 = connectors, 1 = one-gappers…)
+  // diagonals: suited J-high and below, by gap (0 = connectors, 1 = one-gappers…) — read on the
+  // whole range so "JTs-76s" keeps its familiar top even when JTs sits in the broadway block
   for (let gap = 0; gap <= 10; gap++) {
     const key = (i: number) => `${RANKS[i]}${RANKS[i + gap + 1]}s`
     const tops: number[] = []
     for (let i = J; i + gap + 1 <= 12; i++) if (hands.has(key(i))) tops.push(i)
     for (const run of runs(bridged(tops, i => i + gap + 1 <= 12 && bridge.has(key(i))))) {
+      if (run.every(i => covered.has(key(i)))) continue          // only JTs, already in the block
       const a = key(run[0]), z = key(run[run.length - 1])
       groups.push({ s: run.length === 1 ? a : `${a}-${z}`, w: 26 + gap + run[0] / 13, c: 4 * run.length, must: gap <= 1 && run.length >= 2 })
     }
   }
   if (!groups.length) return '—'
-  const bigPair = groups.filter(g => g.w < 13).sort((a, b) => b.c - a.c)[0]
+  const bigPair = groups.filter(g => g.w < 12.5).sort((a, b) => b.c - a.c)[0]
   if (bigPair) bigPair.must = true
   const must = groups.filter(g => g.must).sort((a, b) => b.c - a.c).slice(0, maxGroups)
   const rest = groups.filter(g => !must.includes(g)).sort((a, b) => b.c - a.c || a.w - b.w)
   const keep = [...must, ...rest.slice(0, Math.max(0, maxGroups - must.length))]
   keep.sort((a, b) => a.w - b.w)
-  // ≤ maxChars, never dropping a "must" family for a bigger one printed earlier
+  // ≤ maxChars, dropping the smallest non-"must" family first
   let out = keep.map(g => g.s)
   while (out.length > 1 && out.join(', ').length > maxChars) {
     const drop = keep.filter(g => out.includes(g.s) && !g.must).sort((a, b) => a.c - b.c)[0] ?? keep.filter(g => out.includes(g.s)).sort((a, b) => a.c - b.c)[0]
     out = out.filter(x => x !== drop.s)
   }
   return out.join(', ')
+}
+
+/** Split a notation into plain text and broadway OFFSUIT markers ("(2o)"), for styling. */
+export function splitBroadwayMarkers(text: string): { t: string; mark: boolean }[] {
+  return text.split(/(\(\d*o\))/).filter(Boolean).map(t => ({ t, mark: /^\(\d*o\)$/.test(t) }))
 }
 
 /** The category of ONE combo on the board (see HudCatKey). */
