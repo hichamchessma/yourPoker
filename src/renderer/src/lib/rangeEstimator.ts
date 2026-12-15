@@ -141,6 +141,8 @@ export function policyFor(tier: number, human: boolean, mood = 0): PolicyParams 
 // and the number of limpers already in.
 export interface PreflopStyle {
   key?: string; live?: boolean; limpers?: number
+  /** Open chart shift: +1 = open like one position later (maniac), −1 = one earlier (nit). */
+  openShift?: number
   /** Price of the call: amount to call / (pot + amount to call). Lets a big re-jam be
    *  called on the pot odds (pot-committed) instead of on hand strength alone. */
   potOdds?: number
@@ -161,6 +163,47 @@ const JAM_CALL_EQ: Record<string, number> = {
 }
 // A re-raise this big (in BB to call) is a call-OFF decision: pot odds, not flat ranges.
 const CALL_OFF_BB = 18
+// ── RAISE-FIRST-IN charts by position (8-9 max) ──────────────────────────────
+// A Chen threshold can't tell A2s from KJs: it opened A2s+ from UTG. The unopened-pot OPEN
+// (no limper in) now reads these charts; flats, 3-bets, isos and limps keep the Chen scale.
+// Widths: UTG ≈ 12 %, UTG+1 ≈ 14 %, MP ≈ 17 %, HJ ≈ 22 %, CO ≈ 29 %, BTN ≈ 45 %, SB = CO.
+const RV_ORDER = 'AKQJT98765432'
+/** Expand a range string ("77+, ATs+, A5s-A2s, KTo+, 98s") into hand keys. */
+export function expandRange(str: string): Set<string> {
+  const out = new Set<string>(), ix = (r: string) => RV_ORDER.indexOf(r)
+  for (const raw of str.split(',').map(x => x.trim()).filter(Boolean)) {
+    const plus = raw.endsWith('+'), [a, b] = raw.replace('+', '').split('-')
+    if (a.length === 2) {                                         // pairs
+      const hi = ix(a[0]), lo = b ? ix(b[0]) : hi
+      const from = plus ? 0 : Math.min(hi, lo), to = Math.max(hi, lo)
+      for (let i = from; i <= to; i++) out.add(RV_ORDER[i] + RV_ORDER[i])
+      continue
+    }
+    const h = a[0], suf = a[2], k1 = ix(a[1]), k2 = b ? ix(b[1]) : k1
+    const from = plus ? ix(h) + 1 : Math.min(k1, k2), to = Math.max(k1, k2)
+    for (let i = from; i <= to; i++) out.add(h + RV_ORDER[i] + suf)
+  }
+  return out
+}
+const OPEN_CHART_SRC: [string, string][] = [
+  ['UTG',   '77+, ATs+, A5s, KTs+, QTs+, JTs, T9s, 98s, AJo+, KJo+'],
+  ['UTG+1', '66+, A9s+, A5s, KTs+, QTs+, JTs, T9s, 98s, AJo+, KJo+, QJo'],
+  ['MP',    '55+, A9s+, A5s, K9s+, Q9s+, J9s+, T9s, 98s, 87s, ATo+, KTo+, QJo'],
+  ['HJ',    '44+, A8s+, A5s-A2s, K9s+, Q9s+, J9s+, T8s+, 98s, 87s, 76s, ATo+, KTo+, QTo+, JTo'],
+  ['CO',    '22+, A2s+, K6s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A8o+, K9o+, QTo+, JTo, T9o'],
+  ['BTN',   '22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o'],
+]
+export const OPEN_CHARTS: Record<string, Set<string>> = Object.fromEntries(OPEN_CHART_SRC.map(([k, v]) => [k, expandRange(v)]))
+const OPEN_LADDER = OPEN_CHART_SRC.map(([k]) => k)
+/** The open chart for a seat, from its position bonus (SB opens like the CO; a fish opens one
+ *  position wider — the shark / pro play the chart). */
+export function openChartFor(posBonus: number, widen = 0): Set<string> {
+  const b = posBonus >= 0.975 ? 'BTN' : posBonus >= 0.915 ? 'CO' /* SB */ : posBonus >= 0.85 ? 'CO' : posBonus >= 0.8 ? 'CO'
+    : posBonus >= 0.75 ? 'HJ' : posBonus >= 0.68 ? 'MP' : posBonus >= 0.635 ? 'UTG+1' : 'UTG'
+  const i = Math.max(0, Math.min(OPEN_LADDER.length - 1, OPEN_LADDER.indexOf(b) + widen))
+  return OPEN_CHARTS[OPEN_LADDER[i]]
+}
+
 // J9o, T9o, Q9o, K9o, 98o… = offsuit, no ace, second card below T (KJo / QJo / KTo / QTo / JTo stay broadway)
 const OFFSUIT_MEDIUM = /^[KQJT98765432][98765432]o$/, OFFSUIT_MEDIUM_PENALTY = 0.4
 const ISO_TIGHT = 0.5, ISO_TIGHT_PER = 0.25   // iso-raise over limpers: +0.5 Chen, +0.25 per extra limper
@@ -200,7 +243,9 @@ export function preflopProbs(psv: number, posBonus: number, priorRaises: number,
     // Scoped to the raise decision: flat / limp ranges (and everything read from them) are unchanged.
     if (!fish && !live && OFFSUIT_MEDIUM.test(key)) psv -= OFFSUIT_MEDIUM_PENALTY
     if (toCall <= 0) return psv >= openTh ? RAISE : { fold: 0, check: 1, call: 0, aggr: 0 }  // BB option: raise limpers or check free
-    if (psv >= openTh) {
+    // Raise first in (nobody limped): the position CHART; over limpers: the Chen iso threshold.
+    const opens = limpers <= 0 && key ? openChartFor(posBonus, (fish ? 1 : 0) + (st.openShift ?? 0)).has(key) : psv >= openTh
+    if (opens) {
       // The fish OPEN-LIMPS half of its (non-premium) opening range instead of raising
       // (most of it at a live table).
       if (fish && psv < 11) return live ? { fold: 0, check: 0, call: 0.8, aggr: 0.2 } : { fold: 0, check: 0, call: 0.5, aggr: 0.5 }

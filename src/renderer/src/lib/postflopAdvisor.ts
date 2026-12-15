@@ -364,6 +364,7 @@ function seedFrom(parts: (string | number)[]): number {
 }
 
 const EQ_CACHE = new Map<string, number>()
+const ESS_MIN = 150, ESS_MAX_MULT = 8   // equity sampler: min effective samples, max budget multiplier
 // Each opponent slot's PREFLOP range: per-combo weight 0..1 by 169 key (slot order =
 // aggressors first, like the equity model). `sig` identifies it for the seed/cache.
 export interface PreRanges { sig: string; w: (Record<string, number> | null)[] }
@@ -421,8 +422,12 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
     return w
   }
 
-  let winW = 0, totW = 0
-  for (let it = 0; it < iters; it++) {
+  // Importance sampling: with narrow ranges multiway (a tight UTG opener + two callers) only a
+  // handful of the uniform draws carry weight and the equity swung 20 % ⇄ 54 % on 3 hands of
+  // range. Keep drawing (same seeded stream → spots that already had enough are UNCHANGED)
+  // until the effective sample size (Σw)²/Σw² is decent, up to 8× the budget.
+  let winW = 0, totW = 0, totW2 = 0
+  for (let it = 0; it < iters || (it < iters * ESS_MAX_MULT && totW * totW < ESS_MIN * totW2); it++) {
     const need = needBoard + opponents * 2
     const pool = deck.slice()
     for (let i = 0; i < need; i++) {
@@ -439,7 +444,7 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
       if (sc > heroScore) beaten = true
       else if (sc === heroScore) tie++
     }
-    totW += w
+    totW += w; totW2 += w * w
     if (!beaten) winW += w * (1 / tie)
   }
   return totW > 0 ? winW / totW : 0

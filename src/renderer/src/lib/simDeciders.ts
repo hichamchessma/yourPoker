@@ -50,6 +50,7 @@ function botDecision(seat: SimSeat, hs: HandState): SimDecision {
     const oppDeep = Math.max(0, ...hs.seats.filter(s => s !== seat && s.inHand && !s.folded).map(s => s.stack + s.bet))
     const pp = preflopProbs(psv, posBonus, preflopRaises(hs), tier, toCall, bb > 0 ? toCall / bb : 0, {
       key: handKeyFromCards(c1, c2),
+      openShift: style === 'nit' ? -1 : style === 'maniac' ? 1 : 0,
       potOdds: effCall > 0 ? effCall / (pot + effCall) : 0,
       effBB: bb > 0 ? Math.min(seat.stack + seat.bet, oppDeep) / bb : 0,
     })

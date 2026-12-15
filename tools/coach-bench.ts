@@ -1509,13 +1509,27 @@ console.log('\nAB. Live Range HUD:')
   const isoSet = (pos: string) => { const set = new Set<string>(); for (const k of HAND_KEYS) if (preflopProbs(ps(k), POS_BONUS[pos], 0, 2, 1, 1, { key: k, limpers: 1 }).aggr > 0) set.add(k); return set }
   const co = isoSet('CO')
   const hj = new Set<string>(); for (const k of HAND_KEYS) if (preflopProbs(ps(k), POS_BONUS.HJ, 0, 2, 1, 1, { key: k }).aggr > 0) hj.add(k)
-  t(['87s', '76s', '65s', 'T8s', '97s'].every(k => hj.has(k)) && !hj.has('J9o') && !hj.has('T9o') && hj.has('KJo') &&
+  t(['JTs', 'T9s', '98s', '87s', '76s', 'T8s', 'J9s'].every(k => hj.has(k)) && !hj.has('J9o') && !hj.has('T9o') && hj.has('KJo') &&
     ['JTs', 'T9s', '98s', '87s', '76s', '65s', 'T8s', '97s', 'QJs', 'KJs'].every(k => co.has(k)) && !co.has('J9o') && !co.has('Q9o') && !co.has('K9o'),
     'préflop (open / iso) : suited connectors / gappers devant J9o / T9o / Q9o / K9o — open HJ et iso CO les contiennent, pas les offsuit moyens')
   const txt = rangeNotation(co)
   t(/JTs-[0-9]{2}s/.test(txt) && /J9s-[0-9]{2}s/.test(txt) && txt.split(', ').length <= 6 && txt.length <= 90 &&
     rangeNotation(new Set(['AA', 'KK', 'AKs', 'AKo', 'AQo', 'AJo', 'ATo', 'KQo', 'KJo', 'QJo', 'JTo', 'T9s', '98s', '87s'])).includes('T9s-87s'),
     `HUD : connecteurs / gappers suited en diagonale (JTs-65s, J9s-86s), toujours dans les 6 familles (${txt})`)
+}
+
+{
+  // RAISE-FIRST-IN charts by position (8-9 max): no small suited aces from early position.
+  const rep4 = (k: string) => [{ rank: k[0], suit: '♥' }, { rank: k[1], suit: k[2] === 's' ? '♥' : '♦' }] as unknown as Parameters<typeof preflopStrength>
+  const openOf = (pos: string, tier = 2) => { const set = new Set<string>(); let w = 0
+    for (const k of HAND_KEYS) { const a = preflopProbs(preflopStrength(...rep4(k)), POS_BONUS[pos], 0, tier, 1, 1, { key: k }).aggr; if (a > 0) { set.add(k); w += a * handCombos(k) } }
+    return { set, pct: w / 13.26 } }
+  const utg = openOf('UTG'), mp = openOf('MP'), hj = openOf('HJ'), co = openOf('CO'), btn = openOf('BTN')
+  t(!utg.set.has('A2s') && !utg.set.has('A8s') && utg.pct >= 11 && utg.pct <= 16 && utg.set.has('ATs') && utg.set.has('77') && utg.set.has('KJs') && utg.set.has('JTs'),
+    `open UTG : pas de A2s ni A8s, ATs+ / 77+ / KJs / JTs, ${utg.pct.toFixed(1)} % (11-16 %)`)
+  t(!mp.set.has('A8s') && mp.set.has('A9s') && !mp.set.has('A2s') && hj.set.has('A2s') && co.set.has('A2s') && btn.set.has('A2s') &&
+    mp.pct >= 16 && mp.pct <= 19 && hj.pct >= 20 && hj.pct <= 24 && co.pct >= 27 && co.pct <= 31 && btn.pct >= 42 && btn.pct <= 48 && utg.pct < openOf('UTG+1').pct,
+    `opens par position : MP ${mp.pct.toFixed(0)} % (A9s+), HJ ${hj.pct.toFixed(0)} %, CO ${co.pct.toFixed(0)} %, BTN ${btn.pct.toFixed(0)} % — A2s+ seulement à partir du HJ`)
 }
 
 console.log('\n' + '═'.repeat(52))
