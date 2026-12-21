@@ -1,8 +1,16 @@
 import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const buildStamp = require('./scripts/buildStamp.cjs')
+import { buildStamp } from './scripts/buildStamp'
+
+/** The code names its public images '/assets/…': right on the web, but from file:// that is the root of the
+ *  DISK. The desktop build makes them relative to index.html (one document, HashRouter: always right). */
+const relativeAssets = {
+  name: 'yourpoker:relative-assets',
+  enforce: 'pre' as const,
+  transform: (code: string, id: string): string | null =>
+    /[\\/]src[\\/]renderer[\\/]src[\\/].*\.tsx?$/.test(id) ? code.replace(/(['"`(])\/assets\//g, '$1./assets/') : null
+}
 
 export default defineConfig({
   main: {
@@ -19,6 +27,6 @@ export default defineConfig({
         '@': resolve('src/renderer/src')
       }
     },
-    plugins: [react()]
+    plugins: [relativeAssets, react()]
   }
 })

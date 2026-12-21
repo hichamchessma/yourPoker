@@ -2,8 +2,7 @@ import { resolve } from 'path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const buildStamp = require('./scripts/buildStamp.cjs')
+import { buildStamp } from './scripts/buildStamp'
 
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),

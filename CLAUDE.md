@@ -15,15 +15,18 @@ npm run build:web      # vite build — vérifie que ça bundle (à lancer à pa
 ```
 
 `npm run check` enchaîne :
-- **`npm run typecheck`** — `tsconfig.web.json` (le renderer) **ET** `tsconfig.tools.json` (les bancs
-  dans `tools/` + la fonction serveur `api/`). Vite ne typecheck RIEN.
+- **`npm run typecheck`** — `tsconfig.web.json` (le renderer), `tsconfig.tools.json` (les bancs dans
+  `tools/` + la fonction serveur `api/`) **ET** `tsconfig.node.json` (processus principal, preload, configs Vite). Vite ne typecheck RIEN.
 - **`npm run i18n:lint`** — parité stricte FR/EN/ES. ⚠️ **Ce n'est plus optionnel** : les locales sont
   chargées à la demande et il n'y a plus de fallback croisé (cf. i18n ci-dessous), donc une clé
   manquante dans UNE langue s'affiche brute à l'écran. Le linter EST la garantie.
 - **`npm run bench`** — le banc coach, le banc moteur, le banc stockage/isolation et le fuzzer d'invariants (1 000 mains, ~45 s).
 
-⚠️ **Build Electron** : `npm run build` (electron-vite) échoue aujourd'hui (`Dynamic require of "child_process" is not supported`,
-`scripts/buildStamp.cjs`) — problème antérieur, non réparé. Le web (`build:web`) est la cible validée.
+**Build Electron** : `npm run build` (electron-vite → `out/main`, `out/preload`, `out/renderer`), à lancer aussi quand tu touches à
+`src/main`, `src/preload`, aux configs Vite ou à `scripts/`. electron-vite charge sa config en **ESM** : pas de `require` dans
+`electron.vite.config.ts` ni dans ce qu'il importe (`scripts/buildStamp.ts`, partagé avec le web). Sous `file://`, les images publiques
+`/assets/…` sont rendues relatives par `relativeAssets` (config Electron seulement) : écris-les toujours littéralement `/assets/…`.
+Paquet Windows : `build.files` (package.json) n'embarque QUE `out/` — ne l'élargis jamais (sinon `.env*` part dans l'application).
 
 ---
 

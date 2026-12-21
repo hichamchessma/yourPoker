@@ -20,7 +20,7 @@
     "bench:diverge": "npx esbuild tools/pro-divergence.ts --bundle --format=esm --outfile=node_modules/.cache/bench-d.mjs --log-level=error && node node_modules/.cache/bench-d.mjs",
     "bench:storage": "node scripts/storage-bench.cjs",
     "bench": "npm run bench:coach && npm run bench:engine && npm run bench:storage && npm run bench:fuzz",
-    "typecheck": "tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.tools.json",
+    "typecheck": "tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.tools.json && tsc --noEmit -p tsconfig.node.json",
     "check": "npm run typecheck && npm run i18n:lint && npm run bench",
     "bench:fuzz": "npx esbuild tools/coach-invariants.ts --bundle --format=esm --outfile=node_modules/.cache/bench-f.mjs --log-level=error && node node_modules/.cache/bench-f.mjs"
   },
@@ -68,13 +68,18 @@
     "directories": {
       "output": "release"
     },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
     "win": {
       "target": "nsis",
-      "icon": "resources/icon.ico"
+      "icon": "src/renderer/public/pwa-512x512.png"
     },
     "mac": {
       "target": "dmg",
-      "icon": "resources/icon.icns"
+      "icon": "src/renderer/public/pwa-512x512.png"
     }
   }
 }
