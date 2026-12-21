@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Minus, Plus, RotateCcw, X } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { useLiveSession } from '../store/liveSessionStore'
+import { newGame, resumeGame } from '../lib/gameNav'
 import { useDevice } from '../lib/useDevice'
 import { ResumeSessionModal } from '../components/SessionDialogs'
 
@@ -205,7 +206,7 @@ export default function TrainingSetupPage(): JSX.Element {
   const clearResumable = useLiveSession(s => s.clearResumable)
   const [showResume, setShowResume] = useState(!!savedSession)
   const resumeSession = () => {
-    if (savedSession) navigate('/game', { state: { ...savedSession.cfg, resume: savedSession } })
+    if (savedSession) navigate('/game', { state: resumeGame('cash') })
   }
 
   // ── Config state ──
@@ -331,8 +332,8 @@ export default function TrainingSetupPage(): JSX.Element {
     const safeSb = Math.min(safeBb, Math.max(1, Math.round(sb)))
     const safeAnte = Math.max(0, Math.round(ante))
     navigate('/game', {
-      state: { numPlayers, selectedSeat: safeSelectedSeat, stackBB, sb: safeSb, bb: safeBb, ante: safeAnte, decisionTimer, gameVariant, gameSpeed, anonymousMode, slots, displayName, currency,
-        hideProfiles: tableMode?.hidden || undefined, autoRebuyBB: tableMode?.autoRebuyBB, tableStyle: tableMode?.live ? 'live' : undefined }
+      state: newGame({ numPlayers, selectedSeat: safeSelectedSeat, stackBB, sb: safeSb, bb: safeBb, ante: safeAnte, decisionTimer, gameVariant, gameSpeed, anonymousMode, slots, displayName, currency,
+        hideProfiles: tableMode?.hidden || undefined, autoRebuyBB: tableMode?.autoRebuyBB, tableStyle: tableMode?.live ? 'live' : undefined })
     })
   }
 

@@ -10,6 +10,7 @@ import { useIsPro } from '../lib/entitlements'
 import { useUsage } from '../store/usageStore'
 import { useUpgrade } from '../store/upgradeStore'
 import { canUseMode } from '../lib/freemium'
+import { currentUid, readUser } from '../lib/userStorage'
 import { useFxStore } from '../store/fxStore'
 import { classifyTurn, turnBoxImpact, type TurnWhy } from '../lib/turnProjection'
 import {
@@ -22,7 +23,7 @@ import {
 // with his real cards according to his profile, so the hand goes on differently. Then a scored
 // debrief with the preflop 13×13 chart that judged the spot.
 const ACCENT = '#f97316'
-const MY_RANGES_KEY = 'yourpoker_handtrainer_ranges'   // the Hand Trainer "Customise My Ranges" editor
+const MY_RANGES_KEY = 'ranges'   // per account: the Hand Trainer "Customise My Ranges" editor
 const OPT_KEY: Record<MOpt, string> = {
   fold: 'mk.o_fold', check: 'mk.o_check', call: 'mk.o_call', limp: 'mk.o_limp', open: 'mk.o_open', iso: 'mk.o_iso',
   threeBet: 'mk.o_threeBet', shove: 'mk.o_shove', bet33: 'mk.o_bet33', bet66: 'mk.o_bet66', bet80: 'mk.o_bet80', bet100: 'mk.o_bet100', raise: 'mk.o_raise',
@@ -50,7 +51,7 @@ const gkey = (i: number, j: number) => i === j ? R[i] + R[j] : i < j ? R[i] + R[
 const verdictOf = (score: number) => score >= 90 ? '✅' : score >= 40 ? '⚠️' : '❌'
 const fmt = (x: number) => `${Math.round(x * 10) / 10}`
 function loadMyRanges(): MyRanges | null {
-  try { return JSON.parse(localStorage.getItem(MY_RANGES_KEY) || 'null') } catch { return null }
+  return readUser<MyRanges>(currentUid(), MY_RANGES_KEY)
 }
 
 export default function MarrakechTrainer({ onBack }: { onBack: () => void }) {

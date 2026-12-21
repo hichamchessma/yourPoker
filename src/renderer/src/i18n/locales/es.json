@@ -276,7 +276,19 @@
     "tierRegulier": "Regular",
     "tierAmateur": "Amateur"
   },
+  "save": {
+    "cloud": "Este dispositivo no ha podido guardar (almacenamiento lleno o bloqueado). No se pierde nada: está guardado en línea, en tu cuenta.",
+    "partial": "Este dispositivo no ha podido guardar (almacenamiento lleno o bloqueado). En línea solo se guardan las últimas {{n}} manos de tu sesión; las demás se perderán al cerrar esta pestaña.",
+    "lost": "Este dispositivo no ha podido guardar (almacenamiento lleno o bloqueado) y el envío en línea ha fallado. Tu última sesión o puntuación se perderá al cerrar esta pestaña.",
+    "authVolatile": "El almacenamiento de este navegador está lleno: tu sesión no se podrá conservar tras recargar la página. Tendrás que volver a iniciar sesión.",
+    "authUnsealed": "El almacenamiento de este navegador está bloqueado: tu cierre de sesión no se ha podido registrar. Mantén esta pestaña abierta: se registrará en cuanto el almacenamiento lo permita; si no, una recarga podría recuperar la sesión anterior.",
+    "close": "Cerrar"
+  },
   "hist": {
+    "legacyRestored": "Sesiones y puntuaciones recuperadas de antes de la actualización: {{n}}.",
+    "legacyKept": "Este dispositivo contiene datos antiguos que no se han podido vincular a tu cuenta con certeza. Se conservan aquí, sin mostrarse.",
+    "legacyRetry": "Este dispositivo contiene datos antiguos cuya verificación no ha terminado. Se conservan aquí; lo intentaremos de nuevo en tu próxima visita.",
+    "legacyClose": "Cerrar",
     "title": "Historial",
     "subtitle": "Tus sesiones terminadas — solo se guardan las manos jugadas (highlights)",
     "tabTournaments": "Torneos",
@@ -285,6 +297,7 @@
     "emptyCash": "Ninguna sesión cash guardada.",
     "hintTournament": "Termina un torneo (victoria o eliminación) para encontrarlo aquí.",
     "hintCash": "Termina una sesión cash para encontrarla aquí.",
+    "unreadable": "No se ha podido leer tu historial en este dispositivo. No se ha borrado nada: recarga la página.",
     "replay": "Revisar",
     "moves": "{{count}} manos"
   },
@@ -2216,6 +2229,8 @@
       "cancel": "Cancelar",
       "deleting": "Eliminando…",
       "err": {
+        "localPending": "Tu cuenta se ha eliminado. Parte de los datos de este dispositivo no se ha podido borrar de inmediato: no se volverá a mostrar y se borrará automáticamente en cuanto el navegador lo permita.",
+        "localLeft": "Tu cuenta se ha eliminado. Este dispositivo no ha podido borrar tu historial local de inmediato (almacenamiento del navegador no disponible): no se volverá a mostrar y se borrará en cuanto el almacenamiento lo permita. También puedes borrar los datos del sitio en tu navegador.",
         "unauthorized": "Tu sesión ha caducado. Vuelve a iniciar sesión e inténtalo de nuevo.",
         "active_subscription": "Tu suscripción PRO sigue activa. Cancélala primero desde la gestión de la suscripción y vuelve a intentarlo.",
         "stripe_cancel_failed": "No hemos podido cancelar tu suscripción en Stripe en este momento. No se ha eliminado nada: inténtalo de nuevo en unos minutos o contacta con soporte.",

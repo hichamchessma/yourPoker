@@ -4,6 +4,8 @@ import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { Minus, Plus, Play, Save, Trash2, RotateCcw, X } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
+import { currentUid, readUser, writeUser } from '../lib/userStorage'
+import { newGame } from '../lib/gameNav'
 import WindowControls from '../components/layout/WindowControls'
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -50,7 +52,7 @@ const STREETS: { id: Street; label: string; need: number }[] = [
   { id: 'turn', label: 'spos.streetTurn', need: 4 },
   { id: 'river', label: 'spos.streetRiver', need: 5 },
 ]
-const STORE_KEY = 'yourpoker_scenarios'
+const STORE_KEY = 'scenarios'   // per account (lib/userStorage.ts)
 
 // ── Card chip / picker ─────────────────────────────────────────────
 function CardSlot({ card, onClick, size = 'md', label }: { card: Card | null; onClick: () => void; size?: 'sm' | 'md'; label?: string }) {
@@ -113,6 +115,7 @@ export default function SetupPositionPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { user } = useAuthStore()
+  const [owner] = useState(currentUid)
   const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Hero'
 
   const [numPlayers, setNumPlayers] = useState(6)
@@ -143,7 +146,7 @@ export default function SetupPositionPage() {
     })
   }, [numPlayers]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { try { setSaved(JSON.parse(localStorage.getItem(STORE_KEY) || '[]')) } catch { /* ignore */ } }, [])
+  useEffect(() => { const s = readUser<typeof saved>(owner, STORE_KEY); if (Array.isArray(s)) setSaved(s) }, [owner])
 
   const need = STREETS.find(s => s.id === startStreet)!.need
   const usedSet = useMemo(() => {
@@ -183,13 +186,13 @@ export default function SetupPositionPage() {
     if (err) { setError(err); return }
     setError('')
     const scenario = buildScenario()
-    localStorage.setItem(STORE_KEY + '_last', JSON.stringify(scenario))
+    writeUser(owner, STORE_KEY + '_last', scenario)
     navigate('/game', {
-      state: {
+      state: newGame({
         numPlayers, selectedSeat: 0, stackBB, sb, bb, ante: 0, decisionTimer: 25,
         displayName, slots: opponents.map(o => ({ type: 'bot', level: o.level })),
         scenario, playLive,
-      },
+      }),
     })
   }
 
@@ -197,7 +200,7 @@ export default function SetupPositionPage() {
     const name = saveName.trim() || t('spos.defaultScenario', { n: saved.length + 1 })
     const next = [...saved.filter(s => s.name !== name), { name, scenario: buildScenario() }]
     setSaved(next); setSaveName('')
-    localStorage.setItem(STORE_KEY, JSON.stringify(next))
+    writeUser(owner, STORE_KEY, next)
   }
   function loadScenario(s: ScenarioConfig) {
     setNumPlayers(s.numPlayers); setHeroPos(s.heroPos); setStackBB(s.stackBB); setSb(s.sb); setBb(s.bb)
@@ -206,7 +209,7 @@ export default function SetupPositionPage() {
   }
   function deleteScenario(name: string) {
     const next = saved.filter(s => s.name !== name)
-    setSaved(next); localStorage.setItem(STORE_KEY, JSON.stringify(next))
+    setSaved(next); writeUser(owner, STORE_KEY, next)
   }
 
   function reset() {

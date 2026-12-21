@@ -15,8 +15,7 @@ import {
   ChevronRight
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { supabase } from '../../lib/supabase'
-import { useAuthStore } from '../../store/authStore'
+import { signOutHere } from '../../lib/leaveAccount'
 import { useLiveSession } from '../../store/liveSessionStore'
 import { useDevice } from '../../lib/useDevice'
 import { LeaveTableModal } from '../SessionDialogs'
@@ -69,7 +68,6 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
   const navigate = useNavigate()
   const location = useLocation()
   const { t, i18n } = useTranslation()
-  const { signOut } = useAuthStore()
   const isPro = useIsPro()
   const [confirmLogout, setConfirmLogout] = useState(false)
   const [revealed, setRevealed] = useState(false)
@@ -123,9 +121,8 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
     return () => window.removeEventListener('yp:open-menu', open)
   }, [autoHide, isTouch])
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut()
-    signOut()
+  const handleLogout = () => {
+    signOutHere()          // effective here at once, even offline (lib/leaveAccount.ts)
     navigate('/auth', { replace: true })
   }
 

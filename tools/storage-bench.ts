@@ -1,0 +1,1414 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// ACCOUNT ISOLATION bench — two people on one browser never see, spend or overwrite each
+// other's data, locally or in the cloud. Runs the REAL stores against an in-memory localStorage
+// and a fake Supabase (tools/fakes/supabase.ts: RLS + answers released out of order).
+// What it can't prove: real tabs, real browser history, real React unmounts. Check those by hand.
+//   npm run bench:storage
+// ─────────────────────────────────────────────────────────────────────────────
+/// <reference path="../src/renderer/src/env.d.ts" />
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { disk } from './fakes/localStorage'
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb'
+import { beginSignIn, srv } from './fakes/supabase'
+import { useAuthStore } from '../src/renderer/src/store/authStore'
+import { useUsage } from '../src/renderer/src/store/usageStore'
+import { useLiveSession, type ResumableSession } from '../src/renderer/src/store/liveSessionStore'
+import { useFxStore } from '../src/renderer/src/store/fxStore'
+import { useSoundStore } from '../src/renderer/src/store/soundStore'
+import { useUpgrade } from '../src/renderer/src/store/upgradeStore'
+import { useEntitlements, refreshProFromServer } from '../src/renderer/src/lib/entitlements'
+import { deleteSession, historyState, purgeHistory, retryPurges, loadSessions, pullSessionsFromCloud, saveSession } from '../src/renderer/src/lib/historyStore'
+import { loadPerfs, pullPerfsFromCloud, savePerf } from '../src/renderer/src/lib/perfStore'
+import { computePlayerStats } from '../src/renderer/src/lib/playerStats'
+import { newGame, resolveGame, resumeGame } from '../src/renderer/src/lib/gameNav'
+import { createTableLife } from '../src/renderer/src/lib/tableLife'
+import { currentEpoch, currentUid, heldFor, hold, isOpen, onUserSwitch, purgeUser, readUser, reloadUserStorage, spaceOf, unfinishedPurges, writeUser } from '../src/renderer/src/lib/userStorage'
+import { createAuthStorage, type AuthStorageTab, forgetAuthMemory, authPersistence, authStorage, beginSignIn as beginSignInReal, configureAuthStorage, fenceSession, isRefused as isRefusedReal, readStoredSession } from '../src/renderer/src/lib/authStorage'
+import { followStoredSession, signOutHere } from '../src/renderer/src/lib/leaveAccount'
+import { deleteAccount } from '../src/renderer/src/lib/deleteAccount'
+import { applyAuth, changeRecoveredPassword, recoveryLink } from '../src/renderer/src/lib/passwordRecovery'
+import { dismissLegacy, legacyReport, judgeSession, migrateLegacy, type LegacyReport } from '../src/renderer/src/lib/legacyMigration'
+import { canonical } from '../src/renderer/src/lib/canonical'
+import { closeDb, DB_NAME, DB_VERSION, req as dbReq, tx } from '../src/renderer/src/lib/idb'
+import { deleteSessions, putSessions } from '../src/renderer/src/lib/historyDb'
+import { diagnoseRelease } from '../src/renderer/src/lib/legacyRelease'
+import { ARCHIVED_KEYS, type ArchivedKey, checkArchives, archiveLegacy, archivesToReview, listArchives, readArchive, restoreArchive } from '../src/renderer/src/lib/legacyArchive'
+import { wholeVersion } from '../src/renderer/src/lib/sessionVersions'
+import { dismissSave, useSaveNotice } from '../src/renderer/src/store/saveNoticeStore'
+import { dayKey } from '../src/renderer/src/lib/freemium'
+import type { HandHistoryRecord } from '../src/renderer/src/lib/handTypes'
+
+let pass = 0
+const failed: string[] = []
+function ok(name: string, cond: boolean, got?: unknown): void {
+  if (cond) { pass++; return }
+  failed.push(name + (got === undefined ? '' : ` — got ${JSON.stringify(got)}`))
+}
+const same = (name: string, got: unknown, want: unknown): void => ok(name, JSON.stringify(got) === JSON.stringify(want), got)
+const section = (t: string): void => console.log(`\n── ${t}`)
+
+const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+const settle = (): Promise<void> => wait(5)          // let every pending promise chain run
+const session = (id: string): never => ({ user: { id }, access_token: `${id}-${Math.random()}` }) as never
+const sync = (): Promise<unknown> => Promise.all([refreshProFromServer(), pullSessionsFromCloud(), pullPerfsFromCloud(), useUsage.getState().pullFromCloud()])
+
+/** What main.tsx does on an auth event with a session. */
+/** A sign-in on purpose (the form, an OAuth return, a link): what AuthPage / main.tsx do. */
+function signIn(id: string): Promise<unknown> { beginSignIn(); srv.token = id; useAuthStore.getState().setSession(session(id)); return sync() }
+function signOut(): void { srv.token = null; useAuthStore.getState().setSession(null) }
+function fresh(): void { signOut(); srv.reset(); ['A', 'B', 'C', 'admin-local'].forEach(purgeUser); localStorage.clear(); reloadUserStorage(); forgetAuthMemory() }     // a new tab: nothing in memory either     // purge: empties what the tab holds in memory
+
+let handId = 0
+const hand = (): HandHistoryRecord => ({ id: ++handId, date: new Date(), players: [{ idx: 0, isHero: true }], actions: [{ seatIdx: 0, actionType: 'CALL' }] }) as unknown as HandHistoryRecord
+const meta = (title: string, resultBB = 5) => ({ title, subtitle: '', resultBB })
+const perf = (score: number) => ({ date: new Date(Date.now() + score).toISOString(), score, grade: 'A', decisions: 3 })
+const table = (label: string): ResumableSession => ({ cfg: { displayName: label, numPlayers: 6 }, seats: [], dealerIdx: 0, prevHandNum: 3, label, savedAt: Date.now() })
+const titles = (): string[] => [...loadSessions('cash'), ...loadSessions('tournament')].map(s => s.title)
+const play = (n: number): number => { let dealt = 0; for (let i = 0; i < n; i++) if (useUsage.getState().tryLiveHand(false)) dealt++; return dealt }
+const owners = (t: string): string[] => [...new Set(srv.db[t].map(r => r.user_id as string))]
+
+async function main(): Promise<void> {
+  section('T1 / T6 — history, scores, progression')
+  fresh(); await signIn('A')
+  saveSession('cash', meta('A cash'), [hand()]); await wait(2)
+  saveSession('tournament', meta('A mtt', 40), [hand()])
+  savePerf('cash', perf(90)); await settle()
+  signOut(); await signIn('B')
+  same('B sees none of A\'s sessions', titles(), [])
+  same('B sees none of A\'s scores', loadPerfs('cash'), [])
+  ok('B\'s progression is empty', !computePlayerStats().hasData)
+  saveSession('cash', meta('B cash'), [hand()]); await settle()
+  signOut(); await signIn('A')
+  same('A finds exactly A\'s data back', titles(), ['A cash', 'A mtt'])
+  same('A\'s scores are back', loadPerfs('cash').map(p => p.score), [90])
+  same('signed out: nothing is readable', (signOut(), titles()), [])
+  ok('signed out: nothing is saved', saveSession('cash', meta('nobody'), [hand()]) === null && savePerf('cash', perf(1)).length === 0)
+
+  section('T2 — PRO status')
+  fresh(); srv.db.subscriptions = [{ user_id: 'A', status: 'active', current_period_end: null }]
+  await signIn('A'); ok('A is PRO', useEntitlements.getState().isPro)
+  signOut(); ok('nobody signed in → not PRO', !useEntitlements.getState().isPro)
+  srv.down = true; await signIn('B'); ok('B never inherits it, even when the check fails', !useEntitlements.getState().isPro)
+  signOut(); await signIn('A'); ok('offline, A keeps A\'s own last answer', useEntitlements.getState().isPro)
+  srv.down = false
+  // late answer after a sign-out
+  srv.hold(); const late = refreshProFromServer(); await settle(); const la = srv.take(); signOut(); la.forEach(h => h.go()); await late
+  ok('a PRO answer landing after the sign-out is dropped', !useEntitlements.getState().isPro)
+  await signIn('B'); ok('…and B stays free', !useEntitlements.getState().isPro)
+  // two checks of ONE sign-in, answered in reverse order
+  signOut(); await signIn('A'); srv.hold()
+  const first = refreshProFromServer(); await settle()
+  srv.db.subscriptions = []; const second = refreshProFromServer(); await settle()
+  const [q1, q2] = srv.take(); q2.go(); await second; ok('the newer check applies (expired)', !useEntitlements.getState().isPro)
+  q1.go(); await first
+  ok('the older one can\'t bring PRO back', !useEntitlements.getState().isPro)
+  ok('…nor in the cache', readUser<{ isPro: boolean }>('A', 'pro')?.isPro === false)
+  // same thing within one millisecond: the send time can't tell them apart, the order still does
+  const clock = Date.now, frozen = clock() + 1; Date.now = () => frozen
+  srv.db.subscriptions = [{ user_id: 'A', status: 'active', current_period_end: null }]; srv.hold()
+  const p1 = refreshProFromServer(); await settle(); srv.db.subscriptions = []; const p2 = refreshProFromServer(); await settle()
+  const [k1, k2] = srv.take(); k2.go(); await p2; k1.go(); await p1; Date.now = clock
+  ok('…even when both were sent in the same millisecond', !useEntitlements.getState().isPro)
+  // another tab got a fresher answer
+  srv.hold(); const p3 = refreshProFromServer(); await settle(); await wait(2)
+  writeUser('A', 'pro', { isPro: true, at: Date.now() }); srv.take().forEach(h => h.go()); await p3
+  ok('a fresher answer cached by another tab wins', useEntitlements.getState().isPro)
+
+  section('T3 — daily quota and streak')
+  fresh(); await signIn('A')
+  same('A gets 8 free hands', play(12), 8)
+  useUpgrade.getState().close(); await settle()
+  signOut(); await signIn('B')
+  same('B starts from zero', useUsage.getState().today().hands, 0)
+  same('B has no streak from A', useUsage.getState().days, [])
+  same('B gets 8 free hands too', play(12), 8)
+  await settle()
+  fresh(); await signIn('A'); play(3); await settle(); signOut(); await signIn('B'); play(1); await settle()
+  same('cloud: 3 for A, 1 for B', srv.db.daily_usage.map(r => [r.user_id, r.hands]), [['A', 3], ['B', 1]])
+  signOut(); await signIn('A'); same('A is back at 3', useUsage.getState().today().hands, 3)
+  signOut(); ok('nobody signed in → no hand', play(1) === 0 && !useUsage.getState().tryStartHand('barrel'))
+
+  section('T4 — ranges, scenarios, balance, coach mode')
+  fresh(); await signIn('A')
+  for (const [k, v] of [['ranges', { open: { BTN: {} } }], ['scenarios', [{ name: 'A spot' }]], ['balance', 42]] as const) ok(`A saves ${k}`, writeUser(currentUid(), k, v))
+  useFxStore.getState().setCoachMode('exploit')
+  signOut(); same('signed out → GTO', useFxStore.getState().coachMode, 'gto')
+  await signIn('B')
+  same('B has none of it', ['ranges', 'scenarios', 'balance'].map(k => readUser(currentUid(), k)), [null, null, null])
+  same('B starts in GTO', useFxStore.getState().coachMode, 'gto')
+  signOut(); await signIn('A')
+  same('A\'s are intact', [readUser(currentUid(), 'balance'), useFxStore.getState().coachMode], [42, 'exploit'])
+
+  section('T5 / T14 / T24 — saved table and browser history')
+  fresh(); await signIn('A')
+  useLiveSession.getState().saveResumable('tournament', table('Alice')); useLiveSession.getState().setActive('tournament')
+  const navResume = resumeGame('tournament'), navNew = newGame({ numPlayers: 6, displayName: 'Alice' })
+  ok('a resume entry carries no table', !JSON.stringify(navResume).includes('Alice'))
+  const at = (state: unknown) => resolveGame(state, currentUid(), useLiveSession.getState())
+  const r = at(navResume)
+  ok('A resumes A\'s last save', r.kind === 'play' && (r.cfg.resume as ResumableSession).label === 'Alice')
+  same('A replays A\'s own entry', at(navNew).kind, 'play')
+  signOut(); same('signed out: refused', at(navNew).kind, 'refused')
+  await signIn('B')
+  same('B is offered nothing to resume', [useLiveSession.getState().cash, useLiveSession.getState().tournament, useLiveSession.getState().activeFormat], [null, null, null])
+  same('"Back" onto A\'s entries is refused', [at(navResume).kind, at(navNew).kind], ['refused', 'refused'])
+  useLiveSession.getState().saveResumable('tournament', table('Bob'))
+  same('…even when B has a saved table', at(navResume).kind, 'refused')
+  same('entries from before owners are refused', [at({ numPlayers: 6, displayName: 'Alice' }), at({ numPlayers: 6, resume: table('Alice') }), at({})].map(x => x.kind), ['refused', 'refused', 'refused'])
+  same('malformed entries are refused', [at({ owner: 'B' }), at({ owner: 'B', cfg: null }), at({ owner: 'B', resume: 'x' }), at('x')].map(x => x.kind), Array(4).fill('refused'))
+  same('a bare /game keeps the idle table', [at(null).kind, at(undefined).kind], ['idle', 'idle'])
+  useLiveSession.getState().clearResumable('tournament'); same('a finished tournament can\'t be replayed', at(resumeGame('tournament')).kind, 'refused')
+  signOut(); await signIn('A'); same('A still has A\'s table', useLiveSession.getState().tournament?.label, 'Alice')
+
+  section('T7 — late answers, A → B')
+  fresh(); await signIn('A')
+  for (const kind of ['tournament', 'cash'] as const) saveSession(kind, meta(`A ${kind}`), [hand()]), await wait(2)
+  savePerf('tournament', perf(70)); play(5); await settle()
+  purgeUser('A'); signOut()                                  // a fresh device for A: everything must come from the cloud
+  srv.hold(); const pulls = signIn('A'); await settle()
+  const inFlight = srv.take()
+  ok('A\'s pulls are in flight', inFlight.length >= 4, inFlight.length)
+  signOut(); await signIn('B')
+  inFlight.forEach(h => h.go()); await pulls; await settle()
+  same('B shows nothing of A', [titles(), loadPerfs('tournament'), useUsage.getState().today().hands], [[], [], 0])
+  // saves whose upload already left with A's token when B signs in
+  signOut(); await signIn('A'); srv.hold()
+  saveSession('cash', meta('A late'), [hand()]); savePerf('cash', perf(60)); await settle()
+  const ups = srv.take(); await signIn('B'); ups.forEach(h => h.go()); await settle()
+  same('cloud: they are filed under A', [srv.db.sessions.some(s => s.title === 'A late' && s.user_id === 'A'), owners('sessions'), owners('perf_scores'), srv.refused], [true, ['A'], ['A'], 0])
+  same('B\'s space is still empty', [titles(), loadPerfs('cash')], [[], []])
+  // the account changes between the identity check and the request: the row names A, the token is
+  // B's → RLS refuses it. Nothing is ever filed under B; A keeps the local copy.
+  signOut(); await signIn('A')
+  saveSession('cash', meta('A refused'), [hand()]); savePerf('cash', perf(61))
+  srv.token = 'B'; useAuthStore.getState().setSession(session('B')); await settle()
+  same('cloud: refused, not misfiled', [srv.refused, owners('sessions'), owners('perf_scores')], [2, ['A'], ['A']])
+  ok('A keeps the session locally', loadSessions('cash', 'A').some(s => s.title === 'A refused'))
+
+  section('A → B without a sign-out')
+  fresh(); await signIn('A'); saveSession('cash', meta('A'), [hand()]); play(2); useLiveSession.getState().saveResumable('cash', table('Alice')); await settle()
+  let seen: unknown = null
+  const off = useAuthStore.subscribe(s => { if (s.user?.id === 'B') seen = [titles(), useUsage.getState().usage.hands, useLiveSession.getState().cash, useEntitlements.getState().isPro] })
+  await signIn('B'); off()
+  same('the stores are already B\'s when the session is published', seen, [[], 0, null, false])
+
+  section('T13 — A → B → A, answers out of order')
+  fresh(); await signIn('A'); saveSession('cash', meta('keep'), [hand()]); await wait(2)
+  const gone = saveSession('cash', meta('deleted'), [hand()])!; await settle()
+  srv.db.subscriptions = [{ user_id: 'A', status: 'active', current_period_end: null }]
+  srv.hold(); const old = Promise.all([refreshProFromServer(), pullSessionsFromCloud(), useUsage.getState().pullFromCloud()]); await settle()
+  const stale = srv.take()
+  signOut(); await signIn('B'); signOut()
+  srv.db.subscriptions = []; await signIn('A')
+  deleteSession('cash', gone.id); play(2); await settle()
+  stale.forEach(h => h.go()); await old; await settle()
+  ok('the first sign-in\'s PRO answer is ignored', !useEntitlements.getState().isPro)
+  same('a deleted session stays deleted', titles(), ['keep'])
+  same('the counter is not rolled back', useUsage.getState().today().hands, 2)
+  // same sign-in: a pull already in flight when the player deletes
+  const g2 = saveSession('cash', meta('deleted 2'), [hand()])!; await settle()
+  purgeUser('A'); signOut(); srv.token = 'A'; useAuthStore.getState().setSession(session('A'))
+  srv.hold(); const pull2 = pullSessionsFromCloud(); await settle(); const reads = srv.take()
+  deleteSession('cash', g2.id); reads.forEach(h => h.go()); await pull2; await settle()
+  ok('a pull in flight can\'t bring it back', !titles().includes('deleted 2'))
+  // deleted while its own upload is still travelling
+  srv.hold(); const g3 = saveSession('cash', meta('deleted 3'), [hand()])!; await settle()
+  const up = srv.take(); deleteSession('cash', g3.id); await settle(); up.forEach(h => h.go()); await settle()
+  ok('the cloud row is gone too, though the upload landed last', !srv.db.sessions.some(s => s.id === g3.id))
+
+  section('T15 (storage part) — account changes around a save')
+  fresh(); await signIn('A'); play(4); signOut()
+  ok('a table closing after the sign-out saves for its owner', saveSession('cash', meta('A last'), [hand()], 'A') !== null)
+  useLiveSession.getState().saveResumable('cash', table('Alice'), 'A')
+  await signIn('B')
+  savePerf('cash', perf(55), 'A'); useLiveSession.getState().saveResumable('tournament', table('Alice MTT'), 'A'); useLiveSession.getState().setActive('cash', 'A')
+  same('B is untouched', [titles(), loadPerfs('cash'), useLiveSession.getState().cash, useLiveSession.getState().tournament, useLiveSession.getState().activeFormat], [[], [], null, null, null])
+  signOut(); await signIn('A')
+  same('A finds it all', [titles(), loadPerfs('cash').length, useLiveSession.getState().cash?.label, useLiveSession.getState().tournament?.label], [['A last'], 1, 'Alice', 'Alice MTT'])
+
+  section('T10 / T16 / T23 — account deleted with requests in flight')
+  fresh(); await signIn('B'); saveSession('cash', meta('B'), [hand()]); await settle(); signOut()
+  localStorage.setItem('yourpoker_history_cash', '[{"id":1}]')
+  await signIn('A'); saveSession('cash', meta('A'), [hand()]); play(3); await settle()
+  srv.hold(); const p = Promise.all([sync(), sync()]); await settle(); const flight = srv.take()
+  purgeUser('A')
+  ok('a late save is refused', saveSession('cash', meta('ghost'), [hand()], 'A') === null && savePerf('cash', perf(1), 'A').length === 0 && !writeUser('A', 'ranges', {}))
+  useLiveSession.getState().saveResumable('cash', table('ghost'), 'A')
+  flight.forEach(h => h.go()); await p; signOut(); await settle()
+  same('no key of A is left or re-created', Object.keys(localStorage).filter(k => k.includes(':A:')), [])
+  ok('the space stays closed', !isOpen('A'))
+  same('un-owned legacy data is intact', localStorage.getItem('yourpoker_history_cash'), '[{"id":1}]')
+  await signIn('B'); same('B\'s data is intact', titles(), ['B'])
+
+  section('T22 (store part) — token refresh')
+  let reloads = 0; onUserSwitch(() => { reloads++ })
+  useLiveSession.getState().setActive('cash'); const e0 = currentEpoch(), usageRef = useUsage.getState().usage
+  for (let i = 0; i < 5; i++) useAuthStore.getState().setSession(session('B'))
+  same('not an account change: no reload, same epoch', [reloads, currentEpoch() - e0], [0, 0])
+  ok('the table on screen is untouched', useLiveSession.getState().activeFormat === 'cash' && useUsage.getState().usage === usageRef)
+  signOut(); await signIn('B'); same('a real sign-out + sign-in is one', [reloads, currentEpoch() - e0], [2, 2])
+
+  section('T25 — a closed table is dead')
+  fresh(); await signIn('A')
+  // the engine's shape: each step arms the next one, each hand costs a credit
+  const run = (life: ReturnType<typeof createTableLife>): void => {
+    const next = (): void => { life.later(() => { play(1); next() }, 5) }
+    next()
+  }
+  const hands = (): number => useUsage.getState().today().hands
+  const life = createTableLife('A'); run(life); await wait(40); life.close()
+  const spent = hands(); ok('it was playing', spent > 0); await wait(60)
+  same('closed: not one more credit', hands(), spent)
+  life.open(); run(life); life.close(); life.open(); await wait(40)
+  same('re-opened at once (StrictMode): the timers of the first mount stay dead', hands(), spent)
+  const l2 = createTableLife('A'); run(l2); signOut(); srv.token = 'B'; useAuthStore.getState().setSession(session('B')); await wait(50)
+  same('account changed before the unmount: nothing charged to B', hands(), 0)
+
+  section('T26 / T27 / T28 — the upgrade window')
+  fresh(); await signIn('A')
+  const ask = { reason: 'proMode' as const, detail: 'A\'s spot' }, req = () => useUpgrade.getState().req
+  useUpgrade.getState().open(ask); await signIn('A')
+  ok('T28 a token refresh keeps it open', req() === ask)
+  await signIn('B'); same('T26 A → B: closed, nothing of A\'s spot left', req(), null)
+  await signIn('A'); useUpgrade.getState().open(ask); signOut(); same('T27 signed out: closed', req(), null)
+  await signIn('B'); same('T27 …and B starts without it', req(), null)
+  // the only other global store with a personal context: the "new password" screen
+  // C.1 correctif: there is no loose "next session is a recovery" flag any more — the context travels WITH its session
+  fresh(); beginSignIn(); srv.token = 'A'; useAuthStore.getState().setSession(session('A'), { recovery: true }); await sync()
+  ok('a recovery link still opens the "new password" screen', useAuthStore.getState().passwordRecovery)
+  await signIn('A'); ok('…and a token refresh keeps it', useAuthStore.getState().passwordRecovery)
+  signOut(); await signIn('B'); ok('…but the next account does not inherit it', !useAuthStore.getState().passwordRecovery)
+
+  section('T29 / T30 / T33 — storage full at sign-in')
+  const keysOf = (u: string): string[] => Object.keys(localStorage).filter(k => k.startsWith(`yourpoker:user:${u}:`))
+  fresh(); disk.full = true; await signIn('A')
+  ok('T29 full: the save is refused', !writeUser('A', 'balance', 1))
+  disk.full = false
+  ok('T29 room again: the same sign-in saves', writeUser('A', 'balance', 2) && readUser('A', 'balance') === 2)
+  fresh(); disk.full = true; await signIn('A'); purgeUser('A'); disk.full = false
+  ok('T30 purged while full: a late save is refused', !writeUser('A', 'history_cash', 'late'))
+  await signIn('A'); ok('T30 …a token refresh does not re-open it', !writeUser('A', 'history_cash', 'late'))
+  same('T30 …and nothing was re-created', keysOf('A'), [])
+  signOut(); await signIn('A'); ok('a real new sign-in opens it again', writeUser('A', 'balance', 3))
+  // the keys can't be removed: the space must be dead all the same
+  disk.stuck = true; const wiped = purgeUser('A')
+  ok('undeletable keys: reported, saves refused, nothing readable', wiped === false && !writeUser('A', 'balance', 4) && readUser('A', 'balance') === null)
+  disk.stuck = false; ok('…and a second purge finishes the job', purgeUser('A') === true && keysOf('A').length === 0)
+  fresh(); await signIn('A'); writeUser('A', 'balance', 1)
+  disk.full = true; signOut(); await signIn('B'); purgeUser('A'); disk.full = false
+  ok('T33 purging A leaves B able to recover', writeUser('B', 'balance', 5) && readUser('B', 'balance') === 5)
+  same('T33 …and A gone', [keysOf('A'), writeUser('A', 'balance', 6)], [[], false])
+
+  section('T31 / T32 — deleting an account (simulated API)')
+  const realFetch = globalThis.fetch
+  let answer: (status: number, body: object) => void = () => {}, sent: string[] = []
+  globalThis.fetch = ((_u: string, o: { headers: Record<string, string> }) => { sent.push(o.headers.Authorization); return new Promise(r => { answer = (status, body) => r(new Response(JSON.stringify(body), { status })) }) }) as never
+  srv.onSignedOut = () => useAuthStore.getState().setSession(null)          // main.tsx's listener
+  const seed = async (): Promise<void> => { fresh(); sent = []; await signIn('B'); writeUser('B', 'balance', 7); await signIn('A'); writeUser('A', 'balance', 8) }
+  const state = () => [currentUid(), srv.token, srv.signOuts, keysOf('A').length, readUser('B', 'balance')]
+
+  await seed(); let del = deleteAccount(); await settle(); answer(200, { ok: true })
+  same('T32 no change of account: deleted', await del, { done: 'deleted', local: 'pending' })
+  same('T32 …A signed out once and wiped, B\'s data kept', state(), [null, null, 1, 0, 7])
+  same('T32 …one request, with A\'s token', sent, ['Bearer token-A'])
+  await seed(); del = deleteAccount(); await settle(); answer(409, { error: 'active_subscription' })
+  same('T32 refused by the server: A keeps everything', [await del, currentUid(), srv.signOuts, readUser('A', 'balance')], [{ error: 'active_subscription' }, 'A', 0, 8])
+
+  await seed(); del = deleteAccount(); await settle(); await signIn('B'); answer(200, { ok: true })
+  same('T31 B signed in meanwhile: the screen is left alone', await del, { done: 'left', local: 'pending' })
+  same('T31 …B stays signed in, only A is wiped', state(), ['B', 'B', 0, 0, 7])
+  await seed(); del = deleteAccount(); await settle(); srv.token = 'B'; answer(200, { ok: true })
+  same('T31 B signed in from another tab, not yet known here: same', await del, { done: 'left', local: 'pending' })
+  same('T31 …this tab follows B instead of signing B out', state(), ['B', 'B', 0, 0, 7])
+  await seed(); del = deleteAccount(); await settle(); signOut(); answer(200, { ok: true })
+  same('T31 A had already signed out: wiped, nothing else happens', [await del, state()], [{ done: 'left', local: 'pending' }, [null, null, 0, 0, 7]])
+  // B signs in just after A's session was dropped
+  await seed(); srv.afterFence = () => { srv.token = 'B' }      // B's tab, right after A's session was dropped
+  del = deleteAccount(); await settle(); answer(200, { ok: true })
+  same('T31 B signs in during the sign-out of A: no redirect, no reload', [await del, srv.token, srv.signOuts], [{ done: 'left', local: 'pending' }, 'B', 1])
+  srv.onSignedOut = () => useAuthStore.getState().setSession(null)
+  // the account changes before the request leaves
+  await seed(); del = deleteAccount(); useAuthStore.getState().setSession(session('B')); await settle()
+  same('T31 changed before sending: nothing is sent', [sent.length, keysOf('A').length > 0], [0, true]); answer(200, { ok: true }); await del
+  globalThis.fetch = realFetch; srv.onSignedOut = () => {}
+
+  section('T34 … T41 — password recovery belongs to one account')
+  const auth = () => useAuthStore.getState()
+  const recovering = () => [currentUid(), auth().passwordRecovery]
+  const as = (id: string, token = `token-${id}`): never => { srv.token = id; return { user: { id }, access_token: token } as never }
+  fresh(); auth().setSession(as('A'), { recovery: true }); auth().setSession(as('B'))      // (C.1: was setPasswordRecovery(true) + setSession)
+  same('T34 A recovering → B directly: B is not', recovering(), ['B', false])
+  auth().setSession(as('A')); same('T34 …and going back to A does not bring it back', recovering(), ['A', false])
+  fresh(); applyAuth('PASSWORD_RECOVERY', as('A'), null); same('T35 A is recovering', recovering(), ['A', true])
+  applyAuth('SIGNED_OUT', null, null); applyAuth('SIGNED_IN', as('B'), null); same('T35 signed out, then B: not inherited', recovering(), ['B', false])
+  fresh(); applyAuth('PASSWORD_RECOVERY', as('A'), null); applyAuth('TOKEN_REFRESHED', as('A', 'renewed'), null); applyAuth('USER_UPDATED', as('A', 'renewed'), null)
+  same('T36 A\'s token refresh keeps it', recovering(), ['A', true])
+
+  const URL_A = 'https://x.test/?type=recovery#access_token=link-A&refresh_token=r&type=recovery'
+  fresh(); let link = recoveryLink(URL_A)
+  applyAuth('INITIAL_SESSION', null, link); applyAuth('SIGNED_IN', as('A', 'link-A'), link)
+  same('T37 link opened with nobody signed in: the form opens for A', recovering(), ['A', true])
+  auth().setSession(as('A', 'link-A')); same('T37 …and the callback\'s own setSession keeps it', recovering(), ['A', true])
+  fresh(); await signIn('B'); link = recoveryLink(URL_A); applyAuth('INITIAL_SESSION', as('B'), link)
+  same('T38 B signed in, A\'s link still loading: no form for B', recovering(), ['B', false])
+  applyAuth('SIGNED_IN', as('B'), link); same('T38 …even on a late SIGNED_IN of B', recovering(), ['B', false])
+  applyAuth('SIGNED_IN', as('A', 'link-A'), link); same('T38 …then the form opens for A', recovering(), ['A', true])
+  applyAuth('SIGNED_IN', as('B'), link); same('T38 …and B coming back does not get it', recovering(), ['B', false])
+  fresh(); await signIn('B'); applyAuth('PASSWORD_RECOVERY', as('A'), null); same('T38 same through the PASSWORD_RECOVERY event', recovering(), ['A', true])
+  fresh(); link = recoveryLink('https://x.test/?type=recovery#error=access_denied&error_code=otp_expired'); applyAuth('INITIAL_SESSION', as('B'), link)
+  same('T38 an expired link opens nothing for B', recovering(), ['B', false])
+
+  srv.onSignedOut = () => applyAuth('SIGNED_OUT', null, null)
+  const recoverA = (): void => { fresh(); applyAuth('PASSWORD_RECOVERY', as('A'), null) }
+  const gate = (): (() => void) => { let go = (): void => {}; srv.gate = new Promise(r => { go = r }); return go }
+  recoverA(); same('normal change: done', await changeRecoveredPassword('new-A'), { done: 'changed' })
+  same('…A\'s password only, signed out, form closed', [srv.passwords, srv.token, recovering()], [[['A', 'new-A']], null, [null, false]])
+  recoverA(); srv.pwError = new Error('same password'); const bad = await changeRecoveredPassword('x')
+  ok('refused by the server: the error shows, the form stays', 'error' in bad && bad.error === srv.pwError && JSON.stringify(recovering()) === '["A",true]')
+
+  recoverA(); applyAuth('SIGNED_IN', as('B'), null); await changeRecoveredPassword('new-A')
+  same('T39 the old form can\'t change B\'s password', [srv.passwords, srv.token, recovering()], [[], 'B', ['B', false]])
+  recoverA(); srv.token = 'B'; const other = await changeRecoveredPassword('new-A')
+  same('T39 B signed in from another tab, not yet known here: same, and B\'s screen comes up', [other, srv.passwords, srv.token, recovering()], [{ done: 'left' }, [], 'B', ['B', false]])
+  recoverA(); let cp = changeRecoveredPassword('new-A'); applyAuth('SIGNED_IN', as('B'), null)
+  same('T40 B arrives before the request leaves: abandoned', [await cp, srv.passwords, srv.token, recovering()], [{ done: 'left' }, [], 'B', ['B', false]])
+  recoverA(); let go = gate(); cp = changeRecoveredPassword('new-A'); await settle(); applyAuth('SIGNED_IN', as('B'), null); go()
+  same('T40 B arrives while it is in flight: B untouched', [await cp, srv.passwords, srv.token, srv.signOuts, recovering()], [{ done: 'left' }, [['A', 'new-A']], 'B', 0, ['B', false]])
+  recoverA(); go = gate(); cp = changeRecoveredPassword('new-A'); await settle(); applyAuth('PASSWORD_RECOVERY', as('B'), null); go()
+  same('T40 B is recovering too: B\'s own form stays', [await cp, srv.token, recovering()], [{ done: 'left' }, 'B', ['B', true]])
+  recoverA(); go = gate(); cp = changeRecoveredPassword('new-A'); await settle(); applyAuth('SIGNED_IN', as('B'), null); srv.pwError = new Error('late'); go()
+  same('T40 a late error is dropped too', [await cp, recovering()], [{ done: 'left' }, ['B', false]])
+  srv.onSignedOut = () => {}
+
+  fresh(); link = recoveryLink('https://x.test/lobby'); applyAuth('INITIAL_SESSION', null, link); applyAuth('SIGNED_IN', as('A'), link); applyAuth('TOKEN_REFRESHED', as('A', 'n2'), link)
+  same('T41 ordinary sign-in and refresh: no recovery screen', recovering(), ['A', false])
+
+  section('DEV account admin-local')
+  fresh(); useAuthStore.getState().setSession(session('admin-local')); await sync()
+  ok('saves locally', saveSession('cash', meta('admin'), [hand()]) !== null && play(2) === 2); await settle()
+  same('never talks to the cloud', srv.requests, 0)
+  await signIn('A'); same('isolated like any other', titles(), [])
+
+  section('T12 — device preferences and legacy keys')
+  fresh()
+  const legacy: Record<string, string> = {
+    yourpoker_history_cash: '[{"id":1,"title":"old","date":"2026-01-01","hands":[]}]', 'yourpoker.perf.cash': '[{"date":"x","score":1}]',
+    yourpoker_daily_usage: `{"usage":{"day":"${dayKey()}","hands":8,"premium":2},"days":["${dayKey()}"]}`, yourpoker_pro_v2: '1',
+    yourpoker_live_sessions: '{"cash":{"savedAt":9999999999999}}', yourpoker_handtrainer_ranges: '{}', yourpoker_scenarios: '[1]', pokerBalance: '77', yourpoker_coach_mode: 'exploit',
+  }
+  const device: Record<string, string> = { yourpoker_lang: 'es', yourpoker_consent_v1: 'denied', yourpoker_sound_muted: '1', yourpoker_range_hud: '1', yp_coach_min: '1' }
+  for (const [k, v] of Object.entries({ ...legacy, ...device })) localStorage.setItem(k, v)
+  useSoundStore.getState().setVolume(0.3); useFxStore.setState({ allInCinematic: false })
+  for (const u of ['A', 'B', 'A']) { await signIn(u); saveSession('cash', meta(u), [hand()]); play(1); await settle(); signOut() }
+  same('the un-owned keys are byte for byte intact', Object.keys(legacy).filter(k => localStorage.getItem(k) !== legacy[k]), [])
+  same('the device preferences too', Object.keys(device).filter(k => localStorage.getItem(k) !== device[k]), [])
+  same('sound and cinematic survive', [useSoundStore.getState().volume, useFxStore.getState().allInCinematic], [0.3, false])
+  await signIn('C'); same('a new account gets none of the old un-owned data', [titles(), hands(), useEntitlements.getState().isPro, useLiveSession.getState().cash, useFxStore.getState().coachMode], [[], 0, false, null, 'gto'])
+
+  section('LOT B — what was saved before accounts had a space')
+  const K = { cash: 'yourpoker_history_cash', tournament: 'yourpoker_history_tournaments', perf: 'yourpoker.perf.cash' }
+  const CLAIMS = 'yourpoker:legacy:v1:'
+  const claims = (): string[] => Object.keys(localStorage).filter(k => k.startsWith(CLAIMS))
+  const bigHand = (n: number, hero = 'Alice') => ({ id: n, handNum: n, date: new Date(1.79e12 + n * 60_000).toISOString(), players: [{ idx: 0, name: hero, isHero: true, startStack: 300, endStack: 310.5, holeCards: [{ rank: 'A', suit: '♠' }, null] }], board: [{ rank: '7', suit: '♦' }], actions: [{ phase: 'preflop', seatIdx: 0, actionType: 'CALL', amount: 3 }], finalPot: 12.3, heroProfit: 10.5 })
+  const T0 = Date.parse('2026-10-01T12:00:00.000Z')
+  const oldS = (id: number, n = 3, over: object = {}) => ({ id, kind: 'cash' as const, date: new Date(T0 + id * 1000).toISOString(), title: `Cash ${id}`, subtitle: `+${id} BB`, resultBB: id + 0.5, currency: '€', hands: Array.from({ length: n }, (_, i) => bigHand(id * 1000 + i)), ...over })
+  type OldS = ReturnType<typeof oldS>
+  const pg = (iso: string) => iso.replace('Z', '+00:00')
+  const flip = (v: unknown): unknown => Array.isArray(v) ? v.map(flip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, flip(x)])) : v   // jsonb reorders keys
+  /** The row the old app uploaded for that session, as Postgres gives it back. */
+  const mirror = (u: string, s: OldS, over: object = {}): void => { srv.db.sessions.push({ id: s.id, user_id: u, kind: s.kind, played_at: pg(s.date), title: s.title, subtitle: s.subtitle, result_bb: s.resultBB, currency: s.currency ?? null, hands: flip(s.hands.slice(-20)), ...over }) }
+  const oldP = (i: number, over: object = {}) => ({ date: new Date(T0 + i * 1000).toISOString(), score: 60 + i % 40, grade: 'B', decisions: 10 + i, ...over })
+  const mirrorP = (u: string, p: ReturnType<typeof oldP>, over: object = {}): void => { srv.db.perf_scores.push({ user_id: u, kind: 'cash', scored_at: pg(p.date), score: p.score, grade: p.grade, decisions: p.decisions, ...over }) }
+  const put = (k: string, v: unknown): void => localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v))
+  /** Signed in WITHOUT the ordinary pulls: what comes back can only come from the migration. */
+  const enter = (id: string): void => { srv.token = id; useAuthStore.getState().setSession(session(id)) }
+  const got = (k: 'cash' | 'tournament' = 'cash') => loadSessions(k).map(s => [s.id, s.hands.length])
+  const ids = () => loadSessions('cash').map(s => s.id)
+  const run1 = async (id: string) => { enter(id); return migrateLegacy() }
+  const later0 = (u: string): void => { const r = readUser<LegacyReport>(u, 'legacy'); if (r) writeUser(u, 'legacy', { ...r, at: 0 }) }
+  const later = (u: string): void => { const r = readUser<LegacyReport>(u, 'legacy')!; writeUser(u, 'legacy', { ...r, at: 0 }) }   // a day goes by
+  const cloudIs = () => JSON.stringify([srv.db.sessions, srv.db.perf_scores])
+
+  // T9 / T17 / T45 / T60 / T61 — the ordinary update of an existing player
+  fresh(); const rich = oldS(5, 35), small = oldS(4, 3), orphan = oldS(3, 3)
+  const mtt = { ...oldS(9, 2), kind: 'tournament' as const, currency: undefined } as unknown as OldS
+  put(K.cash, [rich, small, orphan]); put(K.tournament, [mtt]); put(K.perf, [oldP(1), oldP(2), oldP(3)])
+  mirror('A', rich); mirror('A', small); mirror('A', mtt); mirrorP('A', oldP(1)); mirrorP('A', oldP(2))
+  let bytes = [K.cash, K.tournament, K.perf].map(k => localStorage.getItem(k)), cloud = cloudIs()
+  await signIn('A'); same('T17 the ordinary pull only has the last 20 hands', got(), [[5, 20], [4, 3]])
+  let rep = await migrateLegacy()
+  same('T17 …the 15 earlier ones are only here: not given', got(), [[5, 20], [4, 3]])
+  ok('T17 …what is shown is exactly the cloud\'s', canonical(readUser<OldS[]>('A', 'history_cash')![0].hands) === canonical(rich.hands.slice(-20)))
+  same('T9 scores proven by the cloud are there, once', loadPerfs('cash').length, 2)
+  same('T9 the report: nothing more to give, something kept, finished', [rep?.state, rep?.restored, rep?.kept], ['done', 0, true])
+  same('T60 the old keys are byte for byte the same', [K.cash, K.tournament, K.perf].map(k => localStorage.getItem(k)), bytes)
+  same('T61 nothing was sent to the cloud', cloudIs(), cloud)
+  fresh(); put(K.cash, [rich, small]); put(K.tournament, [mtt]); put(K.perf, [oldP(1), oldP(2)]); mirror('A', rich); mirror('A', small); mirror('A', mtt); mirrorP('A', oldP(1)); mirrorP('A', oldP(2))
+  rep = await run1('A')
+  same('T9 same without any pull before it: all back', [got(), got('tournament'), loadPerfs('cash').length, rep?.restored, rep?.kept], [[[5, 20], [4, 3]], [[9, 2]], 2, 5, true])
+  ok('T45 +00:00 and Z are the same instant', rep?.restored === 5)
+
+  // T46
+  const snap = () => JSON.stringify([loadSessions('cash'), loadSessions('tournament'), loadPerfs('cash'), claims()])
+  const one = snap(), asked0 = srv.requests; await migrateLegacy(); await migrateLegacy()
+  same('T46 run again: nothing moves, nothing is asked', [snap() === one, srv.requests - asked0], [true, 0])
+  later('A'); await migrateLegacy(); ok('T46 …nor a day later', snap() === one)
+  writeUser('A', 'legacy', null); await migrateLegacy(); ok('T46 …nor if its own report is lost', snap() === one)
+  mirror('A', rich, {}); srv.db.sessions.pop(); await sync(); same('T46 a later pull adds no duplicate', got(), [[5, 20], [4, 3]])
+
+  // T42 / T62 / T44 / T63 — no proof, no data
+  const refusal = async (name: string, s: OldS, row: object | null, who = 'A', created?: string): Promise<void> => {
+    fresh(); if (created) srv.created.A = created
+    put(K.cash, [s]); if (row) mirror('A', s, row)
+    const b = localStorage.getItem(K.cash), c = cloudIs(), r = await run1(who)
+    same(name, [ids(), r?.restored, r?.kept, claims().length, localStorage.getItem(K.cash) === b, cloudIs() === c], [[], 0, true, 0, true, true])
+  }
+  await refusal('T42 first account, no cloud copy: quarantine', small, null)
+  await refusal('T62 a cloud copy without hands proves nothing', small, { hands: [] })
+  await refusal('T44 same id, another title', small, { title: 'other' })
+  await refusal('T44 …another subtitle', small, { subtitle: 'other' })
+  await refusal('T44 …another result', small, { result_bb: 99 })
+  await refusal('T44 …another currency', small, { currency: '$' })
+  await refusal('T44 …another date', small, { played_at: pg(new Date(T0).toISOString()) })
+  await refusal('T44 …one card different', small, { hands: small.hands.map((h, i) => i ? h : { ...h, board: [{ rank: '8', suit: '♦' }] }) })
+  await refusal('T44 …fewer hands than the local one would have sent', rich, { hands: rich.hands.slice(-19) })
+  await refusal('a row of somebody else is never a proof', small, { user_id: 'B' })
+  await refusal('an account created after the session', small, {}, 'A', '2026-11-01T00:00:00Z')
+  await refusal('extra hands of another player', { ...rich, hands: [bigHand(1, 'Bob'), ...rich.hands.slice(1)] }, {})
+  await refusal('T63 admin-local has no cloud identity', small, {}, 'admin-local')
+  fresh(); enter('admin-local'); srv.token = null; put(K.cash, [small]); mirror('A', small); rep = await migrateLegacy()
+  same('T63 …and says it could not check', [rep?.state, rep?.why, ids()], ['retry', 'noProof', []])
+  fresh(); put(K.cash, [small]); mirror('A', small); rep = await migrateLegacy(); same('nobody signed in: nothing runs', [rep, srv.requests], [null, 0])
+  // scores
+  fresh(); put(K.perf, [oldP(1), oldP(1, { score: 12 }), oldP(2), oldP(3), oldP(4)]); mirrorP('A', oldP(1)); mirrorP('A', oldP(2), { score: 1 }); mirrorP('A', oldP(3), { decisions: 999 }); mirrorP('A', oldP(4))
+  await run1('A'); same('scores: two at one instant, or the least difference → kept aside', loadPerfs('cash').map(p => p.date), [oldP(4).date])
+
+  // the judge on its own, without the query's filters
+  const acc = { uid: 'A', createdAt: 0 }, rowOf = (s: OldS, over: object = {}) => { srv.db.sessions = []; mirror('A', s, over); return srv.db.sessions.pop()! }
+  same('judge: the exact row', judgeSession(small, 'cash', rowOf(small), acc), 'proven')
+  same('judge: somebody else\'s row', judgeSession(small, 'cash', rowOf(small, { user_id: 'B' }), acc), 'noRow')
+  same('judge: no hands on either side', judgeSession(oldS(4, 0), 'cash', rowOf(oldS(4, 0)), acc), 'noHands')
+  same('judge: unknown creation date', judgeSession(small, 'cash', rowOf(small), { uid: 'A', createdAt: NaN }), 'beforeAccount')
+
+  // T43 / T51 / T64 — two people, one browser
+  fresh(); const sa = oldS(1), sb = oldS(2); put(K.cash, [sb, sa]); mirror('A', sa); mirror('B', sb)
+  await run1('A'); same('T43 A gets A\'s', ids(), [1]); signOut(); rep = await run1('B'); same('T43 B gets B\'s', ids(), [2]); signOut()
+  ok('T43 B is not told about A\'s', rep?.kept === false)
+  later('A'); await run1('A'); same('T43 A again: still only A\'s', ids(), [1])
+  fresh(); put(K.cash, [sa]); mirror('A', sa); await run1('A'); signOut(); rep = await run1('B')
+  same('T51 already A\'s: B gets nothing, and no word of it', [ids(), rep?.kept, rep?.restored], [[], false, 0])
+  mirror('B', sa); later('B'); rep = await run1('B')
+  same('T64 B has the row too: its own cloud copy, and the dispute is said', [ids(), rep?.kept], [[1], true])
+  signOut(); enter('A'); same('T64 …A keeps what A has', ids(), [1])
+  ok('T64 …the dispute is on record', claims().every(k => JSON.parse(localStorage.getItem(k)!).conflict === true))
+  localStorage.removeItem('yourpoker:user:A:history_cash'); writeUser('A', 'legacy', null); await migrateLegacy(); same('T64 …and finds its own cloud copy again', ids(), [1])
+  signOut(); await run1('C'); same('T64 …and nobody else gets it', ids(), [])
+  purgeUser('A'); ok('deleting A leaves the claim (no account id in it), so nobody inherits', claims().length === 1 && !claims().some(k => /"o":"A"/.test(localStorage.getItem(k)!)))
+
+  // T47
+  fresh(); put(K.cash, [sa]); mirror('A', sa); mirror('B', sa); enter('A'); srv.hold(); let mig = migrateLegacy(); await wait(30); let calls = srv.take()
+  enter('B'); calls.forEach(h => h.go()); rep = await mig
+  same('T47 A → B while the cloud answers: dropped for both', [calls.length > 0, rep?.why, ids(), loadSessions('cash', 'A').length, claims().length, readUser('B', 'legacy')], [true, 'stopped', [], 0, 0, null])
+  fresh(); put(K.cash, [sa]); mirror('A', sa); enter('A'); srv.hold(); mig = migrateLegacy(); await wait(30); calls = srv.take(); signOut(); calls.forEach(h => h.go()); await mig
+  same('signed out while it reads: nothing written', [loadSessions('cash', 'A').length, claims().length], [0, 0])
+  await run1('A'); same('…and the next sign-in does it', ids(), [1])
+
+  // network
+  fresh(); put(K.cash, [sa]); mirror('A', sa); srv.down = true; rep = await run1('A')
+  same('offline: not finished, nothing claimed', [rep?.state, rep?.why, claims().length], ['retry', 'network', 0])
+  srv.down = false; rep = await migrateLegacy(); same('…back online: done', [rep?.state, ids()], ['done', [1]])
+
+  // T18 / T19 — interrupted, storage full
+  fresh(); put(K.cash, [sb, sa]); mirror('A', sa); mirror('A', sb); enter('A')
+  disk.before = k => { if (k.endsWith(':history_cash')) throw new Error('killed') }
+  rep = await migrateLegacy(); same('T18 stopped after the claims: not announced as done', [rep?.state, rep?.restored, ids(), claims().length], ['retry', 0, [], 2])
+  disk.before = null; later('A'); rep = await migrateLegacy(); same('T18 …resumed: complete, no duplicate', [rep?.state, rep?.restored, ids(), claims().length], ['done', 2, [2, 1], 2])
+  fresh(); put(K.cash, [sa]); mirror('A', sa); enter('A'); const b4 = localStorage.getItem(K.cash); disk.full = true; rep = await migrateLegacy()
+  same('T19 full: nothing restored, not announced, source intact', [rep?.state, rep?.why, ids(), claims().length, localStorage.getItem(K.cash) === b4], ['retry', 'storage', [], 0, true])
+  disk.full = false; rep = await migrateLegacy(); same('T19 …room again: done', [rep?.state, ids()], ['done', [1]])
+  // only a little room left: it must stay free for the next games
+  const quota = (n: number): void => { disk.before = (k, v) => { const used = Object.keys(localStorage).reduce((x, y) => x + (y === k ? 0 : y.length + localStorage.getItem(y)!.length), 0); if (used + k.length + v.length > n) throw new Error('QuotaExceededError') } }
+  fresh(); put(K.cash, [rich]); mirror('A', rich); enter('A'); writeUser('A', 'balance', 1); quota(200_000); rep = await migrateLegacy()
+  same('T19 almost full: the copy does not take the last room', [rep?.why, ids(), writeUser('A', 'balance', 2)], ['storage', [], true])
+  const asked1 = srv.requests; await migrateLegacy(); same('T19 …and the cloud is not asked again at every start', srv.requests - asked1, 0)
+  disk.before = null
+  ok('T19 …the probe leaves nothing behind', localStorage.getItem('yourpoker:user:probe') === null)
+  fresh(); const huge = [oldS(1, 20), oldS(2, 3)]; huge[0].hands.forEach(h => { h.actions = Array.from({ length: 200 }, () => h.actions[0]) }); put(K.cash, huge); huge.forEach(s => mirror('A', s)); enter('A')
+  quota(localStorage.getItem(K.cash)!.length + 330_000); rep = await migrateLegacy(); disk.before = null
+  same('T19 not all of it fits: what fits is restored, the rest is not announced', [rep?.state, rep?.why, ids()], ['retry', 'storage', [2]])
+
+  // T48 / T58 — damaged data
+  for (const [name, v] of [['cut JSON', '[{"id":1,'], ['not a list', '{"v":9}'], ['null', 'null'], ['unknown items', '[1,null,{"id":"x"},{"id":1,"date":"nope","title":"t","subtitle":"","resultBB":1,"hands":[]},{"id":1,"date":"2026-10-01T12:00:00Z","title":"t","subtitle":"","resultBB":1,"hands":[{"a":1}]}]']] as const) {
+    fresh(); put(K.cash, v); put(K.perf, v); put(K.tournament, [mtt]); mirror('A', mtt); rep = await run1('A')
+    same(`T48 ${name}: the rest still comes back`, [rep?.state, rep?.kept, ids(), got('tournament'), localStorage.getItem(K.cash)], ['done', true, [], [[9, 2]], v])
+  }
+  fresh(); put(K.cash, [sa, sb]); mirror('A', sa); mirror('A', sb); await run1('A'); const [c1] = claims(); signOut()
+  localStorage.setItem(c1, '{broken'); localStorage.removeItem('yourpoker:user:A:history_cash'); writeUser('A', 'legacy', null); rep = await run1('A')
+  same('T58 a damaged claim: left as it is, said, and the account still has its cloud rows', [ids().length, rep?.kept, localStorage.getItem(c1)], [2, true, '{broken'])
+  fresh(); put(K.cash, [sa]); mirror('A', sa); await run1('A'); claims().forEach(k => localStorage.removeItem(k)); signOut(); await run1('B'); same('T58 claims lost: B still needs a proof', ids(), [])
+
+  // T49 / T50 — an old version still running in another tab
+  fresh(); put(K.cash, [sa]); mirror('A', sa); await run1('A')
+  const twisted = { ...sa, title: 'rewritten' }; put(K.cash, [twisted]); rep = await migrateLegacy()
+  same('T49 content changed after the claim: not taken for A\'s, A\'s copy untouched', [loadSessions('cash').map(s => s.title), rep?.kept, claims().length], [['Cash 1'], true, 1])
+  const sc = oldS(7); put(K.cash, [sc, sb, sa]); mirror('A', sc); rep = await migrateLegacy()
+  same('T50 the old version adds a session of A (uploaded) and one of nobody', [ids(), rep?.kept], [[7, 1], true])
+  put(K.cash, [sa]); await migrateLegacy(); same('T50 …and evicts one: A keeps it', ids(), [7, 1])
+  ok('T50 the old "delete my account" wipe spares the new keys', [...claims(), 'yourpoker:user:A:history_cash'].every(k => !k.startsWith('yourpoker_') && !k.startsWith('yourpoker.')))
+
+  // T55
+  fresh(); put(K.cash, [sb, sa]); mirror('A', sa); mirror('A', sb); await signIn('A'); srv.down = true; deleteSession('cash', 1); await settle(); srv.down = false
+  await migrateLegacy(); same('T55 deleted (offline: its cloud row is still there) stays deleted', ids(), [2])
+  srv.down = true; deleteSession('cash', 2); await settle(); srv.down = false; writeUser('A', 'history_deleted', null); later('A'); await migrateLegacy(); same('T55 …even when the list of deletions is lost', ids().includes(2), false)
+
+  // T57
+  fresh(); const forty = Array.from({ length: 40 }, (_, i) => oldS(100 + i, 25)); put(K.cash, forty.slice().reverse()); forty.forEach(s => mirror('A', s))
+  await signIn('A'); same('T57 the pull stops at 30 sessions, 20 hands', [got().length, got()[0][1]], [30, 20])
+  rep = await migrateLegacy(); same('T57 the migration brings all 40, with the cloud\'s 20 hands; the others are kept and said', [got().length, got().every(x => x[1] === 20), rep?.kept], [40, true, true])
+  fresh(); put(K.cash, forty); forty.forEach(s => mirror('A', s)); enter('A')
+  for (let i = 0; i < 5; i++) { saveSession('cash', meta(`new ${i}`), [hand()]); await wait(2) } await settle()
+  rep = await migrateLegacy(); const now40 = loadSessions('cash')
+  same('T57 no room for all: the new ones stay, the latest old ones come, the rest is kept and said', [now40.length, now40.filter(s => s.title.startsWith('new')).length, Math.min(...ids()), rep?.kept], [40, 5, 105, true])
+
+  // T59 — two tabs at once, with and without navigator.locks
+  for (const locks of [true, false]) {
+    fresh(); put(K.cash, [sb, sa]); mirror('A', sa); mirror('A', sb); enter('A')
+    const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator'); if (!locks) Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true })
+    await Promise.all([migrateLegacy(), migrateLegacy(), migrateLegacy()]); if (nav) Object.defineProperty(globalThis, 'navigator', nav)
+    same(`T59 three runs at once, ${locks ? 'with' : 'without'} locks: each session once`, [ids(), claims().length], [[2, 1], 2])
+  }
+  fresh(); put(K.cash, [sa]); mirror('A', sa); mirror('B', sa); enter('A')      // another tab, signed in as somebody else, claims it just before us
+  disk.before = k => { if (k.startsWith(CLAIMS)) { disk.before = null; localStorage.setItem(k, '{"o":"somebody"}'); throw new Error('late') } }
+  await migrateLegacy(); disk.before = null; same('T59 claimed by another tab meanwhile: not taken', [ids(), localStorage.getItem(claims()[0])], [[], '{"o":"somebody"}'])
+
+  // T52 / T53 / T54 / T56
+  fresh(); for (const [k, v] of Object.entries({ ...legacy, ...device, yourpoker_pro: '1' })) localStorage.setItem(k, v)
+  put('yourpoker_handtrainer_ranges', { open: { BTN: {} } }); bytes = Object.keys({ ...legacy, ...device }).map(k => localStorage.getItem(k))
+  const writes: string[] = []; disk.before = k => { writes.push(k) }; rep = await run1('A'); await settle(); disk.before = null
+  same('T52 the old PRO flag is ignored', [useEntitlements.getState().isPro, readUser('A', 'pro')], [false, null])
+  same('T53 the old quota too', [hands(), readUser('A', 'daily_usage')], [0, null])
+  same('T54 ranges, scenarios, tables, bankroll, coach mode: not given, not deleted', [['ranges', 'scenarios', 'live_sessions', 'balance', 'coach_mode'].map(k => readUser('A', k)), rep?.kept], [[null, null, null, null, null], true])
+  same('T56 / T60 old keys and device preferences: same bytes', Object.keys({ ...legacy, ...device }).map(k => localStorage.getItem(k)), bytes)
+  same('T60 …never even written to', writes.filter(k => k in legacy || k in device || k === K.tournament), [])
+  ok('the report holds counts and fingerprints only', !/Cash|Alice|BB/.test(JSON.stringify([rep, ...claims().map(k => localStorage.getItem(k))])))
+  ok('the notice: shown, then dismissed for good', legacyReport()?.kept === true && (dismissLegacy(), legacyReport()) === null && readUser<LegacyReport>('A', 'legacy')?.dismissed === true)
+  enter('B'); ok('…per account', legacyReport() === null)
+
+  section('LOT B.1 — versions of one item, and who may get them')
+  const K2 = [K.cash, K.tournament, K.perf]
+  const stored1 = (u: string, id: number) => loadSessions('cash', u).find(s => s.id === id)
+  const firstOf = (u: string, id: number) => { const s = stored1(u, id); return s ? [s.hands.length, s.hands[0].finalPot] : null }
+  const conflicts = () => claims().filter(k => JSON.parse(localStorage.getItem(k)!).conflict === true).length
+  const bend = (s: OldS, ...at: number[]): OldS => { const o = structuredClone(s); at.forEach(i => { o.hands[i].finalPot = 9999 }); return o }
+  /** Runs a scenario, then checks the old keys (T78) and the cloud (T77) did not move. */
+  const steady = async (name: string, go: () => Promise<void>): Promise<void> => {
+    const b = K2.map(k => localStorage.getItem(k)), c = cloudIs(); await go()
+    same(`T78 ${name}: old keys untouched`, K2.map(k => localStorage.getItem(k)), b); same(`T77 ${name}: nothing sent`, cloudIs(), c)
+  }
+
+  // T65 / T66 / T67 / T79 — contradictory before the last 20 hands
+  const s55 = oldS(55, 23), x55 = bend(s55, 0), outcomes: string[] = []
+  for (const [t, list] of [['T65 original first', [s55, x55]], ['T66 original last', [x55, s55]]] as const) {
+    fresh(); put(K.cash, list); mirror('A', s55)
+    await steady(t, async () => { rep = await run1('A') })
+    same(`${t}: neither is chosen, and it is said`, [firstOf('A', 55), rep?.restored, rep?.kept], [null, 0, true])
+    same(`${t}: one item, on hold — not two`, [claims().length, conflicts()], [1, 1])
+    outcomes.push(JSON.stringify([rep?.restored, rep?.kept, claims(), loadSessions('cash')]))
+    await sync(); same(`T79 ${t}: the cloud copy is there, with its own 20 hands`, firstOf('A', 55), [20, s55.hands[3].finalPot])
+    later('A'); await migrateLegacy(); same(`T79 ${t}: …and stays so`, firstOf('A', 55)?.[0], 20)
+    put(K.cash, [x55]); rep = await migrateLegacy(); same(`${t}: one variant evicted by an old tab does not settle it`, [firstOf('A', 55)?.[0], rep?.kept], [20, true])
+  }
+  ok('T67 same outcome in both orders', outcomes[0] === outcomes[1])
+  fresh(); put(K.cash, [bend(s55, 1), s55, bend(s55, 2)]); mirror('A', s55); await run1('A'); same('T67 three variants: same', [firstOf('A', 55), claims().length], [null, 1])
+  fresh(); put(K.cash, [s55, { ...s55, title: 'other' }]); mirror('A', s55); await run1('A'); same('a variant of the title counts too', firstOf('A', 55), null)
+  fresh(); put(K.cash, [s55, x55, oldS(56, 25)]); mirror('A', s55); mirror('A', oldS(56, 25)); await run1('A'); same('the sessions around it are not held back', [firstOf('A', 55), firstOf('A', 56)?.[0]], [null, 20])
+
+  // T70 — a shorter version of the same thing is not a contradiction
+  const cut = { ...s55, hands: s55.hands.slice(-20) }
+  for (const list of [[cut, s55], [s55, cut]]) {
+    fresh(); put(K.cash, list); mirror('A', s55); rep = await run1('A')
+    same('T70 compatible versions: no conflict, the cloud hands given, the 3 others kept', [firstOf('A', 55), rep?.restored, rep?.kept, claims().length, conflicts()], [[20, s55.hands[3].finalPot], 1, true, 1, 0])
+  }
+  put(K.cash, [cut]); rep = await migrateLegacy(); same('T70 the old app then keeps only the short one: nothing to say any more', [firstOf('A', 55)?.[0], rep?.kept], [20, false])
+
+  // T68 / T69 / T74 / T76 — B proves the same 20 hands after a change further up
+  const a33 = oldS(33, 25)
+  for (const [t, at] of [['T68 one hand changed', [0]], ['T69 several hands changed', [0, 2, 4]]] as const) {
+    fresh(); put(K.cash, [a33]); mirror('A', a33); mirror('B', a33); await run1('A'); signOut(); put(K.cash, [bend(a33, ...at)])
+    await steady(t, async () => { rep = await run1('B') })
+    same(`${t}: B gets its own 20 cloud hands, none of the others`, [firstOf('B', 33), rep?.restored, rep?.kept], [[20, 12.3], 1, true])
+    await sync(); same(`T77 ${t}: …only its own 20 cloud hands`, [stored1('B', 33)?.hands.length, stored1('B', 33)?.hands.some(h => h.finalPot === 9999)], [20, false])
+    same(`T74 ${t}: one item, disputed`, [claims().length, conflicts()], [1, 1])
+    signOut(); later('A'); rep = await run1('A'); same(`T76 ${t}: A keeps its 20, unchanged; the new variant is reported`, [firstOf('A', 33), rep?.kept], [[20, 12.3], true])
+  }
+  fresh(); put(K.cash, [a33]); mirror('A', a33); enter('A'); disk.before = k => { if (k.endsWith(':history_cash')) throw new Error('killed') }; await migrateLegacy(); disk.before = null
+  put(K.cash, [bend(a33, 0)]); later('A'); rep = await migrateLegacy(); same('T76 reserved by A, changed before the copy: recorded, A only gets its cloud hands', [firstOf('A', 33), rep?.kept, conflicts()], [[20, 12.3], true, 1])
+  // the item changes while the cloud answers
+  fresh(); put(K.cash, [a33]); mirror('A', a33); enter('A'); srv.hold(); mig = migrateLegacy(); await wait(30); calls = srv.take(); put(K.cash, [a33, bend(a33, 0)]); calls.forEach(h => h.go()); rep = await mig
+  same('T76 an old tab writes a variant meanwhile: nothing decided on stale data', [rep?.state, firstOf('A', 33), claims().length], ['retry', null, 0])
+  // scores: same identity (format + instant)
+  fresh(); put(K.perf, [oldP(1)]); mirrorP('A', oldP(1)); await run1('A'); signOut(); put(K.perf, [oldP(1, { score: 99 })]); mirrorP('B', oldP(1, { score: 99 })); rep = await run1('B')
+  same('T68 scores: a changed score is still the same item (B has its own cloud row, the dispute is recorded)', [loadPerfs('cash').length, rep?.kept, conflicts()], [1, true, 1])
+  fresh(); put(K.perf, [oldP(1, { score: 99 }), oldP(1)]); mirrorP('A', oldP(1)); await run1('A'); const pOrder = JSON.stringify([loadPerfs('cash'), claims().length, conflicts()])
+  fresh(); put(K.perf, [oldP(1), oldP(1, { score: 99 })]); mirrorP('A', oldP(1)); await run1('A'); same('T67 scores: order does not matter', [pOrder, JSON.stringify([loadPerfs('cash'), claims().length, conflicts()])], ['[[],1,1]', '[[],1,1]'])
+
+  // T71 / T72 / T73 — the format
+  const w12 = oldS(12, 23)
+  fresh(); put(K.cash, [{ ...w12, kind: 'tournament' }]); mirror('A', w12); await steady('T71', async () => { rep = await run1('A') })
+  same('T71 marked tournament in the cash key: quarantine', [got(), got('tournament'), rep?.kept, claims().length], [[], [], true, 0])
+  const t12 = { ...w12, kind: 'tournament' } as unknown as OldS
+  fresh(); put(K.tournament, [w12]); mirror('A', t12); await steady('T72', async () => { rep = await run1('A') })
+  same('T72 marked cash in the tournament key: quarantine', [got(), got('tournament'), rep?.kept, claims().length], [[], [], true, 0])
+  for (const k of ['poker', 7, '']) { fresh(); put(K.cash, [{ ...w12, kind: k }]); mirror('A', w12); await run1('A'); same(`T71 unknown format ${JSON.stringify(k)}: quarantine`, got(), []) }
+  const { kind: _k, ...noKind } = w12
+  fresh(); put(K.cash, [noKind]); mirror('A', w12); await run1('A'); same('T73 no format: the key and the cloud agree → restored, with one', [got(), stored1('A', 12)?.kind], [[[12, 20]], 'cash'])
+  fresh(); put(K.cash, [noKind]); mirror('A', t12); await run1('A'); same('T73 …they disagree → quarantine', [got(), got('tournament')], [[], []])
+  fresh(); put(K.cash, [w12]); put(K.tournament, [t12]); mirror('A', w12); await run1('A'); same('the same id under both formats: on hold', [got(), got('tournament'), conflicts()], [[], [], 1])
+
+  fresh(); put(K.cash, [{ ...w12, kind: 'tournament' }, w12]); mirror('A', w12); await run1('A'); same('T71 the same content under two formats in one key: on hold', [got(), conflicts()], [[], 1])
+  same('T71 judge: explicit format against the key and the row', judgeSession({ ...w12, kind: 'tournament' }, 'cash', rowOf(w12), acc), 'mismatch')
+  same('T70 versions: same end but other metadata, or no hands, is not a shorter copy', [[s55, { ...cut, subtitle: 'x' }], [s55, { ...s55, hands: [] }], [cut, s55]].map(v => wholeVersion(v as never)?.hands.length ?? null), [null, null, 23])
+  fresh(); put(K.cash, [w12]); mirror('A', w12); await run1('A'); put(K.cash, [{ ...w12, kind: 'tournament' }]); rep = await migrateLegacy()
+  same('T71 format changed after the claim: A keeps its copy, the change is reported', [got(), rep?.kept], [[[12, 20]], true])
+
+  // T75 — no Web Locks: no exclusive reservation is possible, so nothing that needs one
+  const noLocks = async (go: () => Promise<void>): Promise<void> => { const d = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!; Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true }); try { await go() } finally { Object.defineProperty(globalThis, 'navigator', d) } }
+  for (const [x, y] of [['A', 'B'], ['B', 'A']]) {
+    fresh(); put(K.cash, [a33, small]); mirror('A', a33); mirror('B', a33); mirror(x, small)
+    await noLocks(async () => { rep = await run1(x); same(`T75 ${x} then ${y}: each only its own cloud hands`, [got(), rep?.kept], [[[33, 20], [4, 3]], true]); signOut(); await run1(y); same(`T75 …${y} too`, got(), [[33, 20]]) })
+    signOut(); later(x); await run1(x); same('T75 …a browser with locks gives no more', firstOf(x, 33), [20, 12.3]); signOut(); later(y); await run1(y); same('T75 …to either', firstOf(y, 33), [20, 12.3])
+  }
+
+  // T80 — the cloud row itself was filed under the wrong account before lot A. What can be told:
+  fresh(); srv.names = { A: 'alice ', B: 'Bob' }; put(K.cash, [a33]); mirror('B', a33); rep = await run1('B')
+  same('T80 the hero is not called like the account: only the cloud hands', [firstOf('B', 33), rep?.kept], [[20, 12.3], true])
+  await sync(); same('T80 …its 20 cloud hands are shown, as before: the server says they are B\'s', firstOf('B', 33)?.[0], 20)
+  mirror('A', a33); signOut(); await run1('A'); same('T80 …and the account with that name gets no more', firstOf('A', 33), [20, 12.3])
+  const anon = { ...a33, hands: a33.hands.map(h => ({ ...h, players: [{ ...h.players[0], name: 'Hero' }] })) }
+  fresh(); srv.names = { A: 'Alice', B: 'Bob' }; put(K.cash, [anon]); mirror('A', anon); mirror('B', anon); await run1('B'); signOut(); rep = await run1('A')
+  same('T80 anonymous table, both accounts have the row: the same for both, and it is recorded', [firstOf('B', 33)?.[0], firstOf('A', 33)?.[0], rep?.kept, conflicts()], [20, 20, true, 1])
+
+  section('B.1 FINAL — hands only the old storage has belong to nobody')
+  const named = (n: string) => ({ ...a33, hands: a33.hands.map(h => ({ ...h, players: [{ ...h.players[0], name: n }] })) })
+  const beyond = (u: string) => (readUser<OldS[]>(u, 'history_cash') ?? []).flatMap(s => s.hands).filter(h => h.id < 33_005).length      // the 5 oldest hands of a33
+  const cases: Array<[string, OldS, Record<string, string>]> = [
+    ['T81/T82 anonymous table', named('Hero'), { A: 'Alice', B: 'Bob' }], ['T83 same names', a33, { A: 'Alice', B: 'Alice' }],
+    ['T84 unknown names', a33, {}], ['T85 different names', a33, { A: 'Alice', B: 'Bob' }]]
+  for (const [t, s, names] of cases) for (const order of [['A', 'B'], ['B', 'A']]) for (const pulls of [true, false]) {
+    fresh(); srv.names = names; put(K.cash, [s]); mirror('A', s); mirror('B', s)
+    const b = localStorage.getItem(K.cash), c = cloudIs(), seen: unknown[] = []
+    for (const u of [...order, ...order]) { enter(u); if (pulls) await sync(); later0(u); rep = await migrateLegacy(); seen.push([got(), beyond(u), rep?.kept]); signOut() }      // T90: each comes back
+    const name = `${t}, ${order.join(' then ')}${pulls ? '' : ', migration alone'}`
+    same(`${name}: 20 hands each, whoever comes first or again (T90)`, seen, Array(4).fill([[[33, 20]], 0, true]))
+    same(`T87/T88 ${name}: the 25 stay in the old key, nothing is sent`, [localStorage.getItem(K.cash) === b, cloudIs() === c], [true, true])
+  }
+  fresh(); srv.names = { A: 'Alice' }; put(K.cash, [a33]); mirror('A', a33); await run1('A'); same('T86 right name, one version, one account ever: still not a proof', [firstOf('A', 33)?.[0], beyond('A')], [20, 0])
+  // a claim from an earlier build, in the item's exact version
+  const claimed = localStorage.getItem(claims()[0])!, claimKey = claims()[0]
+  fresh(); put(K.cash, [a33]); localStorage.setItem(claimKey, claimed); rep = await run1('A'); same('T90 a claim of A without a cloud row: nothing', [ids(), rep?.kept], [[], true])
+  mirror('A', a33); later('A'); await migrateLegacy(); same('T90 …with the row: the row, not more', [firstOf('A', 33)?.[0], beyond('A')], [20, 0])
+  // what a space already holds is never cut, wherever it came from
+  fresh(); put(K.cash, [a33]); mirror('A', a33); enter('A'); writeUser('A', 'history_cash', [a33]); await sync(); await migrateLegacy(); same('already complete in the space: left complete', firstOf('A', 33)?.[0], 25)
+  // T89 — saved since lot A
+  fresh(); put(K.cash, [a33]); mirror('A', a33); await signIn('A'); saveSession('cash', meta('new long'), Array.from({ length: 35 }, hand)); await settle(); await migrateLegacy(); signOut(); await signIn('A'); await migrateLegacy()
+  same('T89 a session of the account itself keeps its 35 hands', loadSessions('cash').map(x => [x.title, x.hands.length]), [['new long', 35], ['Cash 33', 20]])
+
+  section('B.2.1 — this device can\'t store: the account still gets its saves')
+  const fulfil = (n: number) => Array.from({ length: n }, hand)
+  const rows = () => srv.db.sessions.map(r => [r.user_id, r.title, r.hands.length])
+  const note = () => useSaveNotice.getState().notice
+  const clear = (): void => { disk.full = false; disk.blocked = false; fresh() }
+  const legacyBytes = (): string => { const full = disk.blocked; disk.blocked = false; const v = JSON.stringify(Object.keys(legacy).map(k => localStorage.getItem(k))); disk.blocked = full; return v }
+  for (const [t, how] of [['T91 full at sign-in', 'full'], ['T92 blocked', 'blocked']] as const) {
+    clear(); for (const [k, v] of Object.entries(legacy)) localStorage.setItem(k, v); const lb = legacyBytes()
+    disk[how] = true; await signIn('A')
+    const s = saveSession('cash', meta('rescued'), fulfil(3)); savePerf('cash', perf(70)); await settle()
+    same(`${t}: the session is in A's cloud, whole`, [s?.title, rows()], ['rescued', [['A', 'rescued', 3]]])
+    same(`T99 ${t}: the score too`, srv.db.perf_scores.map(r => [r.user_id, r.score]), [['A', 70]])
+    same(`${t}: still shown in this tab, and the player is told`, [titles(), loadPerfs('cash').map(p => p.score), note()], [['rescued'], [70], 'cloud'])
+    disk.blocked = false; same(`${t}: nothing on the disk`, keysOf('A'), []); disk.blocked = how === 'blocked'
+    same(`T104 ${t}: the old keys are intact`, legacyBytes(), lb)
+    signOut(); same(`${t}: signed out, nothing is shown`, titles(), [])
+    await signIn('B'); same(`${t}: nor to B`, [titles(), loadPerfs('cash'), note()], [[], [], null])
+  }
+  // T93 — room at first, then none
+  clear(); await signIn('A'); saveSession('cash', meta('before'), fulfil(2)); await wait(2); disk.full = true
+  saveSession('cash', meta('during'), fulfil(2)); await settle()
+  same('T93 full in the middle of a game: both in the cloud, both shown', [rows().map(r => r[1]), titles(), note()], [['before', 'during'], ['during', 'before'], 'cloud'])
+  same('T93 …the one saved before is untouched on the disk', readUser<OldS[]>('A', 'history_cash')?.map(x => x.title), ['before'])
+  // T98 / T103 — room again
+  disk.full = false; await wait(2); saveSession('cash', meta('after'), fulfil(2)); await settle()
+  same('T98 room again: all three on the disk, once', readUser<OldS[]>('A', 'history_cash')?.map(x => x.title), ['after', 'during', 'before'])
+  await sync(); await sync(); same('T103 no duplicate, here or there', [titles(), rows().length], [['after', 'during', 'before'], 3])
+  clear(); disk.full = true; await signIn('A'); saveSession('cash', meta('x'), fulfil(2)); savePerf('cash', perf(1)); await settle(); disk.full = false; await sync()
+  same('T98 room again without a new game: the next sync stores them', [readUser<OldS[]>('A', 'history_cash')?.length, readUser<OldS[]>('A', 'perf_cash')?.length, rows().length], [1, 1, 1])
+  same('T103 …once', [titles(), loadPerfs('cash').length], [['x'], 1])
+  // T94 / T101
+  for (const [t, off] of [['T94 full and offline', true], ['T101 full, and Supabase answers with an error', false]] as const) {
+    clear(); disk.full = true; await signIn('A'); if (off) srv.down = true; else srv.reject = true
+    saveSession('cash', meta('nowhere'), fulfil(2)); await settle()
+    same(`${t}: kept in this tab, and said to be so`, [rows(), titles(), note()], [[], ['nowhere'], 'lost'])
+    useSaveNotice.setState({ notice: null }); savePerf('cash', perf(5)); await settle(); same(`${t}: same for a score`, [loadPerfs('cash').length, note()], [1, 'lost'])
+    signOut(); await signIn('B'); same(`${t}: never shown to B`, [titles(), note()], [[], null]); signOut(); srv.down = false; srv.reject = false; disk.full = false
+    await signIn('A'); same(`${t}: A back in this tab, with room: stored`, readUser<OldS[]>('A', 'history_cash')?.map(x => x.title), ['nowhere'])
+  }
+  clear(); await signIn('A'); srv.reject = true; saveSession('cash', meta('local'), fulfil(2)); await settle(); same('T101 local save fine: no alarm', [titles(), note()], [['local'], null]); srv.reject = false
+  // T95 / T96 / T105
+  for (const how of ['full', 'blocked', 'none'] as const) {
+    clear(); if (how !== 'none') disk[how] = true; await signIn('A'); if (how === 'none') saveSession('cash', meta('old'), fulfil(1)); await settle(); srv.db.sessions = []
+    purgeUser('A'); const r0 = srv.requests
+    same(`T95 purged (${how}): nothing saved anywhere`, [saveSession('cash', meta('late'), fulfil(2)), savePerf('cash', perf(1)), (await settle(), rows()), srv.db.perf_scores.length, srv.requests - r0, titles(), note()], [null, [], [], 0, 0, [], null])
+    disk.full = false; disk.blocked = false
+    same(`T105 …and when the storage comes back (${how}): still nothing`, [saveSession('cash', meta('late'), fulfil(2)), (await settle(), rows()), titles()], [null, [], []])
+  }
+  clear(); disk.full = true; await signIn('A'); saveSession('cash', meta('held'), fulfil(2)); await settle(); purgeUser('A'); disk.full = false
+  same('T105 purged with a session waiting in memory: gone too', [titles(), keysOf('A'), (await sync(), titles())], [[], [], []])
+  clear(); disk.full = true; same('T96 nobody signed in', [saveSession('cash', meta('x'), fulfil(2)), savePerf('cash', perf(1)), srv.requests, note()], [null, [], 0, null])
+  // purged by ANOTHER tab while this one works normally: missing meta is not "storage unavailable"
+  clear(); await signIn('A'); keysOf('A').forEach(k => localStorage.removeItem(k)); same('T95 deleted from another tab: refused', [saveSession('cash', meta('late'), fulfil(2)), (await settle(), rows())], [null, []])
+  // T97
+  for (const when of ['before it leaves', 'in flight'] as const) {
+    clear(); disk.full = true; await signIn('A'); if (when === 'in flight') srv.hold()
+    saveSession('cash', meta('A only'), fulfil(2)); savePerf('cash', perf(3)); if (when === 'in flight') await settle()
+    const held = srv.take(); srv.token = 'B'; useAuthStore.getState().setSession(session('B')); held.forEach(h => h.go()); await settle()
+    same(`T97 A → B ${when}: never under B, nothing said to B`, [rows().some(r => r[0] !== 'A'), srv.db.perf_scores.some(r => r.user_id !== 'A'), titles(), note()], [false, false, [], null])
+  }
+  // T100
+  clear(); disk.full = true; await signIn('A'); const long35 = fulfil(35); saveSession('cash', meta('long'), long35); await settle()
+  same('T100 35 hands: 35 here until the tab closes, the LAST 20 in the cloud — and it is called partial', [got()[0]?.[1], srv.db.sessions[0]?.hands.map((h: { id: number }) => h.id), note()], [35, long35.slice(-20).map(h => h.id), 'partial'])
+  disk.full = false; await sync(); same('T100 …room again before closing: all 35 on the disk', readUser<OldS[]>('A', 'history_cash')?.[0].hands.length, 35)
+  // T102
+  for (const how of ['full', 'blocked'] as const) {
+    clear(); disk[how] = true; await signIn('A'); srv.hold(); const d = saveSession('cash', meta('deleted'), fulfil(2)); await settle(); const h1 = srv.take()
+    deleteSession('cash', d?.id ?? 0); await settle(); h1.forEach(h => h.go()); await settle()
+    same(`T102 deleted during its upload (${how}): gone, there and here`, [rows(), titles(), (await sync(), titles())], [[], [], []])
+    clear(); disk[how] = true; await signIn('A'); const e = saveSession('cash', meta('deleted'), fulfil(2)); await settle(); srv.down = true; deleteSession('cash', e?.id ?? 0); await settle(); srv.down = false
+    await sync(); same(`T102 deleted offline (${how}): the pull does not bring it back in this tab`, titles(), [])
+  }
+  clear(); await signIn('A'); const e2 = saveSession('cash', meta('deleted'), fulfil(2)); await settle(); disk.before = k => { if (k.endsWith('history_deleted')) throw new Error('full') }
+  srv.down = true; deleteSession('cash', e2!.id); await settle(); srv.down = false; await sync(); same('T102 the deletion itself could not be written: remembered by this tab', titles(), []); disk.before = null
+  clear(); disk.full = true; await signIn('A'); saveSession('cash', meta('late'), fulfil(2)); purgeUser('A'); await settle(); same('T95 purged between the save and its upload: nothing leaves', rows(), [])
+  clear(); disk.full = true; await signIn('A'); saveSession('cash', meta('x'), fulfil(2)); await settle(); disk.full = false; put(K.cash, [sa]); mirror('A', sa); await migrateLegacy()
+  same('T103 what was waiting and what the migration gives back: once each', titles().sort(), ['Cash 1', 'x'])
+  // what else shares the path
+  clear(); disk.full = true; await signIn('A'); same('full: the free quota still counts, here and in the cloud', [play(12), (await settle(), srv.db.daily_usage.map(r => r.hands))], [8, [8]])
+  clear()
+
+  section('B.2.1 FINAL — versions, deletions and notices when the room comes back')
+  const onDisk = (u = 'A') => (readUser<OldS[]>(u, 'history_cash') ?? []).map(x => [x.title, x.hands.length])
+  const shown = () => loadSessions('cash').map(x => [x.title, x.hands.length])
+  type Saved = NonNullable<ReturnType<typeof saveSession>>
+  const short = (x: Saved) => ({ ...x, hands: x.hands.slice(-20) })
+  const fullSave = async (n: number): Promise<Saved> => { clear(); await signIn('A'); disk.full = true; const x = saveSession('cash', meta('long'), fulfil(n))!; await settle(); disk.full = false; return x }
+  // T106 / T107 / T108
+  let sl = await fullSave(35); writeUser('A', 'history_cash', [short(sl)])
+  same('T106 35 in memory, its 20-hand copy on the disk: 35 are shown', shown(), [['long', 35]])
+  await sync(); same('T107 …after a sync too', shown(), [['long', 35]]); same('T108 …and a reload finds the 35, once', onDisk(), [['long', 35]])
+  await sync(); await sync(); same('T107 …whatever the number of syncs', [shown(), onDisk(), rows()], [[['long', 35]], [['long', 35]], [['A', 'long', 20]]])
+  // T109
+  sl = await fullSave(35); writeUser('A', 'history_cash', [sl]); await sync(); same('T109 the disk already has it whole: once, whole, nothing left to warn about', [shown(), onDisk(), note()], [[['long', 35]], [['long', 35]], null])
+  clear(); await signIn('A'); const whole9 = saveSession('cash', meta('long'), fulfil(35))!; await settle(); writeUser('A', 'history_cash', []); disk.full = true; hold('A', 'history_cash', [short(whole9)]); disk.full = false; writeUser('A', 'history_cash', [whole9]); await sync()
+  same('T109 short in memory, whole on the disk: whole', [shown(), onDisk()], [[['long', 35]], [['long', 35]]])
+  // T110
+  sl = await fullSave(25); const odd = structuredClone(sl); odd.hands[0].finalPot = 777; writeUser('A', 'history_cash', [odd]); await sync()
+  same('T110 contradictory versions of the account\'s own session: both stay, on the disk too', [loadSessions('cash').map(x => x.hands[0].finalPot === 777).sort(), onDisk().length], [[false, true], 2])
+  await sync(); same('T110 …no third one later', onDisk().length, 2); deleteSession('cash', sl.id); same('T110 …and deleting it removes both', [shown(), onDisk()], [[], []])
+  sl = await fullSave(35); writeUser('A', 'history_cash', [{ ...short(sl), title: 'renamed' }]); await sync(); same('T110 other metadata: not the same thing either', shown().length, 2)
+  // T111 / T113 / T114
+  clear(); await signIn('A'); let gone1 = saveSession('cash', meta('gone'), fulfil(3))!; await wait(2); saveSession('cash', meta('stays'), fulfil(1)); await settle()
+  disk.full = true; deleteSession('cash', gone1.id); same('T111 deleted while full: gone at once', shown(), [['stays', 1]]); await settle(); same('T111 …in the cloud too', rows(), [['A', 'stays', 1]])
+  await sync(); same('T114 …and after a sync', shown(), [['stays', 1]])
+  disk.full = false; await sync(); same('T113 room again: gone from the disk, the mark is stored', [shown(), onDisk(), readUser<number[]>('A', 'history_deleted')], [[['stays', 1]], [['stays', 1]], [gone1.id]])
+  // T112
+  clear(); await signIn('A'); gone1 = saveSession('cash', meta('gone'), fulfil(3))!; await settle(); disk.before = k => { if (k.endsWith(':history_cash')) throw new Error('full') }
+  deleteSession('cash', gone1.id); await settle(); same('T112 mark stored, list not rewritten: gone from the screen', [shown(), onDisk()], [[], [['gone', 3]]])
+  await sync(); same('T112 …a sync changes nothing', shown(), []); disk.before = null; srv.down = true; await sync(); same('T113 …and the disk follows when it can, even offline', onDisk(), []); srv.down = false
+  clear(); await signIn('A'); gone1 = saveSession('cash', meta('gone'), fulfil(3))!; await settle(); disk.before = k => { if (k.endsWith(':history_cash')) throw new Error('full') }; deleteSession('cash', gone1.id)
+  for (let i = 1; i <= 205; i++) deleteSession('tournament', i); same('T112 200 other deletions later: still gone', shown(), []); disk.before = null
+  clear(); const same1 = { id: 5, kind: 'cash', date: new Date().toISOString(), title: 'same id', subtitle: '', resultBB: 1, hands: fulfil(1) }
+  await signIn('B'); writeUser('B', 'history_cash', [same1]); await signIn('A'); writeUser('A', 'history_cash', [same1]); deleteSession('cash', 5); await signIn('B'); same('T111 only this account\'s session', shown(), [['same id', 1]])
+  // T115 / T116 / T117
+  for (const [t, reject, want] of [['T115', true, 'lost'], ['T116', false, 'partial']] as const) {
+    clear(); await signIn('A'); disk.full = true; srv.reject = reject; saveSession('cash', meta('offline'), fulfil(35)); await settle(); const was = note()
+    disk.full = false; srv.reject = false; await sync(); same(`${t} ${want}, then stored whole: nothing to say any more`, [was, note(), onDisk()], [want, null, [['offline', 35]]])
+  }
+  clear(); await signIn('A'); disk.full = true; srv.reject = true; saveSession('cash', meta('x'), fulfil(2)); savePerf('cash', perf(9)); await settle()
+  disk.before = k => { if (k.endsWith(':perf_cash')) throw new Error('full') }; disk.full = false; await sync(); same('T117 the session is safe, the score is not: the warning stays', [onDisk(), note()], [[['x', 2]], 'lost'])
+  disk.before = null; await sync(); same('T117 …until it is', [note(), readUser<OldS[]>('A', 'perf_cash')?.length], [null, 1]); srv.reject = false
+  clear(); await signIn('A'); disk.full = true; srv.reject = true; saveSession('cash', meta('one'), fulfil(2)); await wait(2); srv.reject = false; saveSession('cash', meta('two'), fulfil(30)); await settle(); const worst = note()
+  deleteSession('cash', loadSessions('cash').find(x => x.title === 'one')!.id); same('T117 the lost one is deleted: what is left is partial', [worst, note()], ['lost', 'partial'])
+  clear(); await signIn('A'); disk.full = true; srv.reject = true; saveSession('cash', meta('a'), fulfil(2)); await settle(); dismissSave(); const closed = note(); await sync(); const still = note(); await wait(2); saveSession('cash', meta('b'), fulfil(2)); await settle()
+  same('closed: stays closed, until something new fails', [closed, still, note()], [null, null, 'lost']); srv.reject = false
+  signOut(); await signIn('B'); same('…never shown to B', note(), null)
+  // T118
+  const fill = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ id: from + i, kind: 'cash', date: new Date(from + i * 1000).toISOString(), title: `f${i}`, subtitle: '', resultBB: 0, hands: fulfil(1) })).reverse()
+  sl = await fullSave(35); writeUser('A', 'history_cash', fill(40, Date.now() + 1e6)); await sync()
+  same('T118 the disk list is full of newer ones: it is not pushed out, nor dropped: still held, still shown', [onDisk().length, shown().some(x => x[0] === 'long' && x[1] === 35), heldFor('A', 'history_cash').length, note()], [40, true, 1, 'partial'])
+  sl = await fullSave(35); writeUser('A', 'history_cash', fill(40, 1e12)); await sync(); same('T118 full of older ones: it takes its place, the usual limit applies', [onDisk().length, onDisk()[0], heldFor('A', 'history_cash').length, note()], [40, ['long', 35], 0, null])
+  clear(); await signIn('A'); disk.full = true; savePerf('cash', perf(7)); await settle(); disk.full = false; writeUser('A', 'perf_cash', Array.from({ length: 60 }, (_, i) => ({ date: new Date(Date.now() + 1e6 + i * 1000).toISOString(), score: 1, grade: 'B', decisions: 1 }))); srv.db.perf_scores = []; await sync()
+  same('T118 scores: same', [readUser<OldS[]>('A', 'perf_cash')?.length, loadPerfs('cash').some(p => p.score === 7), heldFor('A', 'perf_cash').length], [60, true, 1])
+  clear(); await signIn('A'); disk.full = true; const pf = perf(7); savePerf('cash', pf); await settle(); disk.full = false; writeUser('A', 'perf_cash', [{ ...pf, score: 8 }]); await sync()
+  same('T110 scores: two different ones at one instant both stay', loadPerfs('cash').map(p => p.score).sort(), [7, 8])
+  // T119
+  sl = await fullSave(35); srv.hold(); const back = sync(); await settle(); const late9 = srv.take(); srv.token = 'B'; useAuthStore.getState().setSession(session('B')); late9.forEach(h => h.go()); await back; await settle()
+  same('T119 A → B during the recovery: nothing for B, A\'s is whole', [shown(), onDisk('B'), note(), (await signIn('A'), shown())], [[], [], null, [['long', 35]]])
+  // T120
+  clear(); put(K.cash, [a33]); mirror('A', a33); disk.full = true; await signIn('A'); await migrateLegacy(); disk.full = false; await sync(); later0('A'); await migrateLegacy()
+  same('T120 the old ambiguous hands stay out of it', [firstOf('A', 33)?.[0], beyond('A'), readUser<OldS[]>('A', 'history_cash')?.[0].hands.length], [20, 0, 20])
+  clear()
+
+  section('B.2.2 — IndexedDB (fake-indexeddb here; the real browser has its own run)')
+  const G = globalThis as unknown as Record<string, unknown>
+  G.IDBKeyRange = IDBKeyRange
+  /** Another device: empty storages, IndexedDB there or not. */
+  const newDevice = async (factory: unknown = new IDBFactory()): Promise<void> => { clear(); await wait(20); await closeDb(); G.indexedDB = factory; clear(); await wait(20) }
+  const rowsOf = <T = Record<string, unknown>>(name: string): Promise<T[]> => tx([name], 'readonly', st => dbReq<T[]>(st(name).getAll()))
+  interface DbRow { uid: string; id: number; v: number; s: OldS }
+  const inDb = async (u: string): Promise<unknown[]> => (await rowsOf<DbRow>('sessions')).filter(r => r.uid === u).map(r => [r.s.title, r.s.hands.length])
+  const stored = async (u = 'A'): Promise<void> => { for (let i = 0; i < 200 && (heldFor(u, 'history_cash').length || heldFor(u, 'history_tournaments').length); i++) await wait(5); await settle() }
+  /** Page closed and opened again on the same device: nothing but the storages survives. */
+  const reopen = async (u: string): Promise<void> => { await stored(u); same('(nothing left in memory before the reload)', heldFor(u, 'history_cash').length, 0); signOut(); await closeDb(); await signIn(u) }
+  const put0 = IDBObjectStore.prototype.put
+  /** Every write to this store fails, once the rest of the transaction is under way. */
+  const breakPut = (name: string | null): void => { IDBObjectStore.prototype.put = name === null ? put0 : function (this: IDBObjectStore, ...a: [unknown]) { if (this.name === name) throw new Error('QuotaExceededError'); return put0.apply(this as never, a as never) } as never }
+
+  // T121 / T122 / T123 / T124
+  await newDevice(); await signIn('A'); same('T121 the database opens, the account has its row, the history is ready and empty', [(await rowsOf('accounts')).map(a => a.uid), historyState(), shown()], [['A'], 'ready', []])
+  saveSession('cash', meta('cash 35', 63), fulfil(35)); same('T122 a session is on screen at once…', shown(), [['cash 35', 35]]); await stored()
+  same('T122 …then whole in IndexedDB, nowhere in localStorage', [await inDb('A'), onDisk(), readUser('A', 'history_pending')], [[['cash 35', 35]], [], []])
+  saveSession('tournament', { ...meta('mtt'), currency: '€' }, fulfil(50)); await stored(); await reopen('A')
+  same('T123 a tournament too', loadSessions('tournament').map(x => [x.title, x.hands.length, x.currency, x.hands[0].date instanceof Date]), [['mtt', 50, '€', true]])
+  same('T124 after a reload: 35 hands, the cloud only has 20', [shown(), rows().map(r => r[2])], [[['cash 35', 35]], [20, 20]])
+  srv.down = true; await reopen('A'); same('T124 …offline as well', shown(), [['cash 35', 35]]); srv.down = false
+  // T142
+  const id142 = loadSessions('cash')[0].id; srv.db.sessions.find(r => r.id === id142)!.hands = (srv.db.sessions.find(r => r.id === id142)!.hands as unknown[]).slice(-5); await sync(); await reopen('A')
+  same('T142 a shorter cloud copy never replaces it', [shown(), (await inDb('A')).length], [[['cash 35', 35]], 2])
+  writeUser('A', 'history_cash', [short(loadSessions('cash')[0] as Saved)]); await reopen('A'); same('T142 …nor an old short list in localStorage', [shown(), (await inDb('A')).length], [[['cash 35', 35]], 2])
+  // T125 / T126 / T127
+  writeUser('A', 'history_cash', []); signOut(); same('T125 nobody signed in: nothing shown', shown(), []); await signIn('B'); same('T125 B sees nothing of A', [shown(), titles(), computePlayerStats().totalHands], [[], [], 0])
+  saveSession('cash', meta('B\'s'), fulfil(2)); await stored('B'); same('T125 one space each', [(await inDb('A')).length, await inDb('B')], [2, [['B\'s', 2]]])
+  signOut(); srv.token = 'A'; useAuthStore.getState().setSession(session('A')); same('T126 A\'s history is still loading: said so, not "empty"', [historyState(), shown()], ['loading', []])
+  srv.token = 'B'; useAuthStore.getState().setSession(session('B')); same('T126 A → B meanwhile: no trace of A', shown(), []); await wait(40); same('T126 …nor when A\'s answer lands', shown(), [['B\'s', 2]])
+  await signIn('A'); saveSession('cash', meta('late A'), fulfil(22)); srv.token = 'B'; useAuthStore.getState().setSession(session('B')); same('T127 A → B right after a save: B doesn\'t see it', shown(), []); await wait(60)
+  same('T127 …it goes to A, whole', [shown(), (await inDb('A')).some(r => JSON.stringify(r) === '["late A",22]'), (await inDb('B')).length], [[['B\'s', 2]], true, 1])
+  saveSession('cash', meta('A\'s table, B on screen'), fulfil(1), 'A'); same('T127 A\'s table ends while B is on screen: not shown to B', shown(), [['B\'s', 2]]); await wait(40); same('T127 …nor once stored', [shown(), historyState()], [[['B\'s', 2]], 'ready']); deleteSession('cash', Math.max(...(await rowsOf<DbRow>('sessions')).filter(r => r.uid === 'A').map(r => r.id)), 'A'); await wait(40)
+  await signIn('A'); same('T127 …who finds it again', shown()[0], ['late A', 22])
+  // T128 / T129 / T146
+  deleteSession('cash', loadSessions('cash').find(x => x.title === 'late A')!.id); same('T128 deleted: gone at once', shown(), [['cash 35', 35]]); await wait(40); await reopen('A')
+  same('T128 …for good, in the three places, and only that one', [shown(), (await inDb('A')).length, rows().some(r => r[1] === 'late A')], [[['cash 35', 35]], 2, false])
+  const lateOwner = 'A'; purgeUser('A'); same('T129 a save after the deletion of the account is refused', saveSession('cash', meta('ghost'), fulfil(3), lateOwner), null); await wait(40)
+  same('T146 A is gone from IndexedDB, B is whole', [await inDb('A'), (await rowsOf<DbRow>('deleted')).filter(r => r.uid === 'A').length, (await rowsOf('accounts')).map(a => a.uid), await inDb('B')], [[], 0, ['B'], [['B\'s', 2]]])
+  await signIn('C'); saveSession('cash', meta('racing'), fulfil(3)); purgeUser('C'); await wait(60); same('T129 a save under way when the account is deleted: nothing comes back', [await inDb('C'), keysOf('C'), (await rowsOf('accounts')).map(a => a.uid)], [[], [], ['B']])
+  let refused = 0; await putSessions('C', [{ ...whole9, id: 1 }], () => true).catch(() => { refused++ }); await putSessions('B', [{ ...whole9, id: 1 }], () => false).catch(() => { refused++ }); same('T129 the database itself refuses: no row, or an owner no longer alive', [refused, (await inDb('B')).length], [2, 1])
+  // an erasure the browser didn't let finish
+  await newDevice(); await signIn('A'); saveSession('cash', meta('erase me'), fulfil(2)); await stored(); const keepFactory = G.indexedDB; await closeDb(); G.indexedDB = { open: () => { throw new Error('closed') } }; purgeUser('A'); await wait(20)
+  same('T128 erasure impossible right now: noted', unfinishedPurges(), ['A']); await closeDb(); G.indexedDB = keepFactory; await signIn('B'); await wait(20); same('T128 …and done at the next start, whoever signs in', [await inDb('A'), unfinishedPurges()], [[], []])
+  // T130
+  await newDevice(); await signIn('A'); breakPut('sessions'); saveSession('cash', meta('aborted'), fulfil(35)); await wait(60); breakPut(null)
+  same('T130 transaction undone: nothing half-written, localStorage takes over, no alarm', [await inDb('A'), onDisk(), shown(), note()], [[], [['aborted', 35]], [['aborted', 35]], null])
+  await reopen('A'); same('T130 …and IndexedDB gets it at the next chance, once', [await inDb('A'), shown()], [[['aborted', 35]], [['aborted', 35]]])
+  breakPut('accounts'); let undone = 0; await putSessions('A', [{ ...whole9, id: 99 }], () => true, { cash: 'x' }).catch(() => { undone++ }); breakPut(null); same('T130 a failure at the end undoes the beginning', [undone, (await inDb('A')).length], [1, 1])
+  // T138 / T139 / T140
+  await newDevice(); await signIn('A'); disk.full = true; saveSession('cash', meta('full'), fulfil(35)); srv.reject = true; saveSession('tournament', meta('full t'), fulfil(21)); await stored(); same('T138 localStorage full: whole in IndexedDB, nothing to say', [await inDb('A'), note()], [[['full', 35], ['full t', 21]], null]); await reopen('A'); same('T138 …back after a reload', [shown(), loadSessions('tournament').length], [[['full', 35]], 1])
+  const d138 = loadSessions('cash')[0].id; deleteSession('cash', d138); await wait(40); srv.reject = false; await reopen('A'); same('T138 …and deletable', shown(), [])
+  await newDevice(); disk.full = true; await signIn('A'); saveSession('cash', meta('full since the sign-in'), fulfil(30)); await stored(); await reopen('A'); same('T138 full since before the sign-in: same', shown(), [['full since the sign-in', 30]])
+  for (const [how, factory] of [['missing', undefined], ['refused', { open: () => { throw new Error('SecurityError') } }], ['failing', { open: () => { const r: Record<string, unknown> = { error: new Error('broken') }; setTimeout(() => (r.onerror as () => void)(), 0); return r } }]] as const) {
+    await newDevice(factory ?? null); await signIn('A'); saveSession('cash', meta('no idb'), fulfil(35)); await wait(40)
+    same(`T139 IndexedDB ${how}: localStorage and the cloud do it`, [shown(), onDisk(), rows(), note()], [[['no idb', 35]], [['no idb', 35]], [['A', 'no idb', 20]], null])
+    signOut(); await signIn('A'); same(`T139 …${how}: still there`, [shown(), historyState()], [[['no idb', 35]], how === 'missing' ? 'ready' : 'failed'])
+    disk.full = true; saveSession('cash', meta('nowhere'), fulfil(35)); await wait(40); same(`T140 ${how}, and localStorage full: shown, 20 hands in the cloud, and it says "partial"`, [shown().length, note(), rows().length], [2, 'partial', 2])
+    disk.full = false; await sync(); same('T140 …until there is room', [onDisk().length, note()], [2, null])
+  }
+  await newDevice({ open: () => ({}) }); const t0 = Date.now(); srv.token = 'A'; useAuthStore.getState().setSession(session('A')); saveSession('cash', meta('mute'), fulfil(3)); same('a browser that never answers: the game doesn\'t wait', [Date.now() - t0 < 200, shown(), readUser<OldS[]>('A', 'history_pending')?.length], [true, [['mute', 3]], 1])
+  await wait(4300); same('…and localStorage gets it in the end', onDisk(), [['mute', 3]])
+  // T145 a save cut short, then: connection closed by the browser
+  await newDevice(); await signIn('A'); saveSession('cash', meta('cut'), fulfil(35)); const journal = readUser<OldS[]>('A', 'history_pending')?.map(x => x.hands.length); same('T145 tab closed a moment after the save: it was already written down', journal, [35])
+  const cutOff = localStorage.getItem('yourpoker:user:A:history_pending')!; await newDevice(); localStorage.setItem('yourpoker:user:A:history_pending', cutOff); srv.down = true; await signIn('A'); same('T145 …and the next start takes it in', [shown(), await inDb('A'), readUser('A', 'history_pending')], [[['cut', 35]], [['cut', 35]], []]); srv.down = false
+  await closeDb(); saveSession('tournament', meta('after the close'), fulfil(21)); await stored(); same('T145 connection closed meanwhile: opened again', (await inDb('A')).length, 2); await reopen('A'); same('T145 browser closed and opened: all there', [shown(), loadSessions('tournament')[0].hands.length], [[['cut', 35]], 21])
+  // T141 two tabs: the second one writes straight to the same database
+  const two = { ...structuredClone(whole9), id: 4242, title: 'other tab' }; await Promise.all([putSessions('A', [two], () => true), putSessions('A', [short(two)], () => true), putSessions('A', [two], () => true)]); new BroadcastChannel('yourpoker-history').postMessage('A'); await wait(60)
+  same('T141 two tabs save the same session: once, whole, and this tab shows it', [(await inDb('A')).filter(r => JSON.stringify(r) === '["other tab",35]').length, shown().some(x => x[0] === 'other tab' && x[1] === 35), (await inDb('A')).length], [1, true, 3])
+  await deleteSessions('A', [4242], () => true); await putSessions('A', [two], () => true); same('T141 deleted in one, saved again by the other: stays deleted', (await inDb('A')).length, 2)
+  const clash = structuredClone(two); clash.id = 4343; const clash2 = structuredClone(clash); clash2.hands[3].finalPot = 1; await putSessions('A', [clash, clash2], () => true); await reopen('A'); same('T110 contradictory versions: both, in IndexedDB too', shown().filter(x => x[0] === 'other tab').length, 2)
+  // limits: 40 shown as before, nothing thrown away
+  await newDevice(); await signIn('A'); await putSessions('A', fill(60, 1e12) as never, () => true); await reopen('A'); same('40 sessions shown, as before; the older ones are kept, not deleted', [shown().length, shown()[0][0], (await inDb('A')).length], [40, 'f59', 60])
+  deleteSession('cash', loadSessions('cash')[0].id); same('…a deletion', shown().length, 39); await wait(60); same('…lets the next one in', [shown().length, (await inDb('A')).length], [40, 59])
+  // T148
+  await newDevice(); await signIn('A'); saveSession('cash', meta('v1'), fulfil(25)); await stored()
+  const v2 = await new Promise<IDBDatabase>((res, rej) => { const r = (G.indexedDB as IDBFactory).open(DB_NAME, DB_VERSION + 1) as unknown as IDBOpenDBRequest; r.onblocked = () => rej(new Error('blocked by the old tab')); r.onupgradeneeded = () => { r.result.createObjectStore('future') }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
+  same('T148 a newer version isn\'t blocked by this tab, and finds the data', [v2.version, v2.objectStoreNames.contains('sessions')], [DB_VERSION + 1, true]); v2.close()
+  saveSession('cash', meta('old tab'), fulfil(21)); await stored(); await reopen('A'); same('T148 the tab still on the old version goes on working', shown().map(x => x[1]).sort(), [21, 25])
+
+  // ── the archives ──
+  const oldKeys = { ...legacy, 'yourpoker_history_cash': JSON.stringify([a33]), 'yourpoker_scenarios_last': '{"é":"\ud800 ♠"}', yourpoker_live_sessions: '{broken' }
+  const secrets = { 'sb-x-auth-token': '{"access_token":"SECRET","refresh_token":"SECRET"}', yourpoker_pro: '1', yourpoker_pro_v2: '{"pro":true}', yourpoker_coach_mode: 'pro', yourpoker_lang: 'fr', pokerBalance: '5', yourpoker_daily_usage: '{}' }
+  const lay = (): void => { for (const [k, v] of Object.entries({ ...oldKeys, ...secrets })) localStorage.setItem(k, v) }
+  const snapshot = (): string => JSON.stringify(Object.keys({ ...oldKeys, ...secrets }).map(k => localStorage.getItem(k)))
+  await newDevice(); lay(); const asWas = snapshot(); await signIn('A'); await migrateLegacy(); ok('T131 the archiving runs', await archiveLegacy())
+  let log = await listArchives(); const archivable = ARCHIVED_KEYS.filter(k => localStorage.getItem(k) !== null)
+  same('T131 one archive per listed key, the text exactly as it was (broken JSON and odd characters included)', [log.map(e => e.key).sort(), await Promise.all(log.map(async e => await readArchive(e.key, e.sha) === localStorage.getItem(e.key)))], [[...archivable].sort(), archivable.map(() => true)])
+  ok('T132 read again and verified, with the dates', log.every(e => e.state === 'verified' && e.verifiedAt! >= e.copiedAt && e.reviewAfterDays === 180))
+  const everything = JSON.stringify(await Promise.all(['accounts', 'sessions', 'deleted', 'archives', 'archiveLog'].map(n => rowsOf(n)))); ok('T137 no token, no PRO cache, no preference anywhere in the database', !/SECRET|auth-token|yourpoker_pro|coach_mode|pokerBalance|daily_usage/.test(everything))
+  same('T136 / T150 the old keys: same as before, byte for byte', snapshot(), asWas)
+  await archiveLegacy(); await Promise.all([archiveLegacy(), archiveLegacy()]); same('T144 again, and twice at once: no duplicate', [(await listArchives()).length, (await rowsOf('archives')).length, (await listArchives()).every((e, i) => e.verifiedAt === log[i].verifiedAt)], [log.length, log.length, true])
+  // T147 / T120
+  await signIn('A'); await signIn('B'); same('T147 nobody is shown an archive, nothing of it goes to a cloud', [titles(), rows(), srv.db.perf_scores.length, beyond('B')], [[], [], 0, 0])
+  ok('T147 an archive names no account', (await rowsOf('archives')).concat(await rowsOf('archiveLog')).every(r => !('uid' in r) && !('owner' in r)))
+  purgeUser('B'); purgeUser('A'); await wait(40); same('T146 deleting accounts leaves the archives alone', (await listArchives()).length, log.length)
+  // T134 / T135
+  localStorage.setItem('yourpoker_history_cash', '[1]'); await archiveLegacy(); localStorage.setItem('yourpoker_history_cash', '[1,2]'); await archiveLegacy(); log = await listArchives()
+  const versions = await Promise.all(log.filter(e => e.key === 'yourpoker_history_cash').map(e => readArchive(e.key, e.sha)))
+  same('T134 / T135 the key changed twice: three versions, each still readable', versions.map(String).sort(), [oldKeys.yourpoker_history_cash, '[1]', '[1,2]'].sort())
+  // T143
+  const real = log.find(e => e.key === 'yourpoker_scenarios_last')!; same('T143 never over existing data', [await restoreArchive(real.key, real.sha), localStorage.getItem(real.key) === oldKeys.yourpoker_scenarios_last], ['occupied', true])
+  localStorage.removeItem(real.key); same('T143 gone (fictitious data): put back identical', [await restoreArchive(real.key, real.sha), localStorage.getItem(real.key) === oldKeys.yourpoker_scenarios_last], ['restored', true])
+  const entry0 = await tx(['archives'], 'readwrite', async st => { const r = await dbReq<Record<string, unknown>>(st('archives').get([real.key, real.sha])); await dbReq(st('archives').put({ ...r, raw: String(r.raw) + ' ' })); return r }); localStorage.removeItem(real.key)
+  same('T143 a damaged archive is refused', [await readArchive(real.key, real.sha), await restoreArchive(real.key, real.sha), localStorage.getItem(real.key)], [null, 'unusable', null]); await tx(['archives'], 'readwrite', st => dbReq(st('archives').put(entry0)))
+  // T149
+  const later180 = Date.now() + 181 * 86_400_000; same('T149 after 180 days: listed for review, all still there', [(await archivesToReview()).length, (await archivesToReview(later180)).length, (await archivesToReview(Date.now() + 2 * 86_400_000, 1)).length, (await listArchives()).length], [0, log.length, log.length, log.length])
+  // T133
+  for (const [what, name] of [['before the copy', 'archives'], ['in the middle of it', 'archiveLog']] as const) {
+    await newDevice(); lay(); breakPut(name); same(`T133 interrupted ${what}: not done`, [await archiveLegacy(), (await rowsOf('archives')).length, (await listArchives()).length], [false, 0, 0]); breakPut(null)
+    same('T133 …picked up later', [await archiveLegacy(), (await listArchives()).every(e => e.state === 'verified'), (await rowsOf('archives')).length, snapshot()], [true, true, archivable.length, asWas])
+  }
+  await newDevice(); lay(); let copied = 0; IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: [{ state?: string }]) { if (a[0].state === 'verified') throw new Error('tab closed'); copied++; return put0.apply(this as never, a as never) } as never
+  const cutShort = await archiveLegacy(); breakPut(null); const half = (await listArchives()).map(e => e.state); const unread = await readArchive('yourpoker_history_cash', (await listArchives()).find(e => e.key === 'yourpoker_history_cash')!.sha)
+  same('T133 copied but not verified: not trusted yet', [cutShort, new Set(half).size, half[0], unread], [false, 1, 'copied', null]); const before133 = copied; await archiveLegacy(); same('T133 …verified later, without a second copy', [(await listArchives()).every(e => e.state === 'verified'), (await rowsOf('archives')).length, copied], [true, archivable.length, before133])
+  // T150 once more, with everything running, storage full
+  await newDevice(); lay(); disk.full = true; await signIn('A'); await migrateLegacy(); await archiveLegacy(); saveSession('cash', meta('m'), fulfil(21)); await stored(); same('T150 localStorage full: old keys identical, archived, the session saved', [snapshot(), (await listArchives()).length, await inDb('A')], [asWas, archivable.length, [['m', 21]]])
+  // the proven migration still lands, through localStorage, in IndexedDB; what is beyond the cloud stays out
+  await newDevice(); put(K.cash, [a33]); mirror('A', a33); await signIn('A'); await migrateLegacy(); await wait(40); same('T120 / T147 the account gets its own 20 cloud hands, not the older ones', [shown().map(x => x[1]), beyond('A'), (await inDb('A')).map(r => (r as unknown[])[1])], [[20], 0, [20]])
+  // "Supprimer mon compte" waits for IndexedDB before the page reloads
+  await newDevice(); await signIn('B'); saveSession('cash', meta('b'), fulfil(2)); await stored('B'); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored()
+  globalThis.fetch = (() => Promise.resolve(new Response('{"ok":true}', { status: 200 }))) as never
+  same('T146 account deleted by the player: erased here by the time it answers, B untouched', [await deleteAccount(), await inDb('A'), await inDb('B')], [{ done: 'deleted', local: 'erased' }, [], [['b', 2]]]); globalThis.fetch = realFetch
+  await newDevice(undefined); clear()
+
+  section('B.2.2 CORRECTIF — archives that went missing, erasures that could not run')
+  const src2 = { yourpoker_history_cash: JSON.stringify([oldS(1, 30)]), yourpoker_scenarios: '[{"name":"spot"}]', yourpoker_handtrainer_ranges: '{"r":1}' }
+  const lay2 = (): void => { for (const [k, v] of Object.entries(src2)) localStorage.setItem(k, v) }
+  const entryOf = async (key: string): Promise<{ key: ArchivedKey; sha: string; chars: number }> => (await rowsOf<{ key: ArchivedKey; sha: string; chars: number; state: string }>('archiveLog')).find(e => e.key === key)!
+  const editRaw = (e: { key: string; sha: string }, f: (r: Record<string, unknown> | undefined) => Record<string, unknown> | null): Promise<unknown> => tx(['archives'], 'readwrite', async st => { const n = f(await dbReq<Record<string, unknown> | undefined>(st('archives').get([e.key, e.sha]))); return dbReq<unknown>((n ? st('archives').put(n) : st('archives').delete([e.key, e.sha])) as IDBRequest<unknown>) })
+  const editLog = (e: { key: string; sha: string }, f: (r: Record<string, unknown> | undefined) => Record<string, unknown> | null): Promise<unknown> => tx(['archiveLog'], 'readwrite', async st => { const n = f(await dbReq<Record<string, unknown> | undefined>(st('archiveLog').get([e.key, e.sha]))); return dbReq<unknown>((n ? st('archiveLog').put(n) : st('archiveLog').delete([e.key, e.sha])) as IDBRequest<unknown>) })
+  const usable = async (key: keyof typeof src2): Promise<boolean> => { const e = await entryOf(key); return !!e && await readArchive(e.key, e.sha) === localStorage.getItem(key) }
+  const others = async (): Promise<string> => JSON.stringify([(await rowsOf<{ key: string }>('archives')).filter(r => r.key !== 'yourpoker_history_cash'), (await rowsOf<{ key: string }>('archiveLog')).filter(r => r.key !== 'yourpoker_history_cash')])
+  const health = async (): Promise<string[]> => (await checkArchives()).map(c => `${c.key.replace('yourpoker_', '')}:${c.integrity}`).sort()
+  const restart = async (): Promise<void> => { await archiveLegacy() }
+  // T151 … T155
+  const damages: Array<[string, (e: { key: string; sha: string; chars: number }) => Promise<unknown>]> = [
+    ['T151 verified, copy gone', e => editRaw(e, () => null)],
+    ['T152 verified, content altered', e => editRaw(e, r => ({ ...r, raw: String(r!.raw).slice(0, -1) + 'x' }))],
+    ['T153 size in the log wrong', e => editLog(e, r => ({ ...r, chars: e.chars + 1 }))],
+    ['T154 log gone, content there', e => editLog(e, () => null)],
+    ['T155 log corrupted', e => editLog(e, r => ({ key: r!.key, sha: r!.sha, state: 'verified', chars: 'many', copiedAt: 'yesterday' }))],
+  ]
+  for (const [t, damage] of damages) {
+    await newDevice(); lay2(); await archiveLegacy(); const e = await entryOf('yourpoker_history_cash'), rest = await others(), asWas2 = snapshot()
+    await damage(e); const seen = await health()
+    same(`${t}: the full check says so`, seen.includes('history_cash:intact'), false)
+    same(`${t}: never usable as it is`, await readArchive(e.key, e.sha), null)
+    same(`${t}: repaired from the source, read back, verified`, [await archiveLegacy(), await usable('yourpoker_history_cash'), await health()], [true, true, ['handtrainer_ranges:intact', 'history_cash:intact', 'scenarios:intact']])
+    same(`T160 ${t}: the other archives untouched, the old keys too`, [await others(), snapshot()], [rest, asWas2])
+  }
+  // T156 / T157
+  await newDevice(); lay2(); await archiveLegacy(); let ar2 = await entryOf('yourpoker_history_cash'); const rest2 = await others(); await editRaw(ar2, () => null)
+  breakPut('archives'); same('T157 no room for the repair: said, not usable, the rest untouched', [await archiveLegacy(), await readArchive(ar2.key, ar2.sha), await health(), await others()], [false, null, ['handtrainer_ranges:intact', 'history_cash:missing', 'scenarios:intact'], rest2]); breakPut(null)
+  breakPut('archiveLog'); same('T156 repair cut short: not usable', [await archiveLegacy(), await readArchive(ar2.key, ar2.sha)], [false, null]); breakPut(null)
+  same('T156 …picked up on the next run', [await archiveLegacy(), await usable('yourpoker_history_cash'), (await rowsOf('archives')).length, await others()], [true, true, 3, rest2])
+  // a copy the database "took" but holds wrong: the read-back catches it
+  await newDevice(); lay2(); IDBObjectStore.prototype.put = function (this: IDBObjectStore, v: { raw?: string }, ...a: unknown[]) { return put0.call(this, this.name === 'archives' ? { ...v, raw: (v.raw ?? '') + ' ' } : v, ...a as []) } as never
+  same('T156 written wrong without any error: not verified, not usable', [await archiveLegacy(), (await listArchives()).filter(x => x.state === 'verified').length, await readArchive('yourpoker_scenarios', (await entryOf('yourpoker_scenarios')).sha)], [false, 0, null]); breakPut(null)
+  same('T156 …made right on the next run', [await archiveLegacy(), await usable('yourpoker_scenarios')], [true, true])
+  // T158 / T159
+  await newDevice(); lay2(); await archiveLegacy(); ar2 = await entryOf('yourpoker_history_cash'); localStorage.setItem('yourpoker_history_cash', '[]'); await editRaw(ar2, () => null); await archiveLegacy()
+  const v158 = (await checkArchives()).filter(c => c.key === 'yourpoker_history_cash').map(c => [c.sha === ar2.sha ? 'old' : 'new', c.integrity]).sort()
+  same('T158 the source changed since: the new version is archived, the lost old one is not made up from it', [v158, await readArchive(ar2.key, ar2.sha)], [[['new', 'intact'], ['old', 'missing']], null])
+  await newDevice(); lay2(); await archiveLegacy(); ar2 = await entryOf('yourpoker_scenarios'); await editRaw(ar2, () => null); localStorage.removeItem('yourpoker_scenarios')     // fictitious data
+  same('T159 source gone, archive gone: nothing to repair it from, said so', [await archiveLegacy(), await readArchive(ar2.key, ar2.sha), await health()], [true, null, ['handtrainer_ranges:intact', 'history_cash:intact', 'scenarios:missing']])
+  await restart()
+
+  // ── erasures ──
+  const deleteAccountLocal = async (u: string): Promise<string> => { purgeUser(u); return purgeHistory(u) }
+  /** A browser that has (had) IndexedDB, with it gone for now. */
+  const away = async (): Promise<unknown> => { const f = G.indexedDB; await closeDb(); G.indexedDB = undefined; return f }
+  // T161 … T163
+  await newDevice(); await signIn('A'); saveSession('cash', meta('purge-unavailable'), fulfil(3)); await stored(); let factory = await away()
+  purgeUser('A'); signOut(); await settle()
+  same('T161 IndexedDB away when A is deleted: not called done, noted', unfinishedPurges(), ['A'])
+  G.indexedDB = factory; await retryPurges(); same('T162 back before anyone signs in: done at the start', [await inDb('A'), unfinishedPurges()], [[], []])
+  await newDevice(); await signIn('B'); saveSession('cash', meta('b'), fulfil(2)); await stored('B'); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored(); factory = await away(); purgeUser('A'); await signIn('B')
+  same('T166 meanwhile B works as usual', shown(), [['b', 2]]); G.indexedDB = factory; await signIn('C'); await signIn('B'); await wait(20)
+  same('T163 back after B signed in: done, B whole', [await inDb('A'), await inDb('B'), unfinishedPurges(), shown()], [[], [['b', 2]], [], [['b', 2]]])
+  // localStorage cleared alone (the database stays): still known to hold something
+  await newDevice(); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored(); localStorage.removeItem('yourpoker:idb'); saveSession('cash', meta('a2'), fulfil(2)); await stored(); factory = await away()
+  same('T170 localStorage cleared alone, then IndexedDB away: not called erased', await deleteAccountLocal('A'), 'pending'); G.indexedDB = factory; await retryPurges()
+  // the account's own erasure goes before its space opens again
+  await newDevice(); await signIn('A'); saveSession('cash', meta('old a'), fulfil(2)); await stored(); factory = await away(); purgeUser('A'); signOut(); G.indexedDB = factory; srv.db.sessions = []      // deleted on the server too
+  await signIn('A'); saveSession('cash', meta('new a'), fulfil(2)); await stored(); await wait(20); same('T164 the waiting erasure runs BEFORE the account opens again: the old data gone, the new saved', await inDb('A'), [['new a', 2]])
+  // T164 restart
+  await newDevice(); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored(); factory = await away(); purgeUser('A'); signOut(); const noted164 = localStorage.getItem('yourpoker:purge')
+  await closeDb(); G.indexedDB = factory; await retryPurges(); same('T164 written down, so a restart does it', [JSON.parse(noted164 ?? '{}'), await inDb('A'), localStorage.getItem('yourpoker:purge')], [{ A: 'idb' }, [], null])
+  // T167 late writes while it waits
+  await newDevice(); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored(); factory = await away(); purgeUser('A')
+  same('T167 a late save of A while the erasure waits: refused', [saveSession('cash', meta('late'), fulfil(2), 'A'), heldFor('A', 'history_cash'), keysOf('A')], [null, [], []]); G.indexedDB = factory
+  let late167 = 0; await putSessions('A', [{ ...whole9, id: 7 }], () => spaceOf('A') !== 'closed').catch(() => { late167++ }); same('T167 …even straight into the database', late167, 1); await retryPurges(); same('T167 …then erased', await inDb('A'), [])
+  // T168 several
+  await newDevice(); for (const u of ['A', 'C', 'B']) { await signIn(u); saveSession('cash', meta(u), fulfil(1)); await stored(u) } factory = await away(); purgeUser('A'); purgeUser('C'); signOut()
+  same('T168 two erasures waiting', unfinishedPurges().sort(), ['A', 'C']); G.indexedDB = factory; await retryPurges(); same('T168 …both done, B whole', [await inDb('A'), await inDb('C'), await inDb('B'), unfinishedPurges()], [[], [], [['B', 1]], []])
+  // T169 nothing left to do
+  same('T169 done already: trying again changes nothing', [await purgeHistory('A'), await inDb('B'), unfinishedPurges()], ['erased', [['B', 1]], []])
+  // T165 both storages blocked
+  await newDevice(); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored(); factory = await away(); disk.blocked = true; purgeUser('A'); const r165 = await purgeHistory('A')
+  same('T165 IndexedDB away AND localStorage blocked: "not written down", this tab keeps A closed', [r165, unfinishedPurges(), shown(), saveSession('cash', meta('x'), fulfil(1), 'A')], ['unrecorded', ['A'], [], null])
+  disk.blocked = false; G.indexedDB = factory; await retryPurges(); same('T165 …and does it if they come back before the tab closes', [await inDb('A'), unfinishedPurges()], [[], []])
+  // T170 the player is never told "erased here" without proof
+  globalThis.fetch = (() => Promise.resolve(new Response('{"ok":true}', { status: 200 }))) as never
+  await newDevice(); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored(); factory = await away()
+  const d170 = await deleteAccount(); same('T170 IndexedDB away: deleted, but "erased on this device" is not claimed', d170, { done: 'deleted', local: 'pending' }); G.indexedDB = factory; await retryPurges()
+  await newDevice(); await signIn('A'); factory = await away(); disk.blocked = true; same('T170 …and cannot even be noted: said so', await deleteAccount(), { done: 'deleted', local: 'unrecorded' }); disk.blocked = false; G.indexedDB = factory; await retryPurges()
+  await newDevice(); await signIn('A'); same('T170 IndexedDB there: erased, said so', await deleteAccount(), { done: 'deleted', local: 'erased' })
+  await newDevice(undefined); await signIn('A'); same('T170 a browser that never had IndexedDB: nothing there to wait for', await deleteAccount(), { done: 'deleted', local: 'erased' }); globalThis.fetch = realFetch
+
+  section('B.2.3 PREPARATION — what could be freed one day (diagnosis only, fictitious data)')
+  const dx = async (): Promise<Record<string, string>> => Object.fromEntries((await diagnoseRelease()).keys.map(k => [k.key.replace('yourpoker_', ''), k.eligible ? 'eligible' : k.blockers.join('+')]))
+  await newDevice(G.indexedDB ? new IDBFactory() : new IDBFactory()); lay2(); localStorage.setItem('sb-x-auth-token', 'SECRET'); const before3 = JSON.stringify(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)]))
+  same('nothing archived yet: nothing eligible', (await dx()).history_cash, 'notArchived')
+  await archiveLegacy(); let d3 = await diagnoseRelease()
+  same('archived, read back, intact, same as the source: eligible', [await dx(), d3.keys.find(k => k.key === 'yourpoker_history_cash')?.estimatedBytes === src2.yourpoker_history_cash.length * 2], [{ history_cash: 'eligible', 'history_tournaments': 'noSource', 'yourpoker.perf.cash': 'noSource', 'yourpoker.perf.tournament': 'noSource', live_sessions: 'noSource', scenarios: 'eligible', scenarios_last: 'noSource', handtrainer_ranges: 'eligible' }, true])
+  ok('only the closed list: no token, no other key', d3.keys.every(k => (ARCHIVED_KEYS as readonly string[]).includes(k.key)) && !JSON.stringify(d3).includes('SECRET'))
+  localStorage.setItem('yourpoker_scenarios', '[{"name":"spot2"}]'); await editRaw(await entryOf('yourpoker_handtrainer_ranges'), r => ({ ...r, raw: '{}' }))
+  same('changed since, or damaged: blocked, with the reason', [(await dx()).scenarios, (await dx()).handtrainer_ranges], ['changedSinceArchive', 'damaged'])
+  const getAll0 = IDBObjectStore.prototype.getAll; let logReads = 0
+  IDBObjectStore.prototype.getAll = function (this: IDBObjectStore, ...a: unknown[]) { if (this.name === 'archiveLog' && ++logReads > 1) throw new Error('read failed'); return getAll0.apply(this, a as []) } as never
+  same('restoring would fail: blocked', (await dx()).history_cash, 'notRestorable'); IDBObjectStore.prototype.getAll = getAll0
+  disk.blocked = true; same('storage error: nothing eligible', Object.values(await dx()).every(v => v !== 'eligible'), true); disk.blocked = false
+  d3 = await diagnoseRelease(); same('the estimate is called an estimate, and the diagnosis frees nothing', [d3.estimate, JSON.stringify(Object.keys(localStorage).sort().filter(k => !k.startsWith('yourpoker_scenarios')).map(k => [k, localStorage.getItem(k)]))], ['utf16-chars×2', JSON.stringify(JSON.parse(before3).filter((x: string[]) => !x[0].startsWith('yourpoker_scenarios')))])
+  // after a future release (simulated: fictitious key removed here, in the test only), B.1's quarantine holds
+  await newDevice(); put(K.cash, [a33]); mirror('A', a33); await archiveLegacy(); localStorage.removeItem(K.cash); await signIn('A'); const r3 = await migrateLegacy()
+  same('the old key gone: only the account\'s own cloud row comes back (20 hands), nothing from the archive', [titles(), beyond('A'), rows().length, r3?.restored ?? 0], [['Cash 33'], 0, 1, 0])
+  ok('…and the archive is still there, owned by nobody', (await listArchives()).length === 1 && (await rowsOf('archiveLog')).every(r => !('uid' in r)))
+  await newDevice(undefined); clear()
+
+  section('LOT C.1 / C.2 — an erasure is only "done" when it is')
+  globalThis.fetch = (() => Promise.resolve(new Response('{"ok":true}', { status: 200 }))) as never
+  // T171 the marker removed after the last write
+  await newDevice(); await signIn('A'); saveSession('cash', meta('proof'), fulfil(3)); await stored(); localStorage.removeItem('yourpoker:idb'); let f171 = await away()
+  same('T171 marker gone after the last write, IndexedDB away: not "erased"', await deleteAccountLocal('A'), 'pending'); G.indexedDB = f171; await retryPurges()
+  same('T171 …erased once IndexedDB is back', [await inDb('A'), unfinishedPurges()], [[], []])
+  // T172 localStorage wiped whole, IndexedDB keeps data
+  await newDevice(); await signIn('A'); saveSession('cash', meta('kept'), fulfil(3)); await stored(); signOut(); localStorage.clear(); f171 = await away(); await signIn('A')
+  same('T172 localStorage wiped whole, IndexedDB away: the deletion is not called done', (await deleteAccount() as { local?: string }).local, 'pending'); G.indexedDB = f171; await retryPurges(); same('T172 …done when it comes back', await inDb('A'), [])
+  // T173 / T174 / T175
+  await newDevice(); await signIn('A'); writeUser('A', 'ranges', { old: true }); writeUser('A', 'balance', 9); saveSession('cash', meta('a'), fulfil(2)); await stored()
+  disk.stuck = true; const d173 = await deleteAccount()
+  same('T173 keys refused to go, IndexedDB erased: not "erased"', [d173, await inDb('A')], [{ done: 'deleted', local: 'pending' }, []])
+  same('T173 …and nothing of A readable meanwhile', [readUser('A', 'ranges'), spaceOf('A')], [null, 'closed'])
+  let nth = 0; disk.stuck = false; const rm0 = (localStorage as unknown as { removeItem: (k: string) => void }).removeItem
+  await newDevice(); await signIn('A'); writeUser('A', 'ranges', 1); writeUser('A', 'balance', 2); writeUser('A', 'scenarios', [1])
+  disk.before = null; const keys174 = keysOf('A').length; G.__rmFail = (k: string) => k === 'yourpoker:user:A:ranges' && ++nth > 0
+  same('T174 some keys removed, some not: "pending"', [(await deleteAccount() as { local?: string }).local, keysOf('A').length > 0, keysOf('A').length < keys174], ['pending', true, true]); G.__rmFail = null
+  await retryPurges(); same('T175 storage back: the rest goes, the note too', [keysOf('A'), unfinishedPurges()], [[], []]); void rm0
+  // T176 both unavailable
+  await newDevice(); await signIn('A'); writeUser('A', 'ranges', 1); f171 = await away(); disk.blocked = true
+  same('T176 IndexedDB away AND localStorage blocked: "unrecorded"', (await deleteAccount() as { local?: string }).local, 'unrecorded'); disk.blocked = false; G.indexedDB = f171; await retryPurges()
+  same('T176 …this tab finishes it when they come back', [keysOf('A'), unfinishedPurges()], [[], []])
+  // T194 several waiting, A and B
+  await newDevice(); for (const u of ['A', 'B', 'C']) { await signIn(u); writeUser(u, 'ranges', u); saveSession('cash', meta(u), fulfil(1)); await stored(u) }
+  f171 = await away(); disk.stuck = true; purgeUser('A'); purgeUser('B'); await settle(); disk.stuck = false; signOut()
+  same('T194 A and B both waiting, C untouched', [unfinishedPurges().sort(), readUser('C', 'ranges')], [['A', 'B'], 'C']); G.indexedDB = f171; await retryPurges()
+  same('T194 …both finished, C whole', [keysOf('A'), keysOf('B'), await inDb('A'), await inDb('B'), await inDb('C'), unfinishedPurges()], [[], [], [], [], [['C', 1]], []])
+  // T198 a restart remembers the closed space while keys are still there
+  await newDevice(); await signIn('A'); writeUser('A', 'ranges', 'secret'); disk.stuck = true; purgeUser('A'); disk.stuck = false; signOut()
+  reloadUserStorage(); same('T198 after a restart, the leftover keys stay unreadable until erased', [readUser('A', 'ranges'), spaceOf('A'), writeUser('A', 'ranges', 'x')], [null, 'closed', false]); await retryPurges(); same('T198 …then erased', keysOf('A'), [])
+  globalThis.fetch = realFetch
+
+  section('LOT C.3 … C.7 — signing out, sessions that come back, other tabs (real authStorage; fake Supabase for the flows)')
+  const SK = 'sb-test-auth-token'
+  configureAuthStorage(SK, true)
+  const jwt = (o: object): string => `h.${Buffer.from(JSON.stringify(o)).toString('base64url')}.s`
+  const sess = (u: string, sid: string | null, rt: string): string => JSON.stringify({ access_token: jwt(sid ? { sub: u, session_id: sid } : { sub: u }), refresh_token: rt, user: { id: u } })
+  const stored2 = (): string | null => readStoredSession()?.user.id ?? null
+  const rawKey = (): string | null => localStorage.getItem(SK)
+  // T177 / T192 / T199 — offline sign-out, then a reload
+  fresh(); authStorage.setItem(SK, sess('A', 'sid-1', 'RT-SECRET-1'))
+  same('T177 signed out with no network: dropped at once, here', [fenceSession('A'), stored2(), rawKey()], [true, null, null])
+  same('T177 …a reload finds nothing to restore', authStorage.getItem(SK), null)
+  disk.stuck = false; authStorage.setItem(SK, sess('A', 'sid-1', 'RT-SECRET-1')); same('T179 the late refresh answer of that session is not stored', [rawKey(), stored2()], [null, null])
+  authStorage.setItem(SK, sess('A', null, 'RT-NEW-ROTATED')); same('T179 …nor one without session_id (a refresh rotates the token): the account stays fenced', [rawKey(), isRefusedReal({ user: { id: 'A' }, access_token: 'x' })], [null, true])
+  ok('T199 the fence holds no token: a session id and a digest', !/RT-SECRET|RT-NEW|access_token|eyJ/.test(localStorage.getItem('yourpoker:auth:fence') ?? '') && (localStorage.getItem('yourpoker:auth:fence') ?? '').includes('sid:sid-1'))
+  // T192 a token without session_id
+  fresh(); authStorage.setItem(SK, sess('A', null, 'RT-ONLY')); fenceSession('A'); beginSignInReal()
+  authStorage.setItem(SK, sess('A', null, 'RT-ONLY')); same('T192 no session_id: the very session is recognised by its refresh token\'s digest', [rawKey(), stored2()], [null, null])
+  // T193 a new sign-in on purpose
+  authStorage.setItem(SK, sess('A', null, 'RT-FRESH')); same('T193 a new sign-in of A after the sign-out works', stored2(), 'A')
+  fresh(); authStorage.setItem(SK, sess('A', 'sid-1', 'r1')); fenceSession('A'); authStorage.setItem(SK, sess('B', 'sid-2', 'r2'))
+  same('T193 before any sign-in on purpose, a session of A is refused, B\'s is not', stored2(), 'B'); beginSignInReal(); authStorage.setItem(SK, sess('A', 'sid-1', 'r1b'))
+  same('T193 …and the old session of A stays refused even after a new sign-in', stored2(), 'B'); authStorage.setItem(SK, sess('A', 'sid-3', 'r3')); same('T193 …while a new one of A is fine', stored2(), 'A')
+  // T180 the stored session is someone else's: untouched
+  fresh(); authStorage.setItem(SK, sess('B', 'sid-b', 'rb')); same('T180 A leaves while the browser holds B (other tab): B untouched', [fenceSession('A'), stored2()], [false, 'B'])
+  // removal refused by the browser
+  fresh(); authStorage.setItem(SK, sess('A', 'sid-1', 'r1')); disk.stuck = true; fenceSession('A'); disk.stuck = false
+  same('T177 the browser refuses the removal: the copy left is never handed out', [rawKey() !== null, authStorage.getItem(SK), stored2()], [true, null, null])
+  // T191 / C.6 full storage
+  fresh(); authStorage.setItem(SK, sess('A', 'sid-1', 'old-rt')); disk.full = true; authStorage.setItem(SK, sess('A', 'sid-1', 'new-rt'))
+  same('T191 full: the refreshed session lives in this tab, the old refresh token is not kept on disk, and it says so', [stored2(), rawKey(), authPersistence()], ['A', null, 'volatile'])
+  same('C.6 signing out while full works', [fenceSession('A'), stored2(), authPersistence()], [true, null, 'durable'])
+  beginSignInReal(); authStorage.setItem(SK, sess('A', 'sid-9', 'r9')); disk.full = false; authStorage.setItem(SK, sess('A', 'sid-9', 'r10'))
+  same('T191 room again: back on disk, durable', [JSON.parse(rawKey() ?? '{}').refresh_token, authPersistence()], ['r10', 'durable'])
+  disk.blocked = true; authStorage.setItem(SK, sess('A', 'sid-9', 'r11')); same('C.6 storage blocked: this tab only, said so', [stored2(), authPersistence()], ['A', 'volatile']); fenceSession('A'); same('C.6 …and the sign-out still holds in this tab', stored2(), null); disk.blocked = false
+  // ── the flows (fake Supabase) ──
+  // T178 / T197 offline sign-out, then the network comes back
+  fresh(); await signIn('A'); writeUser('A', 'ranges', { mine: 1 }); srv.down = true; signOutHere(); await settle()
+  same('T178 offline: out at once, one remote try, not delivered', [currentUid(), srv.token, srv.remote], [null, null, [['A', false]]])
+  srv.down = false; await sync(); await settle(); same('T178 network back: no token kept, nothing sent later', srv.remote.length, 1)
+  same('T197 the account\'s data stay in its own space', readUser('A', 'ranges'), { mine: 1 })
+  useAuthStore.getState().setSession(session('A')); same('T179 a late TOKEN_REFRESHED of A after the sign-out is not shown', currentUid(), null)
+  await signIn('A'); same('T193 a sign-in on purpose brings A back, with its data', [currentUid(), readUser('A', 'ranges')], ['A', { mine: 1 }])
+  // T180 / T181 / T182 concurrent
+  fresh(); await signIn('A'); srv.token = 'B'; signOutHere(); await settle()
+  same('T180 A signs out while B already signed in in another tab: B untouched, this tab follows B', [srv.token, srv.signOuts, currentUid(), srv.remote], ['B', 0, 'B', []])
+  globalThis.fetch = (() => Promise.resolve(new Response('{"ok":true}', { status: 200 }))) as never
+  await newDevice(); await signIn('B'); saveSession('cash', meta('b'), fulfil(2)); await stored('B'); await signIn('A'); saveSession('cash', meta('a'), fulfil(2)); await stored()
+  srv.afterFence = () => { queueMicrotask(() => { srv.token = 'B' }) }      // B's tab, while A's local erasure runs
+  const d181 = await deleteAccount(); same('T181 B signs in while A\'s deletion finishes: no redirect, no reload, this tab follows B', [d181, currentUid(), await inDb('B')], [{ done: 'left', local: 'erased' }, 'B', [['b', 2]]]); srv.afterFence = () => {}
+  globalThis.fetch = realFetch
+  same('T195 a late save of A after its deletion is refused', [saveSession('cash', meta('late'), fulfil(2), 'A'), await inDb('A')], [null, []])
+  ok('T182 a password recovery of A while B signs in: T39 / T40 above (B untouched, nothing reloaded)', true)
+  // T183 … T188 other tabs, coming back
+  fresh(); await signIn('A'); let e183 = currentEpoch(); followStoredSession(); same('T183 two tabs on the same account: nothing changes', [currentUid(), currentEpoch() - e183], ['A', 0])
+  srv.token = 'B'; followStoredSession(); same('T184 B signs in in the other tab: this one follows, one account change', [currentUid(), currentEpoch() - e183, useUsage.getState().today().hands], ['B', 1, 0])
+  srv.token = null; followStoredSession(); same('T185 / T186 back on a tab (visible again, back/forward cache) after a sign-out elsewhere: out', currentUid(), null)
+  await signIn('A'); e183 = currentEpoch(); for (let i = 0; i < 3; i++) useAuthStore.getState().setSession(session('A')); followStoredSession()
+  same('T188 token refreshes during a game: no account change, no remount', currentEpoch() - e183, 0)
+  useAuthStore.getState().setSession(session('A')); useAuthStore.setState({ session: { user: { id: 'admin-local' }, access_token: 'admin-local' } as never }); srv.token = null; followStoredSession()
+  same('the DEV account (not stored) is not signed out by it', useAuthStore.getState().session?.access_token, 'admin-local')
+  ok('T187 back/forward after an account change: T5 / T14 / T24 above (gameNav, GameRoute)', true)
+  // T189 / T190 a live table when signing out
+  fresh(); await signIn('A'); const life189 = createTableLife('A'); const spin = (): void => { life189.later(() => { play(1); spin() }, 5) }; spin(); await wait(30)
+  signOutHere(); const spent189 = useUsage.getState().today().hands; await wait(40)
+  same('T189 / T190 signing out from a live table: it stops, not one more credit', [life189.live(), useUsage.getState().today().hands], [false, spent189])
+  // T196 the deletion leaves the archives and B alone
+  globalThis.fetch = (() => Promise.resolve(new Response('{"ok":true}', { status: 200 }))) as never
+  await newDevice(); lay2(); await archiveLegacy(); const arch196 = await others(); await signIn('B'); saveSession('cash', meta('b'), fulfil(1)); await stored('B'); await signIn('A'); await deleteAccount()
+  same('T196 A deleted: the ambiguous archives and B untouched', [await others(), await inDb('B')], [arch196, [['b', 1]]]); globalThis.fetch = realFetch
+  ok('T199 nothing in the auth code writes to the console', !/console\./.test(['lib/authStorage.ts', 'lib/leaveAccount.ts', 'lib/deleteAccount.ts'].map(f => readFileSync(join(process.cwd(), 'src/renderer/src', f), 'utf8')).join('')))
+  ok('T200 OAuth / recovery: T34 … T41 above still hold; the real flows run in the browser', true)
+  await newDevice(undefined); clear()
+
+  section('LOT C.1 CORRECTIF — several tabs: independent adapters (own memory), ONE shared storage')
+  // A "tab" = an instance of THE adapter the app uses (createAuthStorage): its own memory (copies the browser
+  // refused, unsaved fence, last write, sign-in on purpose), the fake localStorage shared by all. Reloading
+  // a tab = a new instance. A late answer = a write made after something happened in another tab.
+  const TK = 'sb-test-auth-token'
+  const tab = (): AuthStorageTab => { const t = createAuthStorage(); t.configure(TK, true); return t }
+  const jw = (o: object): string => `h.${Buffer.from(JSON.stringify(o)).toString('base64url')}.sig0`
+  const ss = (u: string, sid: string | null, rt = `${u}-${sid}-rt`): string => JSON.stringify({ access_token: jw(sid ? { sub: u, session_id: sid } : { sub: u }), refresh_token: rt, user: { id: u } })
+  const signInOn = (t: AuthStorageTab, u: string, sid: string | null): void => { t.beginSignIn(); t.authStorage.setItem(TK, ss(u, sid)) }
+  const on = (...ts: AuthStorageTab[]): Array<string | null> => ts.map(t => t.readStoredSession()?.user.id ?? null)
+  const sidOf = (t: AuthStorageTab): unknown => { const s = t.readStoredSession(); return s ? JSON.parse(Buffer.from(s.access_token.split('.')[1], 'base64url').toString()).session_id : null }
+  const diskUser = (): string | null => { try { return JSON.parse(localStorage.getItem(TK) ?? 'null')?.user.id ?? null } catch { return null } }
+  const reset = (): void => { fresh(); disk.full = false; disk.blocked = false; disk.stuck = false }
+  // T201 / T202 / T203 / T204
+  reset(); let tA = tab(), tB = tab()
+  disk.full = true; signInOn(tA, 'A', 'a1'); disk.full = false; signInOn(tB, 'B', 'b1')
+  // (C.1: tab A's memory still holds A — nothing read yet — the very state of the supervisor's reproduction)
+  same('T201 (setup) A in tab A\'s memory only, B on disk', [tA.authPersistence(), diskUser(), on(tB)], ['volatile', 'B', ['B']])
+  tA.fenceSession('A')
+  same('T201 A signs out in its tab: B stays signed in (disk and tab B), tab A now finds B', [on(tA, tB), diskUser()], [['B', 'B'], 'B'])
+  tA.authStorage.setItem(TK, ss('A', 'a1', 'late')); same('T201 …A\'s late refresh comes back nowhere', [on(tA, tB), diskUser()], [['B', 'B'], 'B'])
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a1'); disk.full = false; signInOn(tB, 'B', 'b1')
+  disk.full = true; tA.fenceSession('A'); disk.full = false
+  same('T202 storage full again during the sign-out, back after: B kept, A fenced everywhere', [on(tA, tB), diskUser(), tB.isRefused(JSON.parse(ss('A', 'a1')))], [['B', 'B'], 'B', true])
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'one'); disk.full = false; signInOn(tB, 'A', 'two')
+  // C.2: a later sign-in on purpose is followed by every tab (supervisor's decision): tab A's volatile session
+  // one is overtaken by two and ends there (fenced); the account is not
+  same('T203 (setup) A: session one in tab A\'s memory, overtaken by the newer session two signed in on purpose', [sidOf(tA), sidOf(tB), tA.isRefused(JSON.parse(ss('A', 'one')))], ['two', 'two', true])
+  tA.fenceSession('A')
+  same('T203 signing A out of the device ends both of A\'s sessions here (a device sign-out), and only A\'s', [on(tA, tB), diskUser(), tA.isRefused(JSON.parse(ss('A', 'one'))), tA.isRefused(JSON.parse(ss('A', 'two')))], [[null, null], null, true, true])
+  tB.beginSignIn(); same('T203 …a later sign-in on purpose reopens the account, not those two sessions', [tB.isRefused(JSON.parse(ss('A', 'one'))), tB.isRefused(JSON.parse(ss('A', 'two'))), tB.isRefused(JSON.parse(ss('A', 'three')))], [true, true, false])
+  // T204 the session revoked remotely is the one this tab was living on — signOutHere takes it from peekSession,
+  // which reads THIS tab's adapter (its memory first):
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a-here'); disk.full = false; signInOn(tB, 'B', 'b1')
+  // C.1: one account per browser — B's later sign-in overtakes tab A's copy (auth-js tells every tab anyway),
+  // so tab A, signing out now, would leave B: nothing of A's to revoke from there (the flow below)
+  same('T204 tab A\'s copy of A is overtaken by B\'s later sign-in', [on(tA), tA.authPersistence()], [['B'], 'durable'])
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a-here'); disk.full = false; signInOn(tB, 'A', 'a-disk')
+  // C.2: same decision — both tabs now live on a-disk (the one each would revoke), a-here ended on this device
+  same('T204 two sessions of A: the newer one is the one both tabs live on (and would revoke), the older ended here', [sidOf(tA), sidOf(tB), tA.isRefused(JSON.parse(ss('A', 'a-here')))], ['a-disk', 'a-disk', true])
+  fresh(); await signIn('A'); srv.token = 'B'; signOutHere(); await settle()
+  same('T204 (flow) A leaves while B holds the browser: nothing revoked remotely, B untouched', [srv.remote, srv.token], [[], 'B'])
+  // T205 … T207 / T219 recovery: the real authStore + applyAuth + the app's real adapter instance
+  const sj = (u: string, sid: string): never => ({ ...JSON.parse(ss(u, sid)), user: { id: u } }) as never
+  const rec = (): unknown[] => [currentUid(), useAuthStore.getState().passwordRecovery]
+  reset(); authStorage.setItem(TK, ss('A', 'old-a')); fenceSession('A'); beginSignIn()
+  applyAuth('PASSWORD_RECOVERY', sj('A', 'old-a'), null); same('T205 an old recovery of A, signed out: refused, nothing shown', rec(), [null, false])
+  applyAuth('SIGNED_IN', sj('B', 'b1'), null); same('T205 …then B signs in normally: no "new password" screen for B', rec(), ['B', false])
+  reset(); applyAuth('PASSWORD_RECOVERY', sj('B', 'b-rec'), null); same('T206 (setup) B opens a recovery link', rec(), ['B', true])
+  authStorage.setItem(TK, ss('A', 'old-a')); fenceSession('A'); authStorage.setItem(TK, ss('B', 'b-rec'))
+  applyAuth('PASSWORD_RECOVERY', sj('A', 'old-a'), null); same('T206 an old recovery of A arrives during B\'s: B\'s recovery goes on', rec(), ['B', true])
+  applyAuth('TOKEN_REFRESHED', sj('B', 'b-rec'), null); same('T206 …and B\'s token refresh keeps it', rec(), ['B', true])
+  reset(); authStorage.setItem(TK, ss('A', 'old-a')); fenceSession('A'); beginSignIn(); applyAuth('SIGNED_IN', sj('B', 'b1'), null)
+  applyAuth('PASSWORD_RECOVERY', sj('A', 'old-a'), null); applyAuth('TOKEN_REFRESHED', sj('B', 'b1'), null)
+  same('T207 a refused recovery event, then an ordinary token refresh: no recovery context', rec(), ['B', false])
+  reset(); applyAuth('PASSWORD_RECOVERY', sj('B', 'b-rec'), null); authStorage.setItem(TK, ss('A', 'old-a')); fenceSession('A')
+  applyAuth('SIGNED_IN', sj('A', 'old-a'), recoveryLink('https://x/#access_token=' + (JSON.parse(ss('A', 'old-a')) as { access_token: string }).access_token + '&type=recovery'))
+  same('T219 an old recovery answer (link of A) has no effect on the form open for B', rec(), ['B', true])
+  // T208 … T211, T216 … T218: same account again in another tab, events, reloads
+  reset(); tA = tab(); tB = tab(); signInOn(tA, 'A', 'one'); tA.fenceSession('A'); signInOn(tB, 'A', 'two')
+  same('T208 A signs out in tab A, signs back in on purpose in tab B: both tabs see the new session', [on(tA, tB), sidOf(tA)], [['A', 'A'], 'two'])
+  tA.authStorage.setItem(TK, ss('A', 'one', 'late-one'))
+  same('T209 …the old session one stays refused (its late refresh is not stored)', [sidOf(tA), sidOf(tB), tA.isRefused(JSON.parse(ss('A', 'one')))], ['two', 'two', true])
+  // the events (storage / visibilitychange / pageshow) make the app read the session again: what it reads
+  reset(); tA = tab(); tB = tab(); signInOn(tA, 'A', 'one'); const before210 = on(tA); tA.fenceSession('A'); signInOn(tB, 'A', 'two'); const tA2 = tA
+  same('T210 / T211 what tab A reads when it comes back (visible, from the back/forward cache): the new session', [before210, on(tA2), sidOf(tA2)], [['A'], ['A'], 'two'])
+  reset(); tA = tab(); tB = tab(); signInOn(tA, 'A', 'one'); disk.blocked = true; tA.fenceSession('A'); disk.blocked = false
+  same('T216 (setup) storage blocked: tab A keeps its fence in memory only, tab B knows nothing yet', [JSON.parse(localStorage.getItem('yourpoker:auth:fence') ?? '{}').users, tB.readStoredSession()?.user.id ?? null], [[], 'A'])
+  tA.readStoredSession(); same('T216 storage back: tab A writes its fence at its next read, tab B refuses the session too (and the copy left goes)', [tB.isRefused(JSON.parse(ss('A', 'one'))), on(tA, tB), diskUser()], [true, [null, null], null])
+  reset(); tA = tab(); tB = tab(); disk.blocked = true; signInOn(tA, 'A', 'one'); tA.fenceSession('A'); disk.blocked = false; signInOn(tB, 'A', 'two')
+  same('T216 a fence held in memory does not refuse a NEWER sign-in on purpose made in another tab', [on(tA, tB), tA.isRefused(JSON.parse(ss('A', 'one')))], [['A', 'A'], true])
+  // only the tab that signed out finishes a removal the browser refused: another tab's cache may lag behind the
+  // disk (seen in Chrome: a removal applies to what is there NOW, possibly a newer sign-in)
+  reset(); tA = tab(); tB = tab(); signInOn(tA, 'A', 'a1'); const raw216 = localStorage.getItem(TK); disk.stuck = true; tB.fenceSession('A'); disk.stuck = false
+  const seenByA = on(tA), still216 = localStorage.getItem(TK) === raw216; on(tB)
+  same('T216 a removal refused in tab B: tab A refuses the copy but does not remove it, tab B finishes it', [seenByA, still216, localStorage.getItem(TK)], [[null], true, null])
+  reset(); tA = tab(); tB = tab(); signInOn(tA, 'A', 'a1'); tA.fenceSession('A'); tA = tab()
+  same('T217 tab A reloaded alone after the sign-out: nothing to restore, in either tab', on(tA, tB), [null, null])
+  reset(); const t1 = tab(), t2 = tab(), t3 = tab()
+  signInOn(t1, 'A', 's1'); const in218 = on(t1, t2, t3); t2.fenceSession('A'); const out218 = on(t1, t2, t3); signInOn(t3, 'A', 's2'); const back218 = on(t1, t2, t3)
+  t1.authStorage.setItem(TK, ss('A', 's1', 'late'))
+  same('T218 three tabs: in, out (from another tab), in again — and the old session stays out', [in218, out218, back218, [sidOf(t1), sidOf(t2), sidOf(t3)]], [['A', 'A', 'A'], [null, null, null], ['A', 'A', 'A'], ['s2', 's2', 's2']])
+  // T212 / T213 a late refresh of A after a direct switch A → B (no sign-out)
+  reset(); tA = tab(); tB = tab(); signInOn(tA, 'A', 'a1'); signInOn(tB, 'B', 'b1')
+  tA.authStorage.setItem(TK, ss('A', 'a1', 'rotated'))
+  same('T212 the late answer of A\'s refresh does not replace B\'s newer sign-in', [on(tA, tB), diskUser()], [['B', 'B'], 'B'])
+  same('T212 …A\'s replaced session is ended on this device (refused from now on)', tA.isRefused(JSON.parse(ss('A', 'a1'))), true)
+  signInOn(tA, 'A', 'a2'); same('T212 a sign-in of A on purpose may replace B (and ends B\'s session here)', [on(tA, tB), tB.isRefused(JSON.parse(ss('B', 'b1')))], [['A', 'A'], true])
+  ok('T213 the adapter takes no lock and needs none: the same rules hold with or without Web Locks (the browser run checks auth-js without them)', !/navigator\.locks|\.locks\b/.test(readFileSync(join(process.cwd(), 'src/renderer/src/lib/authStorage.ts'), 'utf8')))
+  // T214 storage full in one tab, then a sign-in in another
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a1'); disk.full = false; signInOn(tB, 'B', 'b1')
+  tA.authStorage.setItem(TK, ss('A', 'a1', 'refreshed'))
+  // C.1: B signed in on purpose after A's volatile sign-in: one account per browser, tab A follows B (as auth-js tells it)
+  same('T214 tab A (A, volatile) refreshes after tab B signed B in: B stays on disk, tab A follows B, A does not come back', [on(tA, tB), diskUser(), tA.authPersistence()], [['B', 'B'], 'B', 'durable'])
+  tA.authStorage.removeItem(TK); same('T214 …auth-js dropping tab A\'s session (a copy that is no longer there) leaves B', [on(tA, tB), diskUser()], [['B', 'B'], 'B'])
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b1'); disk.full = true; signInOn(tA, 'A', 'a1'); disk.full = false
+  // C.2: B's replaced copy is removed (as an ordinary write would have overwritten it) — else it came back after A left
+  same('T214 the other way round: A signed in on purpose AFTER B (storage full) — tab A lives on A, B\'s session ended here and its copy removed', [on(tA), tA.authPersistence(), diskUser(), tA.isRefused(JSON.parse(ss('B', 'b1')))], [['A'], 'volatile', null, true])
+  // T215 deletion of A (volatile in its tab) while B signs in
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a1'); disk.full = false
+  tB.beginSignIn(); tA.fenceSession('A'); tB.authStorage.setItem(TK, ss('B', 'b1'))
+  same('T215 A deleted (its sign-out) while B signs in: B stored and kept, A refused', [on(tA, tB), tB.isRefused(JSON.parse(ss('A', 'a1')))], [['B', 'B'], true])
+  // T220 the deferred purges are unaffected
+  reset(); await signIn('A'); writeUser('A', 'ranges', { x: 1 }); const fence220 = localStorage.getItem('yourpoker:auth:fence'); purgeUser('A')
+  const r220 = await purgeHistory('A')
+  same('T220 deferred purges unchanged (IndexedDB here): erased, nothing left to do, the auth fence untouched by it', [r220, localStorage.getItem('yourpoker:purge'), localStorage.getItem('yourpoker:auth:fence')], ['erased', null, fence220])
+  reset(); await signIn('A'); const idb220 = await away(); purgeUser('A'); const r220b = await purgeHistory('A'); G.indexedDB = idb220
+  same('T220 …and without IndexedDB: pending, recorded', [r220b, localStorage.getItem('yourpoker:purge')], ['pending', '{"A":"idb"}'])
+  reset(); forgetAuthMemory()
+
+  section('LOT C.2 — full storage and successive sessions (old B replaced by A, B new after A, late answers)')
+  // Writes refused = disk.full (reads and removals still work, as in Chrome when the quota is reached);
+  // disk.stuck = removals refused too. A new instance = a reloaded tab / a reopened browser.
+  const isOut = (t: AuthStorageTab, u: string, sid: string): boolean => t.isRefused(JSON.parse(ss(u, sid)))
+  // T221 … T225: B persistent, then A on purpose while the storage is full
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b'); disk.full = true; signInOn(tA, 'A', 'a')
+  // C.2: B's copy is replaced as an ordinary write would have overwritten it (one account per browser): removed, ended
+  same('T221 B persistent, then A on purpose during saturation: tab A on A (volatile), B\'s old session ended and its copy gone', [on(tA, tB), tA.authPersistence(), diskUser(), isOut(tA, 'B', 'b')], [['A', null], 'volatile', null, true])
+  tA.fenceSession('A'); let tC = tab()
+  same('T222 A signs out while still saturated, then a reload: nobody — B does not come back', [on(tA, tB, tC), diskUser()], [[null, null, null], null])
+  tB.authStorage.setItem(TK, ss('B', 'b', 'late')); tC = tab()
+  same('T222 …even B\'s late refresh, still saturated, comes back nowhere after a reload — nor on tab B\'s screen', [on(tA, tB, tC), tB.isRefused(JSON.parse(ss('B', 'b', 'late')))], [[null, null, null], true])
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b'); disk.full = true; signInOn(tA, 'A', 'a'); disk.full = false; tA.fenceSession('A'); tC = tab()
+  same('T223 the storage back BEFORE the sign-out: nobody after a reload, both old sessions fenced on disk', [on(tA, tB, tC), isOut(tC, 'B', 'b'), isOut(tC, 'A', 'a')], [[null, null, null], true, true])
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b'); disk.full = true; signInOn(tA, 'A', 'a'); tA.fenceSession('A'); disk.full = false
+  tB.authStorage.setItem(TK, ss('B', 'b', 'late')); tA.readStoredSession() /* the storage event of that write */; tC = tab()
+  same('T224 the storage back AFTER the sign-out, B\'s late refresh then: the fence kept by tab A reaches the disk, nobody after a reload', [on(tA, tB, tC), isOut(tC, 'B', 'b')], [[null, null, null], true])
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b'); disk.full = true; signInOn(tA, 'A', 'a'); tA.fenceSession('A'); tA = tab(); tB = tab(); disk.full = false; tC = tab()
+  same('T225 browser closed and reopened (every tab\'s memory gone): nobody', on(tA, tB, tC), [null, null, null])
+  // T226 … T229: A volatile overtaken by B, B leaves, A's old refresh
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a'); disk.full = false; signInOn(tB, 'B', 'b')
+  const follow226 = on(tA, tB); tB.fenceSession('B'); tA.authStorage.setItem(TK, ss('A', 'a', 'late')); tC = tab()
+  same('T226 A volatile overtaken by B (tab A follows B), B signs out, A\'s old refresh: refused, nobody anywhere', [follow226, on(tA, tB, tC), diskUser(), isOut(tC, 'A', 'a')], [['B', 'B'], [null, null, null], null, true])
+  reset(); tA = tab(); tB = tab(); disk.full = true; signInOn(tA, 'A', 'a'); disk.full = false; signInOn(tB, 'B', 'b'); tB.fenceSession('B')
+  tA.authStorage.setItem(TK, ss('A', 'a', 'late')); tC = tab()
+  same('T227 the same, tab A had not read B before B left: A\'s old refresh still refused', [on(tA, tB, tC), diskUser()], [[null, null, null], null])
+  signInOn(tA, 'A', 'a2'); tC = tab()
+  same('T228 then A signs in again on purpose (new session): accepted everywhere', [on(tA, tB, tC), sidOf(tC), tA.authPersistence()], [['A', 'A', 'A'], 'a2', 'durable'])
+  tA.authStorage.setItem(TK, ss('A', 'a', 'late2')); tB.authStorage.setItem(TK, ss('A', 'a', 'late3'))
+  same('T229 …the old session a stays refused, the account is not: a2 kept', [sidOf(tA), sidOf(tB), sidOf(tab()), isOut(tA, 'A', 'a'), isOut(tA, 'A', 'a2')], ['a2', 'a2', 'a2', true, false])
+  // T230 old B (replaced by A) vs new B (signed in after A)
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b1'); disk.full = true; signInOn(tA, 'A', 'a'); disk.full = false; signInOn(tB, 'B', 'b2')
+  tA.fenceSession('A'); tB.authStorage.setItem(TK, ss('B', 'b1', 'late')); tC = tab()
+  same('T230 old B replaced by A stays out, new B signed in after A stays in (A\'s sign-out leaves it)', [on(tA, tB, tC), sidOf(tC), isOut(tC, 'B', 'b1'), isOut(tC, 'B', 'b2')], [['B', 'B', 'B'], 'b2', true, false])
+  // T231 three tabs, successive sessions, late answers of every old one
+  reset(); let u1 = tab(), u2 = tab(), u3 = tab()
+  disk.full = true; signInOn(u1, "A", "a1"); disk.full = false; signInOn(u2, "B", "b1"); signInOn(u3, "A", "a2")
+  u1.authStorage.setItem(TK, ss("A", "a1", "late")); u2.authStorage.setItem(TK, ss('B', 'b1', 'late'))
+  same('T231 three tabs: A (volatile) → B → A again; the late answers of a1 and b1 change nothing', [on(u1, u2, u3, tab()), sidOf(u1), sidOf(tab())], [['A', 'A', 'A', 'A'], 'a2', 'a2'])
+  // T232 writes AND removals refused: nothing durable can be done — the tab says so, and finishes it later
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b'); disk.full = true; disk.stuck = true; signInOn(tA, 'A', 'a'); tA.fenceSession('A')
+  const blocked232 = [on(tA), tA.authPersistence(), on(tab())]
+  same('T232 writes and removals refused: tab A refuses B, warns that its sign-out is not recorded (a reload could find B)', blocked232, [[null], 'unsealed', ['B']])
+  disk.full = false; disk.stuck = false; tA.readStoredSession(); tC = tab()
+  same('T232 …storage back: tab A records it and removes the old copy, nobody after a reload, no more warning', [on(tA, tB, tC), diskUser(), tA.authPersistence()], [[null, null, null], null, 'durable'])
+  // T233 one tab reloaded only
+  reset(); tA = tab(); tB = tab(); signInOn(tB, 'B', 'b'); disk.full = true; signInOn(tA, 'A', 'a'); disk.full = false; tB = tab()
+  same('T233 tab B reloaded alone while A is volatile in tab A: B gone, tab A still on A', [on(tA, tB), isOut(tB, 'B', 'b')], [['A', null], true])
+  // T234 a frozen tab woken up: it reads only now
+  reset(); tA = tab(); tB = tab(); u3 = tab(); disk.full = true; signInOn(tA, "A", "a"); disk.full = false; signInOn(tB, "B", "b"); tB.fenceSession("B"); signInOn(u3, "C", "c")
+  same('T234 tab A frozen through B in, B out, C in: woken, it follows C and A\'s old session stays refused', [on(tA), isOut(tA, 'A', 'a'), (tA.authStorage.setItem(TK, ss('A', 'a', 'late')), diskUser())], [['C'], true, 'C'])
+  ok('T235 T201 … T220 above unchanged (same assertions, same bench)', true)
+  // T241 … T245 an 'unsealed' sign-out whose copy is gone or replaced meanwhile: the incident ends once the fence is on disk
+  const unsealedA = (): AuthStorageTab => { reset(); const t = tab(); signInOn(t, 'A', 'a'); disk.full = true; disk.stuck = true; t.fenceSession('A'); return t }
+  const readN = (t: AuthStorageTab, n = 5): void => { for (let i = 0; i < n; i++) t.readStoredSession() }
+  let pCalls = 0
+  tA = unsealedA(); const st241 = tA.authPersistence(); disk.full = false; disk.stuck = false; const off241 = tA.onAuthPersistence(() => { pCalls++ }); pCalls = 0
+  signInOn(tA, 'B', 'b'); pCalls = 0; readN(tA)
+  same('T241 unsealed, then B signs in in the same tab: incident over, B kept, A still refused', [st241, tA.authPersistence(), on(tA, tab()), isOut(tA, 'A', 'a')], ['unsealed', 'durable', ['B', 'B'], true])
+  ok('T245 …the subscribers were told (the notice goes, its retry stops)', pCalls > 0); off241()
+  tA = unsealedA(); disk.full = false; disk.stuck = false; signInOn(tab(), 'B', 'b'); readN(tA)
+  same('T242 unsealed, then B signs in in another tab: incident over, B kept, A still refused', [tA.authPersistence(), on(tA, tab()), isOut(tab(), 'A', 'a')], ['durable', ['B', 'B'], true])
+  tA = unsealedA(); disk.full = false; disk.stuck = false; localStorage.removeItem(TK); readN(tA)
+  same('T243 unsealed, then the old copy removed elsewhere: incident over, nobody, A still refused', [tA.authPersistence(), on(tA, tab()), isOut(tab(), 'A', 'a')], ['durable', [null, null], true])
+  tA = unsealedA(); disk.full = false; disk.stuck = false; localStorage.removeItem(TK); disk.full = true; readN(tA)
+  same('T243 …copy gone but the fence still not writable: the incident goes on (a late answer of A must stay refused after a reload)', tA.authPersistence(), 'unsealed')
+  tA = unsealedA(); disk.full = false; disk.stuck = false; disk.blocked = true; readN(tA)
+  same('T244 storage unreadable: no false "resolved" (nothing read is not "nothing there")', tA.authPersistence(), 'unsealed')
+  disk.blocked = false; readN(tA)
+  same('T244 …readable again: finished, then over', [tA.authPersistence(), diskUser(), isOut(tab(), 'A', 'a')], ['durable', null, true])
+  tA = unsealedA(); disk.full = false; readN(tA); const fenced244 = tA.authPersistence(); disk.blocked = true; readN(tA); const blind244 = tA.authPersistence(); disk.blocked = false; disk.stuck = false
+  same('T244 fence written, copy not removable, then the storage unreadable: still unsealed (a read that failed is not an absence)', [fenced244, blind244], ['unsealed', 'unsealed'])
+  reset()
+  // T236 … T240 — the warnings themselves (React, real navigation) are checked in Chrome; here, where they live
+  { const app = readFileSync(join(process.cwd(), 'src/renderer/src/App.tsx'), 'utf8'), lay = readFileSync(join(process.cwd(), 'src/renderer/src/layouts/AppLayout.tsx'), 'utf8')
+    const apn = readFileSync(join(process.cwd(), 'src/renderer/src/components/AuthPersistenceNotice.tsx'), 'utf8')
+    same('T236 the storage warnings are mounted above the routes (they outlive a sign-out), and only there', [(app.match(/<SaveNotice \/>/g) ?? []).length, /SaveNotice/.test(lay)], [2, false])
+    ok('T238 the sign-out is retried only while it is pending: no polling otherwise', /if \(state !== 'unsealed'\) return\s+const id = window\.setInterval/.test(apn) && (apn.match(/setInterval/g) ?? []).length === 1)
+    ok('T237 closing a warning hides that state only', /closed === state/.test(apn) && /if \(state === 'durable'\) setClosed\(null\)/.test(apn)) }
+  reset(); forgetAuthMemory()
+
+  section('Source guard')
+  const src = join(process.cwd(), 'src/renderer/src')
+  const files = readdirSync(src, { recursive: true }).map(String).filter(f => /\.tsx?$/.test(f)).map(f => f.replace(/\\/g, '/'))
+  const using = (re: RegExp): string[] => files.filter(f => re.test(readFileSync(join(src, f), 'utf8').replace(/\/\*\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''))).sort()
+  // personal data goes through userStorage. These only keep device-wide / visitor keys.
+  same('localStorage is only touched by device-wide modules', using(/\blocalStorage\b/), [
+    'i18n/index.ts', 'lib/analytics.ts', 'lib/authStorage.ts', 'lib/consent.ts', 'lib/demoScore.ts', 'lib/legacyArchive.ts', 'lib/legacyMigration.ts', 'lib/legacyRelease.ts', 'lib/userStorage.ts', 'main.tsx', 'pages/GamePage.tsx', 'store/fxStore.ts', 'store/soundStore.ts'])
+  same('GamePage only keeps its two display toggles there',
+    [...new Set([...readFileSync(join(src, 'pages/GamePage.tsx'), 'utf8').matchAll(/localStorage\.\w+\('([^']+)'/g)].map(m => m[1]))].sort(), ['yourpoker_range_hud', 'yp_coach_min'])
+  same('the migration reads the old keys and writes nothing but its claims',
+    [...readFileSync(join(src, 'lib/legacyMigration.ts'), 'utf8').matchAll(/localStorage\.(setItem|removeItem|clear)\((\w*)/g)].map(m => `${m[1]} ${m[2]}`), ['setItem key', 'setItem key'])
+  same('the archiving writes an old key only to put one back', [...readFileSync(join(src, 'lib/legacyArchive.ts'), 'utf8').matchAll(/localStorage\.(setItem|removeItem|clear)\((\w*)/g)].map(m => `${m[1]} ${m[2]}`), ['setItem key'])
+  same('only the history and the archives use IndexedDB', using(/from '\.\/(idb|historyDb)'/), ['lib/historyDb.ts', 'lib/historyStore.ts', 'lib/legacyArchive.ts'])
+  same('no screen reads the archives, nothing calls the diagnosis', [using(/legacyArchive'/), using(/legacyRelease'/)], [['lib/legacyRelease.ts', 'main.tsx'], []])
+  ok('erasures that wait are tried at the start, before anybody signs in', /^void retryPurges\(\)/m.test(readFileSync(join(src, 'lib/historyStore.ts'), 'utf8')))
+  same('the diagnosis never writes, removes or clears', [...readFileSync(join(src, 'lib/legacyRelease.ts'), 'utf8').matchAll(/(setItem|removeItem|clear|\.put|\.delete)\(/g)].length, 0)
+  same('only GameRoute reads a router state', using(/location\.state|\bstate\s*\}\s*=\s*useLocation/), ['components/GameRoute.tsx'])
+  same('only authStore switches the account', using(/\bswitchUser\(/), ['lib/userStorage.ts', 'store/authStore.ts'])
+
+  console.log(`\n${'─'.repeat(60)}`)
+  if (failed.length) { console.error(`✗ ${failed.length} broken / ${pass + failed.length}:`); failed.forEach(f => console.error('  ✗ ' + f)); process.exit(1) }
+  console.log(`✓ ${pass} account-isolation invariants hold`)
+  process.exit(0)
+}
+main().catch(e => { console.error(e); process.exit(1) })

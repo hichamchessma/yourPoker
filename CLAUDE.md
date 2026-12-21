@@ -20,7 +20,10 @@ npm run build:web      # vite build — vérifie que ça bundle (à lancer à pa
 - **`npm run i18n:lint`** — parité stricte FR/EN/ES. ⚠️ **Ce n'est plus optionnel** : les locales sont
   chargées à la demande et il n'y a plus de fallback croisé (cf. i18n ci-dessous), donc une clé
   manquante dans UNE langue s'affiche brute à l'écran. Le linter EST la garantie.
-- **`npm run bench`** — le fuzzer d'invariants (1 000 mains, ~45 s) + les deux bancs de non-régression.
+- **`npm run bench`** — le banc coach, le banc moteur, le banc stockage/isolation et le fuzzer d'invariants (1 000 mains, ~45 s).
+
+⚠️ **Build Electron** : `npm run build` (electron-vite) échoue aujourd'hui (`Dynamic require of "child_process" is not supported`,
+`scripts/buildStamp.cjs`) — problème antérieur, non réparé. Le web (`build:web`) est la cible validée.
 
 ---
 
@@ -33,6 +36,7 @@ règle exprès, mets le banc à jour dans le même commit (ne le contourne jamai
 |------|---------|--------|----------|
 | **Coach** (358) | `tools/coach-bench.ts` | sizings par texture, décisions, ranges préflop, jams, lecture des tailles, exploit, **cohérence bots ⇄ estimateur**, vs-4bet / 5-bet tapis, **parité contexte live ⇄ replay**, initiative, boards dangereux, équité vs ranges réelles, niveaux de bots, 4-bet par niveau, dynamique live, profils masqués, simulation, sizing exact (squeeze / all-in), pastilles, protection multiway, récréatifs probables, arrondi équité/cote, mise river retardée, top paire multiway (c-bet / value river), **mode 🔥 PRO EXPLOIT** (profiler + déviations + accumulation iso/resteal/SPR/c-bet/turn/3-barrel/over-fold + parité), **Live Range HUD** (notation concise ≤ 6 familles, bloc broadway compressé `AK(o)Q(2o)J(3o)T(4o)`, connecteurs / gappers suited en diagonale, familles postflop sur le board, ATC ≥ 95 %, 3 lignes max, iso-raise vs limpers par position, open/iso : suited connectors devant les offsuit moyens), **opens par position** (charts UTG ≈ 12 % … BTN ≈ 44 %, pas de A2s / A8s UTG) | `npm run bench:coach` |
 | **Moteur** (118) | `tools/engine-bench.ts` | évaluateur de mains, side-pots, distribution des gains, résolution des mises + **règle de réouverture**, équité exacte du runout all-in (`allInEquity` / `eval7`), **bots préflop : AK/QQ+ jamais foldés vs 3-bet/4-bet tapis (≤ 120 BB) + call-off à la cote du pot** | `npm run bench:engine` |
+| **Stockage & isolation** (671) | `tools/storage-bench.ts` (+ `tools/fakes/` : localStorage, Supabase avec RLS, IndexedDB via `fake-indexeddb`) | deux comptes sur un navigateur : rien de A chez B (local, cloud, réponses tardives, suppression de compte), quotas, migration des anciennes clés (quarantaine B.1), stockage plein ou bloqué, versions d'une session, IndexedDB (transactions, purge, onglets, version), archives vérifiées + réparation, diagnostic de libération, purges différées (clés ET IndexedDB), session d'auth (déconnexion hors ligne, refresh tardif, autre compte dans un autre onglet, stockage plein) + **plusieurs onglets = plusieurs instances indépendantes de l'adaptateur** (`createAuthStorage`) sur un même stockage, gardes de source | `npm run bench:storage` |
 | **Fuzzer d'invariants** (1 000 mains, ~45 s, DANS `check`) | `tools/coach-invariants.ts` | 1 000 mains jouées (500 Barrel Mastery + 500 Marrakech, héros qui suit le coach ou dévie) + bancs dédiés ; 7 règles vérifiées à chaque décision : passage multiway → HU, doublette basse, outs exacts (recomptés indépendamment) + STATION, board couleur sans bloqueur, JJ/TT sous une overcard sur flop sec, panneaux synchronisés (encadré turn ⇄ action, aucun texte copié d'une street à l'autre, Decision Map), mix 30/30/20/20 Barrel Mastery. Rapport règle par règle, code 1 si anomalie (`HANDS=…`, `SEED=…`) | `npm run bench:fuzz` |
 | **PRO vs GTO** (hors `check`, ~2 min) | `tools/pro-bench.ts` | 100 MTT coach GTO vs 100 MTT coach 🔥 PRO EXPLOIT contre un pool STATION / NIT / REG / MANIAC : ITM, tables finales, stack au niveau 8, red line (`N=…`, `ITERS=…`, `STRICT=1` → code 1 si PRO < GTO) | `npm run bench:pro` |
 | **Divergence PRO/GTO** (hors `check`, ~20 s) | `tools/pro-divergence.ts` | mains cash 9-max, styles des bots CACHÉS (profiler en direct) : % de décisions préflop / postflop où PRO ≠ GTO, VPIP / PFR / AF (`HANDS=…`, `BREAKDOWN=1` par spot) | `npm run bench:diverge` |
@@ -158,17 +162,76 @@ traduit via `handCatLabel`).
 
 ---
 
-## ☁️ Persistance — local d'abord, cloud en miroir
+## ☁️ Persistance — l'appareil d'abord, le cloud en miroir
 
-`localStorage` reste la source de vérité (instantané, hors-ligne, déconnecté) ; Supabase est un **miroir**
-pour rendre le COMPTE portable (changer de téléphone sans perdre sa progression). Tables dans
-`supabase/schema.sql` (`subscriptions` en écriture serveur seule, `sessions` + `perf_scores` écrites par
-le client sous RLS `auth.uid() = user_id`). **Après toute modif du schéma : relancer le SQL dans Supabase**
-(il est idempotent). Tout appel cloud est fire-and-forget et no-op si Supabase n'est pas configuré ou si
-personne n'est connecté → l'app doit se comporter à l'identique hors-ligne.
+Chaque donnée personnelle appartient à UN compte : clés `yourpoker:user:<uid>:<nom>` (`lib/userStorage.ts`), propriétaire
+capturé au DÉBUT de chaque opération, espace ouvert par une vraie connexion (`meta`) et fermé par la suppression du compte.
+Les préférences d'appareil gardent leurs clés simples. **Ne touche jamais `localStorage` directement** pour une donnée
+personnelle : la garde de source du banc stockage liste les seuls modules autorisés.
 
-Les replays sont plafonnés dans le cloud (20 mains/session, 30 sessions/joueur) : c'est le gros morceau
-et le moins coûteux à perdre. Les scores de perf, minuscules, sont synchronisés intégralement.
+| Où | Quoi | Règle |
+|----|------|-------|
+| **IndexedDB** (`lib/idb.ts`, `lib/historyDb.ts`) | historiques de sessions ENTIERS (toutes les mains, aucune éviction), marques de suppression, archives des anciennes clés | source de vérité de l'historique quand le navigateur l'offre ; transactions attendues jusqu'à `complete` ; une écriture exige la ligne `accounts` du compte (supprimée avec lui) ; schéma **additif uniquement** |
+| **localStorage** | préférences, petits compteurs, partie en cours (sauvegarde synchrone), scores de perf ; pour l'historique : **repli** si IndexedDB manque/refuse, et `history_pending` le temps qu'une sauvegarde atteigne IndexedDB | repris dans IndexedDB à la première occasion, jamais vidé par l'app |
+| **mémoire de l'onglet** (`heldFor`) | ce qu'aucun stockage n'a accepté | visible jusqu'à la fermeture de l'onglet ; le joueur est prévenu (`SaveNotice`, un incident par élément) |
+| **Supabase** | miroir du COMPTE : 20 dernières mains/session, 30 sessions/format ; scores intégralement | fire-and-forget, no-op hors connexion ; RLS = dernier garde-fou |
+
+**Priorité entre versions** (`lib/sessionVersions.ts`) : la version la plus complète l'emporte toujours — une copie plus courte (le
+cloud) ne remplace jamais une session entière ; deux versions contradictoires sont gardées côte à côte, jamais fusionnées. Une
+session supprimée reste supprimée partout (marques). L'affichage montre les 40 dernières sessions par format ; les plus anciennes
+restent en IndexedDB (pagination : mission à venir).
+
+**Anciennes clés sans propriétaire** (`yourpoker_history_cash`…, d'avant les comptes) : `lib/legacyMigration.ts` ne rend à un compte
+que ce que SA propre ligne cloud prouve (20 dernières mains) ; le reste est en **quarantaine** (n'appartient à personne, jamais
+affiché, jamais envoyé). `lib/legacyArchive.ts` en garde une copie vérifiée dans IndexedDB (liste fermée de clés, jamais de jeton ni
+de cache PRO ; copie → relecture → empreinte → `verified` ; réparée depuis la source si elle disparaît ; revue à 180 j, AUCUNE
+suppression automatique). `lib/legacyRelease.ts` = diagnostic de libération, **lecture seule** : aucune ancienne clé n'est jamais
+supprimée par l'app à ce jour.
+
+**Suppression de compte** : clés du compte effacées, puis IndexedDB (`purgeHistory`). Ce qui n'a pas pu être confirmé est noté dans
+`yourpoker:purge` = `{ uid: 'all' | 'idb' }` (+ mémoire de l'onglet) : `'all'` = des clés ont résisté (le compte reste fermé, même après
+redémarrage), `'idb'` = seules les lignes IndexedDB restent ; reprise au démarrage, à chaque déconnexion, et par tout onglet qui a
+IndexedDB. Une vraie reconnexion du compte ramène `'all'` à `'idb'` (ses nouvelles données ne sont jamais effacées). L'absence
+d'IndexedDB n'est PAS une preuve d'absence : `erased` exige clés ET lignes confirmées, sinon `pending` (noté) ou `unrecorded` (rien n'a
+pu être noté) — l'UI le dit (`legal.del.err.localPending` / `localLeft`).
+
+**Session d'auth** (`lib/authStorage.ts` = le `storage` d'auth-js, clé par défaut `sb-<ref>-auth-token` ; une instance par onglet via
+`createAuthStorage`, mémoire propre, stockage partagé) : se déconnecter est LOCAL
+et immédiat (`leaveAccount` / `signOutHere`) — la session stockée est retirée et « clôturée » dans `yourpoker:auth:fence` (`session_id`
+du JWT, à défaut une empreinte du refresh token ; aucun jeton) + le compte est bloqué jusqu'à une connexion volontaire (`beginSignIn`,
+appelé par AuthPage et les retours OAuth / récupération dans `main.tsx`). Un refresh tardif d'une session clôturée n'est jamais
+réécrit ni affiché (`isRefused`, garde dans `authStore.setSession`). La révocation serveur (`revokeRemotely`, `/logout?scope=local`)
+est tentée UNE fois avec le jeton en main, jamais gardée pour plus tard. Une session d'un AUTRE compte (autre onglet) n'est jamais
+touchée : l'onglet la suit. `watchOtherTabs` (événement storage, visibilitychange, pageshow bfcache) réaligne un onglet sur la session
+stockée ; un simple refresh du même compte ne change rien (pas de remontage de table). localStorage plein : la copie périmée DU MÊME
+compte est retirée, sinon la session vit dans l'onglet seulement et `SaveNotice` le dit (`save.authVolatile`). Electron : session en mémoire.
+Règles multi-onglets (C.1) : la copie en mémoire de l'onglet et la copie sur disque sont jugées SÉPARÉMENT — on ne retire jamais la
+session d'un autre compte ni une copie qu'un autre onglet a écrite depuis (`removeItem` ne retire que la copie de cet onglet) ; une
+réponse tardive (refresh) ne remplace jamais la session d'un AUTRE compte — auth-js ne prend son verrou que pour le refresh, pas pour
+`signInWithPassword`, et aucun sans Web Locks ; seule une connexion volontaire (`beginSignIn`) remplace un autre compte, et la session
+remplacée est alors clôturée sur l'appareil. Un compte par navigateur : une connexion de B dans un autre onglet l'emporte sur la copie
+volatile de A. La clôture que le stockage a refusée reste en mémoire de l'onglet (datée, horloge sub-milliseconde) et s'écrit dès que
+possible ; une connexion volontaire postérieure, dans n'importe quel onglet, rouvre le compte (`since`). Seul l'onglet qui s'est
+déconnecté achève un retrait refusé (le cache localStorage d'un autre onglet peut être en retard : un retrait s'applique à ce qui est
+là MAINTENANT). Règles C.2 (stockage plein) : une connexion volontaire qui remplace une session retire aussi sa copie stockée quand le stockage est
+plein (ce qu'une écriture normale aurait écrasé) ; une copie gardée en mémoire d'onglet est dépassée par TOUTE connexion volontaire
+plus récente, dans n'importe quel onglet (`last` dans la clôture) : l'onglet la suit et cette ancienne session est clôturée (pas le
+compte) ; un refresh tardif d'une session dont un autre onglet a retiré la copie n'est ni stocké ni affiché (`declined`) ; une
+déconnexion que le stockage n'a pu ni écrire ni retirer est annoncée (`authPersistence() === 'unsealed'`, `save.authUnsealed`), jamais
+promise ; les avis de stockage (`SaveNotice` : connexion/déconnexion via `AuthPersistenceNotice` + sauvegarde de partie) sont montés
+UNE fois dans `App.tsx`, au-dessus des routes (ils survivent à la déconnexion), et une déconnexion en attente est retentée toutes les 3 s
+tant qu'elle l'est (aucun polling sinon). Récupération de mot de passe : le contexte voyage AVEC sa session (`setSession(session, { recovery })`), jamais un
+drapeau libre — une session refusée ne laisse rien derrière elle.
+
+**Limites connues** : session impossible à écrire (stockage plein/bloqué) → elle ne survit pas au rechargement (prévenu) ; sans
+`session_id`, un refresh tardif arrivé APRÈS une nouvelle connexion volontaire peut passer ; écritures ET suppressions refusées pendant
+une connexion volontaire de A après B : la copie de B reste sur le disque, la clôture vit dans l'onglet de A (avertissement `unsealed`)
+et s'écrit dès que possible — si cet onglet est fermé avant, un rechargement peut retrouver B ; lecture/suppression localStorage entre
+onglets non atomique (fenêtre résiduelle) ; les deux stockages bloqués → ni clôture ni purge durables ; localStorage vidé par le
+navigateur après une suppression en attente → l'enregistrement est perdu (lignes IndexedDB orphelines) ; une révocation hors ligne qui
+n'atteint jamais le serveur laisse le refresh token valide côté serveur jusqu'à expiration ; navigateur sans IndexedDB → l'ancien comportement localStorage (≈ 5 Mo) ; IndexedDB peut être évincé par le
+navigateur (pas de stockage persistant demandé pour l'instant). Tables dans `supabase/schema.sql` ; **après toute modif du
+schéma : relancer le SQL dans Supabase** (idempotent).
 
 ## 📱 Web ⇄ Electron ⇄ mobile
 

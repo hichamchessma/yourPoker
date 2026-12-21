@@ -276,7 +276,19 @@
     "tierRegulier": "Reg",
     "tierAmateur": "Amateur"
   },
+  "save": {
+    "cloud": "This device could not save (storage full or blocked). Nothing is lost: it is saved online, in your account.",
+    "partial": "This device could not save (storage full or blocked). Online, only the last {{n}} hands of your session are saved; the others will be lost when this tab closes.",
+    "lost": "This device could not save (storage full or blocked), and sending it online failed. Your last session or score will be lost when this tab closes.",
+    "authVolatile": "This browser's storage is full: your sign-in can't be kept after the page is reloaded. You'll have to sign in again.",
+    "authUnsealed": "This browser's storage is blocked: your sign-out couldn't be recorded in it. Keep this tab open — it will be as soon as the storage allows; otherwise a reload could bring the old sign-in back.",
+    "close": "Close"
+  },
   "hist": {
+    "legacyRestored": "Sessions and scores recovered from before the update: {{n}}.",
+    "legacyKept": "This device holds older data that could not be linked to your account with certainty. It stays stored here, without being shown.",
+    "legacyRetry": "This device holds older data that has not been fully checked yet. It stays stored here; we will try again on your next visit.",
+    "legacyClose": "Close",
     "title": "History",
     "subtitle": "Your finished sessions — only the hands you played (highlights) are kept",
     "tabTournaments": "Tournaments",
@@ -285,6 +297,7 @@
     "emptyCash": "No cash session saved.",
     "hintTournament": "Finish a tournament (win or bust) to find it here.",
     "hintCash": "Finish a cash session to find it here.",
+    "unreadable": "Your history couldn't be read on this device. Nothing was deleted: reload the page.",
     "replay": "Replay",
     "moves": "{{count}} hands"
   },
@@ -2216,6 +2229,8 @@
       "cancel": "Cancel",
       "deleting": "Deleting…",
       "err": {
+        "localPending": "Your account is deleted. Some of the data on this device couldn't be erased right away: it will never be shown again, and will be erased automatically as soon as the browser allows.",
+        "localLeft": "Your account is deleted. This device couldn't erase your local history right away (browser storage unavailable): it will never be shown again, and will be erased as soon as the storage allows. You can also clear this site's data in your browser.",
         "unauthorized": "Your session has expired. Sign in again and retry.",
         "active_subscription": "Your PRO subscription is still active. Cancel it first from subscription management, then retry.",
         "stripe_cancel_failed": "We couldn't cancel your subscription on Stripe right now. Nothing was deleted: retry in a few minutes or contact support.",

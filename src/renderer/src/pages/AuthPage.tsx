@@ -5,8 +5,9 @@ import { motion } from 'framer-motion'
 import { Eye, EyeOff, Lock, KeyRound, ArrowLeft, User, MailCheck, RotateCw } from 'lucide-react'
 import SocialButton from '../components/auth/SocialButton'
 import WindowControls from '../components/layout/WindowControls'
-import { supabase } from '../lib/supabase'
+import { beginSignIn, supabase } from '../lib/supabase'
 import { isElectron } from '../lib/platform'
+import { changeRecoveredPassword } from '../lib/passwordRecovery'
 import { useAuthStore } from '../store/authStore'
 import type { Session } from '@supabase/supabase-js'
 import { demoSummary } from '../lib/demoScore'
@@ -100,7 +101,7 @@ export default function AuthPage(): JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const { setSession, passwordRecovery, setPasswordRecovery } = useAuthStore()
+  const { setSession, passwordRecovery } = useAuthStore()
   // /auth?mode=signup (every "start free" CTA, the demo report) opens straight on the sign-up form
   const [mode, setMode] = useState<AuthMode>(passwordRecovery ? 'reset' : params.get('mode') === 'signup' ? 'signup' : 'login')
   // the visitor just finished the 3-hand landing demo → greet them with THEIR score
@@ -189,11 +190,10 @@ export default function AuthPage(): JSX.Element {
     if (password !== confirmPassword) { setError(t('auth.errPwMatch')); return }
     setIsLoading(true)
     try {
-      const { error: updErr } = await supabase.auth.updateUser({ password })
-      if (updErr) throw updErr
-      // Done: drop the recovery session and send the user back to a clean login.
-      await supabase.auth.signOut()
-      setPasswordRecovery(false)
+      const r = await changeRecoveredPassword(password)
+      if ('error' in r) throw r.error
+      if (r.done === 'left') return                   // another account is on screen now: not ours to touch
+      // Done: the recovery session is dropped, back to a clean login.
       setPassword(''); setConfirmPassword('')
       setNotice(t('auth.noticeReset'))
       setMode('login')
@@ -215,6 +215,7 @@ export default function AuthPage(): JSX.Element {
     if (password !== confirmPassword) { setError(t('auth.errPwMatch')); return }
     setIsLoading(true)
     try {
+      beginSignIn()
       const { data, error: signErr } = await supabase.auth.signUp({
         email,
         password,
@@ -257,6 +258,7 @@ export default function AuthPage(): JSX.Element {
 
     setIsLoading(true)
     try {
+      beginSignIn()
       const { data, error: authError } = await supabase.auth.signInWithPassword({ email: identifier.trim(), password })
       if (authError) throw authError
       enterApp(data.session)
@@ -271,6 +273,7 @@ export default function AuthPage(): JSX.Element {
 
   const handleGoogleLogin = async () => {
     setError(null)
+    beginSignIn()
     console.warn('[google] signInWithOAuth start')
     if (isElectron) {
       // Desktop: open the system browser and catch the deep-link callback (yourpoker://).

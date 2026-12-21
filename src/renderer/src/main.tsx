@@ -4,15 +4,16 @@ import { BrowserRouter, HashRouter } from 'react-router-dom'
 import App from './App'
 import { i18nReady } from './i18n'
 import './assets/styles/globals.css'
-import { supabase } from './lib/supabase'
+import { beginSignIn, supabase } from './lib/supabase'
+import { watchOtherTabs } from './lib/leaveAccount'
 import { isWeb, isElectron } from './lib/platform'
 
 import { useAuthStore } from './store/authStore'
+import { applyAuth, recoveryLink } from './lib/passwordRecovery'
 import { refreshProFromServer } from './lib/entitlements'
 import { pullSessionsFromCloud } from './lib/historyStore'
 import { pullPerfsFromCloud } from './lib/perfStore'
 import { useUsage } from './store/usageStore'
-import { useEntitlements } from './lib/entitlements'
 import { initMonitoring } from './lib/monitoring'
 import { initAnalytics, track } from './lib/analytics'
 import CookieConsent from './components/CookieConsent'
@@ -40,26 +41,32 @@ function trackOAuthSignup(user: { created_at?: string; app_metadata?: { provider
 const Router = isElectron ? HashRouter : BrowserRouter
 
 
+// Read before anything rewrites the URL. A link that fails (expired, offline) must end on the sign-in
+// page, where its error is shown and a new one can be asked for; React isn't mounted yet.
+const link = isWeb ? recoveryLink(window.location.href) : null
+if (link) window.history.replaceState({}, document.title, '/auth' + window.location.search + window.location.hash)
+
 // Register the auth listener FIRST so no event is missed during the callback exchange.
 supabase.auth.onAuthStateChange((event, session) => {
   // A recovery link opens a temporary session AND fires PASSWORD_RECOVERY — flag it so
   // the app shows the "new password" screen instead of the lobby.
-  if (event === 'PASSWORD_RECOVERY') {
-    useAuthStore.getState().setPasswordRecovery(true)
-  }
-  useAuthStore.getState().setSession(session)
+  applyAuth(event, session, link)
   // Sync the real Pro status from the server whenever a session is present, and pull
   // back the account's progression (history + perf scores) so a fresh device / cleared
   // browser recovers everything instead of starting from zero.
   if (session) {
     refreshProFromServer()
-    void pullSessionsFromCloud()
-    void pullPerfsFromCloud()
+    // …then what this browser kept from before the accounts had their own space, if it can be proven theirs
+    void Promise.allSettled([pullSessionsFromCloud(), pullPerfsFromCloud()])
+      .then(() => import('./lib/legacyMigration')).then(m => m.startLegacyMigration()).catch(() => { /* next sign-in */ })
+      // …and a verified copy of it, shown to nobody (the old keys are only read)
+      .then(() => import('./lib/legacyArchive')).then(m => m.archiveLegacy()).catch(() => { /* next sign-in */ })
     void useUsage.getState().pullFromCloud()       // the free quota can't be reset by clearing the browser
-  } else if (event === 'SIGNED_OUT') {
-    useEntitlements.getState().setPro(false)
   }
 })
+
+// Other tabs signing in or out, a tab coming back from the background or the back/forward cache
+watchOtherTabs()
 
 // Safety: never get stuck on the loading spinner if no auth event ever arrives.
 setTimeout(() => useAuthStore.getState().setLoading(false), 2500)
@@ -72,7 +79,6 @@ setTimeout(() => useAuthStore.getState().setLoading(false), 2500)
 // regardless of timing. Handles PKCE (?code=) and implicit (#access_token=) returns.
 if (isWeb) {
   const href = window.location.href
-  if (href.includes('type=recovery')) useAuthStore.getState().setPasswordRecovery(true)
 
   const search = new URLSearchParams(window.location.search)
   const code = search.get('code')
@@ -85,18 +91,19 @@ if (isWeb) {
   const hasError = /[?#&]error(?:_description)?=/.test(href)
 
   if (!hasError && (code || (access_token && refresh_token))) {
+    beginSignIn()            // a link the visitor opened: a sign-in on purpose
     useAuthStore.getState().setLoading(true)
     ;(async () => {
       try {
         if (code) {
           const { data, error } = await supabase.auth.exchangeCodeForSession(code)
           if (error) throw error
-          if (data.session) useAuthStore.getState().setSession(data.session)
+          if (data.session) applyAuth(link ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', data.session, link)
           trackOAuthSignup(data.session?.user)
         } else if (access_token && refresh_token) {
           const { data, error } = await supabase.auth.setSession({ access_token, refresh_token })
           if (error) throw error
-          if (data.session) useAuthStore.getState().setSession(data.session)
+          if (data.session) applyAuth(link ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', data.session, link)
           trackOAuthSignup(data.session?.user)
         }
         // Strip callback params so a refresh doesn't re-trigger, and hand a clean hash
@@ -116,6 +123,7 @@ if (isWeb) {
 //                                or yourpoker://auth/callback#access_token=... (implicit)
 window.api?.onAuthDeepLink?.(async (deepLinkUrl: string) => {
   try {
+    beginSignIn()
     const normalized = deepLinkUrl.replace(/\\/g, '/')
     const hashIdx = normalized.indexOf('#')
     const queryIdx = normalized.indexOf('?')

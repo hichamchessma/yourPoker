@@ -3,26 +3,28 @@
 //
 // SOURCE OF TRUTH: the server-validated `subscriptions` row (written ONLY by the Stripe
 // webhook api/stripe-webhook.ts with the service role — or by the admin SQL grant in supabase/schema.sql).
-// localStorage only CACHES the last server answer (instant start, offline). There is no
+// localStorage only CACHES the ACCOUNT's last server answer (instant start, offline). There is no
 // client-side unlock any more: the beta "free Pro" button is gone. The free-vs-PRO rules
 // themselves live in lib/freemium.ts.
 // ─────────────────────────────────────────────────────────────────────────────
 import { create } from 'zustand'
 import { supabase } from './supabase'
 import { track } from './analytics'
+import { signedInAs } from './cloudOwner'
+import { currentEpoch, currentUid, isCurrent, onUserSwitch, readUser, writeUser } from './userStorage'
 
-// v2: the old beta key (set by the free-unlock button) is ignored on purpose
-const LS_PRO = 'yourpoker_pro_v2'
+// `at` = when the check was SENT: answers can come back out of order (two checks, two tabs),
+// and the most recently asked one wins.
+const KEY = 'pro'
+interface ProCache { isPro: boolean; at: number }
+const cachedPro = (): boolean => readUser<ProCache>(currentUid(), KEY)?.isPro === true
 
 interface EntitlementsState {
   isPro: boolean
-  setPro: (v: boolean) => void
 }
 
-export const useEntitlements = create<EntitlementsState>((set) => ({
-  isPro: localStorage.getItem(LS_PRO) === '1',
-  setPro: (v: boolean) => { localStorage.setItem(LS_PRO, v ? '1' : '0'); set({ isPro: v }) },
-}))
+export const useEntitlements = create<EntitlementsState>(() => ({ isPro: cachedPro() }))
+onUserSwitch(() => useEntitlements.setState({ isPro: cachedPro() }))
 
 export function useIsPro(): boolean {
   return useEntitlements((s) => s.isPro)
@@ -31,24 +33,32 @@ export function useIsPro(): boolean {
 // Read the REAL Pro status from the server (the subscriptions table). No row → FREE. A
 // network / config error keeps the cached answer (offline start). Renewals, cancellations
 // and expiries all come through here.
+let asked = 0, answered = 0
 export async function refreshProFromServer(): Promise<void> {
+  const uid = currentUid(), ep = currentEpoch(), n = ++asked, at = Date.now()
+  const settle = (isPro: boolean): void => {
+    if (!isCurrent(uid, ep) || n < answered) return      // another sign-in, or a fresher answer already applied
+    answered = n
+    const c = readUser<ProCache>(uid, KEY)
+    if (c && c.at > at && c.at <= Date.now()) isPro = c.isPro      // fresher, from another tab
+    else writeUser(uid, KEY, { isPro, at } satisfies ProCache)
+    useEntitlements.setState({ isPro })
+  }
   try {
-    const { data: auth } = await supabase.auth.getUser()
-    const user = auth?.user
-    if (!user) return
+    if (!await signedInAs(uid)) return
     const { data, error } = await supabase
       .from('subscriptions')
       .select('status,current_period_end')
-      .eq('user_id', user.id)
+      .eq('user_id', uid)
       .maybeSingle()
     if (error) return                                   // offline / not configured → keep the cached answer
-    if (data == null) { useEntitlements.getState().setPro(false); return }   // no subscription → free
+    if (data == null) { settle(false); return }   // no subscription → free
     // 'active' (no end = admin grant) · 'cancelled' = cancelled at period end → PRO until the
     // already-paid date, never without one · anything else ('expired', 'free'…) → free.
     const endsLater = !!data.current_period_end && new Date(data.current_period_end as string) > new Date()
     const active = (data.status === 'active' && (!data.current_period_end || endsLater)) ||
       (data.status === 'cancelled' && endsLater)
-    useEntitlements.getState().setPro(active)
+    settle(active)
   } catch { /* ignore — offline / not configured */ }
 }
 

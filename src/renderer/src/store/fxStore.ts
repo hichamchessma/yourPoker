@@ -1,8 +1,10 @@
 import { create } from 'zustand'
+import { currentUid, onUserSwitch, readUser, writeUser } from '../lib/userStorage'
 
-// Table visual-effects settings, persisted locally (like soundStore).
+// Table settings, persisted locally (like soundStore). The cinematic is a DEVICE preference; the
+// coach mode belongs to the ACCOUNT (🔥 PRO EXPLOIT is tied to its PRO status).
 const LS_CINEMATIC = 'yourpoker_allin_cinematic'
-const LS_COACH_MODE = 'yourpoker_coach_mode'
+const COACH_MODE = 'coach_mode'
 
 interface FxState {
   /** All-in cinematic (fire auras + the showdown overlay with the dramatic runout). */
@@ -19,19 +21,17 @@ function initial(): boolean {
 }
 
 function initialMode(): 'gto' | 'exploit' {
-  try { return localStorage.getItem(LS_COACH_MODE) === 'exploit' ? 'exploit' : 'gto' } catch { return 'gto' }
+  return readUser<string>(currentUid(), COACH_MODE) === 'exploit' ? 'exploit' : 'gto'
 }
 
 export const useFxStore = create<FxState>((set, get) => ({
   allInCinematic: initial(),
   coachMode: initialMode(),
   toggleCoachMode: () => {
-    const coachMode = get().coachMode === 'gto' ? 'exploit' : 'gto'
-    try { localStorage.setItem(LS_COACH_MODE, coachMode) } catch { /* private mode */ }
-    set({ coachMode })
+    get().setCoachMode(get().coachMode === 'gto' ? 'exploit' : 'gto')
   },
   setCoachMode: (coachMode) => {
-    try { localStorage.setItem(LS_COACH_MODE, coachMode) } catch { /* private mode */ }
+    writeUser(currentUid(), COACH_MODE, coachMode)
     set({ coachMode })
   },
   toggleAllInCinematic: () => {
@@ -40,3 +40,5 @@ export const useFxStore = create<FxState>((set, get) => ({
     set({ allInCinematic })
   },
 }))
+
+onUserSwitch(() => useFxStore.setState({ coachMode: initialMode() }))

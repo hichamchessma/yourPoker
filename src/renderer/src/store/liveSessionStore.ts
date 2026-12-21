@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { currentUid, onUserSwitch, readUser, writeUser, type Uid } from '../lib/userStorage'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Resume" store for live cash / tournament sessions. The table is checkpointed
@@ -7,6 +8,9 @@ import { create } from 'zustand'
 // PERSISTED to localStorage: on mobile the OS kills a backgrounded tab constantly,
 // and this used to be memory-only — a 40-minute tournament simply vanished on a
 // reload. A few kB of JSON per format is a rounding error next to losing a session.
+//
+// PER ACCOUNT (lib/userStorage.ts): a table saves for the `owner` that opened it; the in-memory
+// state only follows while that account is still the signed-in one.
 //
 // `activeFormat` is deliberately NOT persisted: it means "a table is mounted and
 // playing RIGHT NOW" and drives the leave-confirmation guard. Restoring it after a
@@ -29,7 +33,7 @@ export interface ResumableSession {
   savedAt: number
 }
 
-const LS_KEY = 'yourpoker_live_sessions'
+const KEY = 'live_sessions'
 // A table older than a week isn't a session you meant to resume — offering it is
 // more confusing than helpful (stale stacks, forgotten context).
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -37,41 +41,37 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 interface Stored { cash: ResumableSession | null; tournament: ResumableSession | null }
 const EMPTY: Stored = { cash: null, tournament: null }
 
-function readStored(): Stored {
-  try {
-    const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null') as Partial<Stored> | null
-    if (!raw) return EMPTY
-    const fresh = (s: ResumableSession | null | undefined): ResumableSession | null =>
-      s && typeof s.savedAt === 'number' && Date.now() - s.savedAt < MAX_AGE_MS ? s : null
-    return { cash: fresh(raw.cash), tournament: fresh(raw.tournament) }
-  } catch { return EMPTY }
-}
-function writeStored(s: Stored): void {
-  try { localStorage.setItem(LS_KEY, JSON.stringify(s)) } catch { /* quota / private mode — ignore */ }
+function readStored(owner: Uid | null): Stored {
+  const raw = readUser<Partial<Stored>>(owner, KEY)
+  if (!raw) return EMPTY
+  const fresh = (s: ResumableSession | null | undefined): ResumableSession | null =>
+    s && typeof s.savedAt === 'number' && Date.now() - s.savedAt < MAX_AGE_MS ? s : null
+  return { cash: fresh(raw.cash), tournament: fresh(raw.tournament) }
 }
 
 interface LiveSessionState extends Stored {
   /** Set while a cash/tournament table is mounted & playing — drives the leave guard. */
   activeFormat: LiveFormat | null
-  saveResumable: (fmt: LiveFormat, s: ResumableSession) => void
-  clearResumable: (fmt: LiveFormat) => void
-  setActive: (fmt: LiveFormat | null) => void
+  saveResumable: (fmt: LiveFormat, s: ResumableSession, owner?: Uid | null) => void
+  clearResumable: (fmt: LiveFormat, owner?: Uid | null) => void
+  setActive: (fmt: LiveFormat | null, owner?: Uid | null) => void
 }
 
-export const useLiveSession = create<LiveSessionState>((set, get) => ({
-  ...readStored(),
-  activeFormat: null,
-  saveResumable: (fmt, s) => {
-    const next: Stored = fmt === 'cash'
-      ? { cash: s, tournament: get().tournament }
-      : { cash: get().cash, tournament: s }
-    set(next); writeStored(next)
-  },
-  clearResumable: (fmt) => {
-    const next: Stored = fmt === 'cash'
-      ? { cash: null, tournament: get().tournament }
-      : { cash: get().cash, tournament: null }
-    set(next); writeStored(next)
-  },
-  setActive: (fmt) => set({ activeFormat: fmt }),
-}))
+export const useLiveSession = create<LiveSessionState>((set, get) => {
+  const put = (fmt: LiveFormat, s: ResumableSession | null, owner: Uid | null): void => {
+    const mine = owner !== null && owner === currentUid()
+    const { cash, tournament } = mine ? get() : readStored(owner)
+    const next: Stored = fmt === 'cash' ? { cash: s, tournament } : { cash, tournament: s }
+    if (mine) set(next)
+    writeUser(owner, KEY, next)
+  }
+  return {
+    ...readStored(currentUid()),
+    activeFormat: null,
+    saveResumable: (fmt, s, owner = currentUid()) => put(fmt, s, owner),
+    clearResumable: (fmt, owner = currentUid()) => put(fmt, null, owner),
+    setActive: (fmt, owner = currentUid()) => { if (owner === currentUid()) set({ activeFormat: fmt }) },
+  }
+})
+
+onUserSwitch(() => useLiveSession.setState({ ...readStored(currentUid()), activeFormat: null }))

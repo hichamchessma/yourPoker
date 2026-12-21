@@ -276,7 +276,19 @@
     "tierRegulier": "Régulier",
     "tierAmateur": "Amateur"
   },
+  "save": {
+    "cloud": "Cet appareil n’a pas pu enregistrer (stockage plein ou bloqué). Pas de perte : c’est sauvegardé en ligne, dans ton compte.",
+    "partial": "Cet appareil n’a pas pu enregistrer (stockage plein ou bloqué). En ligne, seules les {{n}} dernières mains de ta session sont sauvegardées ; les autres seront perdues à la fermeture de cet onglet.",
+    "lost": "Cet appareil n’a pas pu enregistrer (stockage plein ou bloqué), et l’envoi en ligne a échoué. Ta dernière session ou ton dernier score sera perdu à la fermeture de cet onglet.",
+    "authVolatile": "Le stockage de ce navigateur est plein : ta connexion ne pourra pas être gardée après un rechargement de la page. Tu devras te reconnecter.",
+    "authUnsealed": "Le stockage de ce navigateur est bloqué : ta déconnexion n’a pas pu y être enregistrée. Garde cet onglet ouvert, elle le sera dès que le stockage le permettra ; un rechargement pourrait sinon retrouver l’ancienne connexion.",
+    "close": "Fermer"
+  },
   "hist": {
+    "legacyRestored": "Sessions et scores retrouvés d’avant la mise à jour : {{n}}.",
+    "legacyKept": "Cet appareil contient d’anciennes données qui n’ont pas pu être rattachées à ton compte avec certitude. Elles y restent conservées, sans être affichées.",
+    "legacyRetry": "Cet appareil contient d’anciennes données dont la vérification n’est pas terminée. Elles restent conservées ; un nouvel essai aura lieu à ta prochaine visite.",
+    "legacyClose": "Fermer",
     "title": "Historique",
     "subtitle": "Tes sessions terminées — seuls les coups joués (highlights) sont gardés",
     "tabTournaments": "Tournois",
@@ -285,6 +297,7 @@
     "emptyCash": "Aucune session cash enregistrée.",
     "hintTournament": "Termine un tournoi (victoire ou élimination) pour la retrouver ici.",
     "hintCash": "Termine une session cash pour la retrouver ici.",
+    "unreadable": "Ton historique n'a pas pu être lu sur cet appareil. Rien n'a été effacé : recharge la page.",
     "replay": "Revoir",
     "moves": "{{count}} coups"
   },
@@ -2216,6 +2229,8 @@
       "cancel": "Annuler",
       "deleting": "Suppression…",
       "err": {
+        "localPending": "Ton compte est supprimé. Une partie des données de cet appareil n'a pas pu être effacée tout de suite : elle ne sera plus jamais affichée, et sera effacée automatiquement dès que le navigateur le permettra.",
+        "localLeft": "Ton compte est supprimé. Cet appareil n'a pas pu effacer tout de suite ton historique local (stockage du navigateur indisponible) : il ne sera plus jamais affiché, et sera effacé dès que le stockage le permettra. Tu peux aussi effacer les données du site dans ton navigateur.",
         "unauthorized": "Ta session a expiré. Reconnecte-toi puis réessaie.",
         "active_subscription": "Ton abonnement PRO est encore actif. Résilie-le d'abord depuis la gestion de l'abonnement, puis réessaie.",
         "stripe_cancel_failed": "Impossible d'annuler ton abonnement sur Stripe pour le moment. Rien n'a été supprimé : réessaie dans quelques minutes ou contacte le support.",

@@ -5,6 +5,7 @@ import { Trophy, Search, Crown, Flame, TrendingUp, Users, Spade } from 'lucide-r
 import { useAuthStore } from '../store/authStore'
 import { getRoster, recentWins, heroRank, type RosterPlayer } from '../lib/leaderboard'
 import { computePlayerStats } from '../lib/playerStats'
+import { useHistory } from '../lib/useHistory'
 
 const fmt = (n: number) => Math.round(n).toLocaleString('fr-FR')
 
@@ -15,7 +16,8 @@ export default function LeaderboardPage() {
   const heroName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split('@')[0] || 'Toi'
 
   const roster = useMemo(() => getRoster(), [])
-  const stats = useMemo(() => computePlayerStats(), [])
+  const { version } = useHistory()
+  const stats = useMemo(() => computePlayerStats(), [version])
   const heroRating = Math.round(1200 + Math.min(720, stats.totalHands * 2) + (stats.tourItmPct - 15) * 8 + (stats.cashNetBB > 0 ? 60 : 0))
   const hero = useMemo(() => heroRank(heroRating), [heroRating])
 

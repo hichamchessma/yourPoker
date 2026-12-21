@@ -7,9 +7,11 @@ import {
   Wallet, TrendingUp, Trophy, Spade, ArrowRight, Crown
 } from 'lucide-react'
 import { computePlayerStats } from '../lib/playerStats'
+import { useHistory } from '../lib/useHistory'
 import { getRoster } from '../lib/leaderboard'
 import { useDevice } from '../lib/useDevice'
 import { useIsPro } from '../lib/entitlements'
+import { currentUid, readUser, writeUser } from '../lib/userStorage'
 import ProBadge from '../components/ProBadge'
 
 
@@ -238,15 +240,17 @@ export default function LobbyPage(): JSX.Element {
   const { reduceFx } = useDevice()
   const isPro = useIsPro()
   const [heroRef, heroScale] = useFitScale()
-  const stats = useMemo(() => computePlayerStats(4), [])
+  const history = useHistory()
+  const stats = useMemo(() => computePlayerStats(4), [history.version])
 
-  // Play-money balance (persisted locally).
+  // Play-money balance (persisted locally, per account).
+  const [owner] = useState(currentUid)
   const [balance, setBalance] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('pokerBalance'))
+    const saved = Number(readUser<number>(owner, 'balance'))
     return Number.isFinite(saved) && saved > 0 ? saved : 10000
   })
   const [rechargeAmt, setRechargeAmt] = useState(5000)
-  useEffect(() => { localStorage.setItem('pokerBalance', String(balance)) }, [balance])
+  useEffect(() => { writeUser(owner, 'balance', balance) }, [owner, balance])
 
   // Lively community signals
   const topPlayers = useMemo(() => getRoster().slice(0, 3), [])
@@ -474,7 +478,7 @@ export default function LobbyPage(): JSX.Element {
                 <StatTile icon={<Crown size={13} />} label={t('lobby.statItm')} value={stats.tourPlayed ? `${stats.tourItmPct}%` : '—'} accent="#c9a227" />
                 <StatTile icon={<Trophy size={13} />} label={t('lobby.statNetCash')} value={`${stats.cashNetBB > 0 ? '+' : ''}${stats.cashNetBB} BB`} accent={stats.cashNetBB >= 0 ? '#4ade80' : '#f87171'} />
               </div>
-            ) : (
+            ) : history.state !== 'loading' && (
               <p className="text-[11px] text-white/50 leading-relaxed text-center py-2">
                 {t('lobby.noStats')}
               </p>
@@ -508,7 +512,7 @@ export default function LobbyPage(): JSX.Element {
                   </button>
                 ))}
               </div>
-            ) : (
+            ) : history.state !== 'loading' && (
               <p className="text-[11px] text-white/50 leading-relaxed text-center py-2">
                 {t('lobby.noSessions')}
               </p>

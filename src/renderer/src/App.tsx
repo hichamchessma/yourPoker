@@ -2,7 +2,9 @@ import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from 'react
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AppLayout from './layouts/AppLayout'
+import SaveNotice from './components/SaveNotice'
 import ProGate from './components/ProGate'
+import GameRoute from './components/GameRoute'
 import { useAuthStore } from './store/authStore'
 import { useIsPro } from './lib/entitlements'
 
@@ -17,8 +19,7 @@ import LobbyPage from './pages/LobbyPage'
 
 // LAZY: the heavy surfaces. GamePage is by far the biggest module and is also
 // pulled in by History/Simulation (they reuse its replay modal), so Rollup emits
-// it as a shared chunk loaded only when one of those routes is opened.
-const GamePage = lazy(() => import('./pages/GamePage'))
+// it as a shared chunk loaded only when one of those routes is opened (see GameRoute).
 const HistoryPage = lazy(() => import('./pages/HistoryPage'))
 const SimulationPage = lazy(() => import('./pages/SimulationPage'))
 const HandTrainerPage = lazy(() => import('./pages/HandTrainerPage'))
@@ -102,10 +103,13 @@ function App(): JSX.Element {
   // Password-recovery flow: show the reset screen exclusively, even though the
   // recovery link created an active session.
   if (passwordRecovery) {
-    return <AuthPage />
+    return <><AuthPage key={session?.user.id} /><SaveNotice /></>      // another account → a blank form
   }
 
+  // the storage warnings sit above the routes: a sign-out the browser refused to record is said on /auth too
   return (
+    <>
+    <SaveNotice />
     <ChunkErrorBoundary>
     <Suspense fallback={<RouteFallback />}>
     <Routes>
@@ -115,10 +119,11 @@ function App(): JSX.Element {
       {/* Public legal pages (no session needed, outside AppLayout): /legal/mentions · cgv · privacy · contact */}
       <Route path="/legal" element={<Navigate to="/legal/mentions" replace />} />
       <Route path="/legal/:doc" element={<LegalPage />} />
-      <Route path="/admin" element={session ? <AdminPage /> : <Navigate to="/welcome" replace />} />
+      <Route path="/admin" element={session ? <AdminPage key={session.user.id} /> : <Navigate to="/welcome" replace />} />
+      {/* key = the account: switching user rebuilds every page (a token refresh keeps the id → no remount) */}
       <Route
         path="/"
-        element={session ? <AppLayout /> : <Navigate to="/welcome" replace />}
+        element={session ? <AppLayout key={session.user.id} /> : <Navigate to="/welcome" replace />}
       >
         <Route index element={<Navigate to="/lobby" replace />} />
         <Route path="lobby" element={<LobbyPage />} />
@@ -131,12 +136,13 @@ function App(): JSX.Element {
         <Route path="setup" element={<Gated titleKey="pricing.gateScenTitle" descKey="pricing.gateScenDesc"><SetupPositionPage /></Gated>} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="history" element={<HistoryPage />} />
-        <Route path="game" element={<GamePage />} />
+        <Route path="game" element={<GameRoute />} />
       </Route>
       <Route path="*" element={<Navigate to={session ? '/lobby' : '/welcome'} replace />} />
     </Routes>
     </Suspense>
     </ChunkErrorBoundary>
+    </>
   )
 }
 

@@ -9,8 +9,11 @@ import {
 import { useAuthStore } from '../store/authStore'
 import { loadSessions } from '../lib/historyStore'
 import { computePlayerStats } from '../lib/playerStats'
-import { useIsPro, useEntitlements } from '../lib/entitlements'
-import { supabase } from '../lib/supabase'
+import { useHistory } from '../lib/useHistory'
+import { useIsPro } from '../lib/entitlements'
+import { currentUid, readUser } from '../lib/userStorage'
+import { deleteAccount } from '../lib/deleteAccount'
+import { stillSignedOut } from '../lib/leaveAccount'
 import ManageSubscriptionButton from '../components/ManageSubscriptionButton'
 import { isElectron } from '../lib/platform'
 
@@ -34,7 +37,8 @@ export default function ProfilePage() {
   const email = user?.email || 'joueur@poker.elite'
 
   const isPro = useIsPro()
-  const stats = useMemo(() => computePlayerStats(6), [])
+  const history = useHistory()
+  const stats = useMemo(() => computePlayerStats(6), [history.version])
   const tier = [...TIERS].reverse().find(tt => stats.totalHands >= tt.min) ?? TIERS[0]
   const tierName = t(`prof.${tier.key}`)
   const ringColor = isPro ? '#f0d060' : tier.color
@@ -52,10 +56,10 @@ export default function ProfilePage() {
       return { curve: [0, ...pts], curveLabel: t('prof.curveTour') }
     }
     return { curve: [] as number[], curveLabel: t('prof.curveDefault') }
-  }, [t])
+  }, [t, history.version])
 
-  const savedScenarios = (() => { try { return JSON.parse(localStorage.getItem('yourpoker_scenarios') || '[]').length } catch { return 0 } })()
-  const customRanges = !!localStorage.getItem('yourpoker_handtrainer_ranges')
+  const savedScenarios = readUser<unknown[]>(currentUid(), 'scenarios')?.length ?? 0
+  const customRanges = readUser(currentUid(), 'ranges') !== null
 
   const achievements = [
     { icon: <GraduationCap size={18} />, name: t('prof.ach1'), got: stats.totalSessions >= 1 },
@@ -126,7 +130,7 @@ export default function ProfilePage() {
           </div>
         </motion.div>
 
-        {!stats.hasData && (
+        {!stats.hasData && history.state !== 'loading' && (
           <div className="mb-5 rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-center">
             <p className="text-sm text-white/55">{t('prof.emptyTitle')}</p>
             <p className="text-[12px] text-white/35 mt-1">{t('prof.emptySub')}</p>
@@ -236,18 +240,8 @@ export default function ProfilePage() {
 }
 
 // ── account deletion (GDPR erasure) ─────────────────────────────────────────
-// Device keys that are NOT account data (display preferences) survive the deletion; every other
-// yourpoker_* / yourpoker.* key (history, scores, usage, ranges, scenarios, live session, PRO cache…) goes.
-const KEEP_KEYS = new Set(['yourpoker_lang', 'yourpoker_sound_muted', 'yourpoker_sound_volume', 'yourpoker_allin_cinematic'])
-function clearLocalAccountData(): void {
-  try {
-    const keys: string[] = []
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) keys.push(k) }
-    for (const k of keys) if ((k.startsWith('yourpoker_') || k.startsWith('yourpoker.')) && !KEEP_KEYS.has(k)) localStorage.removeItem(k)
-  } catch { /* storage blocked — nothing to clear */ }
-}
-
-const DELETE_ERRORS = ['unauthorized', 'active_subscription', 'stripe_cancel_failed', 'not_configured', 'delete_failed', 'network', 'offline'] as const
+// On this device only the deleted account's OWN data goes (lib/deleteAccount.ts): other accounts, device
+// preferences and the old un-owned keys stay.
 
 function DangerZone({ isPro }: { isPro: boolean }) {
   const { t } = useTranslation()
@@ -256,36 +250,27 @@ function DangerZone({ isPro }: { isPro: boolean }) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [leftBehind, setLeftBehind] = useState(false)
   const word = t('legal.del.word')
   const armed = typed.trim().toUpperCase() === word.toUpperCase() && !busy
 
-  const close = () => { if (busy) return; setOpen(false); setTyped(''); setError(null) }
+  // another account may have signed in meanwhile (another tab): its screen is not ours to redirect or reload
+  const leave = () => { if (!stillSignedOut()) return; navigate('/welcome', { replace: true }); window.location.reload() }
+  const close = () => { if (busy) return; if (leftBehind) return leave(); setOpen(false); setTyped(''); setError(null) }
 
   const confirmDelete = async () => {
     if (!armed) return
     if (isElectron) { setError('offline'); return }
     setBusy(true); setError(null)
     try {
-      const { data } = await supabase.auth.getSession()
-      const token = data?.session?.access_token
-      if (!token) { setError('unauthorized'); return }
-      let r: Response
-      try {
-        r = await fetch('/api/delete-account', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
-      } catch { setError('network'); return }
-      const body = await r.json().catch(() => ({})) as { ok?: boolean; error?: string }
-      if (!r.ok || !body.ok) {
-        const code = body.error && (DELETE_ERRORS as readonly string[]).includes(body.error) ? body.error : 'delete_failed'
-        setError(code); return
-      }
-      // deleted server-side → wipe this device, end the session, back to the landing (fresh load
-      // so no in-memory store keeps the old account's state)
-      useEntitlements.getState().setPro(false)   // (writes the PRO cache key, wiped just below)
-      clearLocalAccountData()
-      try { await supabase.auth.signOut({ scope: 'local' }) } catch { /* user already gone */ }
-      useAuthStore.getState().signOut()
-      navigate('/welcome', { replace: true })
-      window.location.reload()
+      const r = await deleteAccount()
+      if ('error' in r) { setError(r.error); return }
+      // 'left' = another account took over meanwhile: its screen is not ours to redirect or reload
+      if (r.done === 'left') return
+      // nothing could even note what is left on this device: say it before leaving
+      if (r.local !== 'erased') { setLeftBehind(true); setError(r.local === 'pending' ? 'localPending' : 'localLeft'); return }
+      // fresh load, so no in-memory store keeps the old account's state
+      leave()
     } finally {
       setBusy(false)
     }

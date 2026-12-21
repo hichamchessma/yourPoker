@@ -2,7 +2,7 @@
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame } from 'lucide-react'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
@@ -44,6 +44,8 @@ import { hudLabel, hudStep, hudHoverStyle, hudVisible, splitBroadwayMarkers, typ
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
 import { useUsage } from '../store/usageStore'
+import { createTableLife } from '../lib/tableLife'
+import type { Uid } from '../lib/userStorage'
 import { loadPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
@@ -76,7 +78,7 @@ interface GState {
   dealerIdx: number; handNum: number; log: string[]; winners: number[]
   paused: boolean; autoRunning: boolean
 }
-interface GameConfig {
+export interface GameConfig {
   numPlayers: number; selectedSeat: number; stackBB: number; sb: number
   bb: number; ante: number; decisionTimer: number; displayName: string; currency?: string
   /** Table pacing picked in the setup — scales how long the bots take to act. */
@@ -484,11 +486,13 @@ function heroActClass(a: string): 'fold' | 'check' | 'call' | 'aggro' {
 }
 
 // ─── Main GamePage Component ──────────────────────────────────────────────────
-export default function GamePage(): JSX.Element {
+// `config` null = a bare /game (idle table). `owner` = the account this table belongs to for its
+// whole life: every save is made in ITS name, even one that lands after a sign-out (GameRoute).
+export default function GamePage({ owner, config }: { owner: Uid; config: Partial<GameConfig> | null }): JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const location = useLocation()
-  const cfg = (location.state ?? {}) as Partial<GameConfig>
+  const cfg = config ?? {}
+  const [life] = useState(() => createTableLife(owner))   // every engine timer goes through life.later
   // Denominate every on-table amount in the currency picked at table creation ($/€/DH).
   // (A resumed session spreads its saved cfg, so cfg.currency is already present.)
   setCurrency(cfg.currency)
@@ -852,7 +856,7 @@ export default function GamePage(): JSX.Element {
   // start through their own effects.
   const autoStartedRef = useRef(false)
   useEffect(() => {
-    if (!location.state || cfg.scenario || cfg.resume) return
+    if (!config || cfg.scenario || cfg.resume) return
     const t = setTimeout(() => {
       if (autoStartedRef.current) return
       autoStartedRef.current = true
@@ -865,7 +869,7 @@ export default function GamePage(): JSX.Element {
   // Clear the live-game flag on unmount (it's raised at the first checkpoint, so the
   // guard only fires once a hand has actually started — never on an idle table).
   useEffect(() => {
-    return () => setActiveFormat(null)
+    return () => setActiveFormat(null, owner)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -1129,16 +1133,16 @@ export default function GamePage(): JSX.Element {
   function persistTournament(place: number, prize: number) {
     if (!tournament || savedSessionRef.current) return
     savedSessionRef.current = true
-    clearResumable('tournament')   // the tournament is over — nothing left to resume
-    setActiveFormat(null)
+    clearResumable('tournament', owner)   // the tournament is over — nothing left to resume
+    setActiveFormat(null, owner)
     // A re-entry made an earlier bust record obsolete → remove it so history keeps ONE
     // record reflecting the FINAL bullet, with the net accounting for every buy-in paid.
-    if (prevTourSessionIdRef.current != null) { deleteSession('tournament', prevTourSessionIdRef.current); prevTourSessionIdRef.current = null }
+    if (prevTourSessionIdRef.current != null) { deleteSession('tournament', prevTourSessionIdRef.current, owner); prevTourSessionIdRef.current = null }
     const saved = saveSession('tournament',
       { title: t('sess.tourTitle', { buyIn: tournament.buyIn, n: tournament.field }),
         subtitle: `${place === 1 ? t('sess.tourWinner') : t('sess.tourElim', { place })} · ${prize > 0 ? `+$${prize.toLocaleString()}` : t('sess.tourNoPrize')}`,
         resultBB: prize - tournament.buyIn * tourBuyInsRef.current },
-      handHistoryRef.current)
+      handHistoryRef.current, owner)
     prevTourSessionIdRef.current = saved?.id ?? null
   }
   function persistCash() {
@@ -1149,7 +1153,7 @@ export default function GamePage(): JSX.Element {
       { title: isScenario ? t('sess.cashScenario') : t('sess.cashTitle', { n: numPlayers, sb: cfg.sb, bb: cfg.bb }),
         subtitle: t('sess.cashSubtitle', { sign: netBB > 0 ? '+' : '', bb: netBB, count: handHistoryRef.current.length }),
         resultBB: netBB, currency: cfg.currency },   // so the replay formats €/DH, not a stale "$"
-      handHistoryRef.current)
+      handHistoryRef.current, owner)
   }
 
   // ─── Blind / seat setup ──────────────────────────────────────────────────
@@ -1647,10 +1651,10 @@ export default function GamePage(): JSX.Element {
   function scheduleFlow(gen: number, ms: number, fn: () => void) {
     const tick = () => {
       if (flowGenRef.current !== gen) return                        // superseded → drop
-      if (gsRef.current.paused) { setTimeout(tick, 150); return }   // paused → keep waiting
+      if (gsRef.current.paused) { life.later(tick, 150); return }   // paused → keep waiting
       fn()
     }
-    setTimeout(tick, ms)
+    life.later(tick, ms)
   }
 
   function endStreet(state: GState): void {
@@ -1926,7 +1930,7 @@ export default function GamePage(): JSX.Element {
     if (state.paused || manualModeRef.current) return  // manual mode never auto-advances
     delay = fastFwdRef.current ? 20 : Math.round(delay * speedMul)
 
-    timeoutRef.current = setTimeout(() => {
+    timeoutRef.current = life.later(() => {
       const cur = gsRef.current
       if (cur.paused) return
       processNextAction(cur)
@@ -1977,7 +1981,7 @@ export default function GamePage(): JSX.Element {
     activatePlayer(nextIdx)
     const botDelay = fastFwdRef.current ? 20 : Math.round((600 + Math.random() * 800) * speedMul)
 
-    timeoutRef.current = setTimeout(() => {
+    timeoutRef.current = life.later(() => {
       const cur = gsRef.current
       if (cur.paused) return
       const botSeat = cur.seats[nextIdx]
@@ -2124,7 +2128,7 @@ export default function GamePage(): JSX.Element {
     // Halt and surface a "table cleared" state; the seat rebuy / "+" buttons bring a bot
     // back, and maybeResumeCash() restarts the flow once ≥2 players are live again.
     if (!tournament && liveCount(gsRef.current) < 2) { cashClearedRef.current = true; setCashCleared(true); return }
-    nextHandTimeoutRef.current = setTimeout(() => {
+    nextHandTimeoutRef.current = life.later(() => {
       nextHandTimeoutRef.current = null   // mark "fired" so the flow watchdog can detect a stall
       if (heroIsBusted(gsRef.current) || tourRef.current.busted) return
       // Paused (history modal open) → don't drop the hand: poll again so it deals the
@@ -2138,7 +2142,7 @@ export default function GamePage(): JSX.Element {
   // Snapshot the table at a clean hand boundary so the session can be resumed later.
   function checkpointSession(prevSeats: Seat[], dealerIdx: number, prevHandNum: number): void {
     if (!sessionFormat) return
-    setActiveFormat(sessionFormat)   // a hand is starting → guard exits from here on
+    setActiveFormat(sessionFormat, owner)   // a hand is starting → guard exits from here on
     const baseCfg = { ...cfg } as Record<string, unknown>
     delete baseCfg.resume
     const heroS = prevSeats.find(s => s.isHero)?.stack ?? 0
@@ -2159,10 +2163,11 @@ export default function GamePage(): JSX.Element {
       dealerIdx, prevHandNum,
       tour: tournament ? { ref: { ...tourRef.current } } : undefined,
       label, savedAt: Date.now(),
-    })
+    }, owner)
   }
 
   function startHand(prevSeats: Seat[], dealerIdx: number, prevHandNum: number) {
+    if (!life.live()) return   // table closed or account changed: no hand, no credit, no checkpoint
     const handNum = prevHandNum + 1
     // A tapped/hovered range or coach panel must NOT linger into the next hand: on touch
     // there's no mouse-leave to close it, and on DESKTOP a stationary cursor resting on
@@ -2247,7 +2252,7 @@ export default function GamePage(): JSX.Element {
 
     // Deal hole cards after a short delay (blinds settle first)
     dealTimeoutsRef.current.forEach(t => clearTimeout(t)); dealTimeoutsRef.current = []
-    const t = setTimeout(() => startHandContinue(newState), 450)
+    const t = life.later(() => startHandContinue(newState), 450)
     dealTimeoutsRef.current.push(t)
   }
 
@@ -2313,7 +2318,7 @@ export default function GamePage(): JSX.Element {
       const state: GState = { phase: 'preflop', deck, seats, community: [null, null, null, null, null], pot, currentBet: bbAmt, minRaise: bbAmt, actQueue: [], dealerIdx, handNum: 1, log: [i18n.t('xtra.scenarioLog', { street: i18n.t('phase.preflop') }) as string], winners: [], paused: false, autoRunning: live }
       setGs(state); gsRef.current = state
       const firstToAct = (bbIdx + 1) % n
-      setTimeout(() => startStreet(gsRef.current, firstToAct), 420)
+      life.later(() => startStreet(gsRef.current, firstToAct), 420)
     } else {
       const potChips = Math.max(0, Math.round(sc.potBB * bbAmt))
       const share = n > 0 ? Math.round(potChips / n) : 0
@@ -2328,7 +2333,7 @@ export default function GamePage(): JSX.Element {
       const state: GState = { phase: sc.startStreet, deck, seats, community, pot, currentBet: 0, minRaise: bbAmt, actQueue: [], dealerIdx, handNum: 1, log: [i18n.t('xtra.scenarioLog', { street: i18n.t('phase.' + sc.startStreet) }) as string], winners: [], paused: false, autoRunning: live }
       setGs(state); gsRef.current = state
       const first = firstActivePostflop(seats, dealerIdx)
-      setTimeout(() => startStreet(gsRef.current, first), 450)
+      life.later(() => startStreet(gsRef.current, first), 450)
     }
   }
 
@@ -2454,7 +2459,7 @@ export default function GamePage(): JSX.Element {
     const phaseActs = record.actions.slice(0, stepIdx + 1)
       .filter(a => a.seatIdx >= 0 && a.phase === phase && a.actionType !== 'SB' && a.actionType !== 'BB')
     const actedThisStreet = new Set(phaseActs.map(a => a.seatIdx))
-    setTimeout(() => resumeReviveBetting(gsRef.current, dealerIdx, bbIdx, step.lastActorIdx, currentBet, actedThisStreet), 480)
+    life.later(() => resumeReviveBetting(gsRef.current, dealerIdx, bbIdx, step.lastActorIdx, currentBet, actedThisStreet), 480)
   }
 
   function resumeReviveBetting(state: GState, dealerIdx: number, bbIdx: number, lastActorIdx: number, currentBet: number, actedThisStreet: Set<number>) {
@@ -2579,7 +2584,7 @@ export default function GamePage(): JSX.Element {
       const ds: GState = { ...dealingState, seats: dealt }
       setGs(ds); gsRef.current = ds
       playSound('deal')
-      const finishT = setTimeout(openPreflop, 40)
+      const finishT = life.later(openPreflop, 40)
       dealTimeoutsRef.current.push(finishT)
       return
     }
@@ -2588,7 +2593,7 @@ export default function GamePage(): JSX.Element {
     const STEP = 80
     playDeal(assigns.length, STEP / 1000) // 🔊 staggered card pitches, in sync with the visual
     assigns.forEach((a, i) => {
-      const t = setTimeout(() => {
+      const t = life.later(() => {
         const cur = gsRef.current
         const seats = cur.seats.map(s => {
           if (s.idx !== a.seatIdx) return s
@@ -2602,7 +2607,7 @@ export default function GamePage(): JSX.Element {
       dealTimeoutsRef.current.push(t)
     })
 
-    const finishT = setTimeout(openPreflop, assigns.length * STEP + 220)
+    const finishT = life.later(openPreflop, assigns.length * STEP + 220)
     dealTimeoutsRef.current.push(finishT)
   }
 
@@ -2658,7 +2663,7 @@ export default function GamePage(): JSX.Element {
       return ns
     })
     // Deal a fresh hand now that the hero is funded again.
-    setTimeout(() => advanceToNextHand(), 250)
+    life.later(() => advanceToNextHand(), 250)
   }
 
   // Tournament re-entry: a fresh starting stack, field grows back by one, resume.
@@ -2765,9 +2770,9 @@ export default function GamePage(): JSX.Element {
     setPerfLoading(true)
     void evaluateSessionAsync(handHistoryRef.current).then(ev => {
       const kind: SessionKind = tournament ? 'tournament' : 'cash'
-      const prev = loadPerfs(kind)
+      const prev = loadPerfs(kind, owner)
       const avg = prev.length ? Math.round(prev.reduce((s, p) => s + p.score, 0) / prev.length) : null
-      savePerf(kind, { date: new Date().toISOString(), score: ev.score, grade: ev.grade, decisions: ev.decisions })
+      savePerf(kind, { date: new Date().toISOString(), score: ev.score, grade: ev.grade, decisions: ev.decisions }, owner)
       setPerfTrend({ avg, prevCount: prev.length })
       setPerfEval(ev); setPerfLoading(false); setPerfOpen(true)
     })
@@ -2801,9 +2806,9 @@ export default function GamePage(): JSX.Element {
     setAngry({ level: lvl, phase: 'alarm' })
     playSiren(lvl)
     try { if (navigator.vibrate) navigator.vibrate(lvl === 1 ? [130] : lvl === 2 ? [110, 60, 110] : [90, 50, 90, 50, 160]) } catch { /* ignore */ }
-    angryTimerRef.current = setTimeout(() => {
+    angryTimerRef.current = life.later(() => {
       setAngry({ level: lvl, phase: 'message' })          // image → coach message
-      angryTimerRef.current = setTimeout(() => endAngry(), 3000)
+      angryTimerRef.current = life.later(() => endAngry(), 3000)
     }, 1000)
   }
   // 3s elapsed (or off-toggle): finish — but if the mouse is INSIDE the message,
@@ -3313,12 +3318,14 @@ export default function GamePage(): JSX.Element {
 
   // ─── Cleanup on unmount ──────────────────────────────────────────────────
   useEffect(() => {
+    life.open()
     return () => {
+      life.close(); flowGenRef.current++; cineRef.current = null   // the flow stops for good, transitions included
       if (timeoutRef.current) clearTimeout(timeoutRef.current)
       if (nextHandTimeoutRef.current) clearTimeout(nextHandTimeoutRef.current)
       dealTimeoutsRef.current.forEach(t => clearTimeout(t)); dealTimeoutsRef.current = []
     }
-  }, [])
+  }, [life])
 
   // ─── JSX ─────────────────────────────────────────────────────────────────
   return (

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Play, Minus, Plus, Trophy, Users, Coins, Timer, Medal } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { useLiveSession } from '../store/liveSessionStore'
+import { newGame, resumeGame } from '../lib/gameNav'
 import { useDevice } from '../lib/useDevice'
 import { ResumeSessionModal } from '../components/SessionDialogs'
 import WindowControls from '../components/layout/WindowControls'
@@ -32,7 +33,7 @@ export default function TournamentSetupPage() {
   const saved = useLiveSession(s => s.tournament)
   const clearResumable = useLiveSession(s => s.clearResumable)
   const [showResume, setShowResume] = useState(!!saved)
-  const resumeSession = () => { if (saved) navigate('/game', { state: { ...saved.cfg, resume: saved } }) }
+  const resumeSession = () => { if (saved) navigate('/game', { state: resumeGame('tournament') }) }
 
   const [field, setField] = useState(45)
   const [tableSize, setTableSize] = useState(9)
@@ -57,12 +58,12 @@ export default function TournamentSetupPage() {
   function launch() {
     const slots = Array.from({ length: tableSize - 1 }, () => ({ type: 'bot', level: botLevel }))
     navigate('/game', {
-      state: {
+      state: newGame({
         numPlayers: tableSize, selectedSeat: 0, stackBB: startBB,
         sb: levels[0].sb, bb: levels[0].bb, ante: levels[0].ante, decisionTimer: 25,
         displayName, slots,
         tournament: { field, tableSize, startBB, speed, levelMinutes, antes, buyIn, paidPct, curve, reentry, botLevel, noHelp },
-      },
+      }),
     })
   }
 

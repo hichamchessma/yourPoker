@@ -17,6 +17,7 @@ import { useDevice } from '../lib/useDevice'
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
 import { canUseMode, canEditChart, FREE_RANGE_CHARTS } from '../lib/freemium'
+import { currentUid, readUser, writeUser } from '../lib/userStorage'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type TScenario = 'open' | 'vsopen'
@@ -29,7 +30,7 @@ const OPENERS = ['UTG', 'HJ', 'CO']
 const SUITS = ['♠', '♥', '♦', '♣']
 const RANKS = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2']
 const RED = (s: string) => s === '♥' || s === '♦'
-const STORE_KEY = 'yourpoker_handtrainer_ranges'
+const STORE_KEY = 'ranges'   // per account (lib/userStorage.ts) — MarrakechTrainer reads it too
 
 const ACT: Record<TAction, { label: string; color: string; fg: string }> = {
   open: { label: 'OPEN', color: '#c9a227', fg: '#1a1206' },
@@ -70,6 +71,7 @@ function cardsForKey(key: string): [Card, Card] {
 }
 
 export default function HandTrainerPage() {
+  const [owner] = useState(currentUid)
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
   const isPro = useIsPro()
@@ -210,8 +212,7 @@ export default function HandTrainerPage() {
 
   // ── Editor: lazily seed standard ranges for all (scenario, position) ──────────
   function loadCustom(): Custom {
-    let seed: Custom
-    try { seed = JSON.parse(localStorage.getItem(STORE_KEY) || 'null') } catch { seed = null as unknown as Custom }
+    let seed = readUser<Custom>(owner, STORE_KEY)
     if (!seed) {
       seed = { open: {}, vsopen: {} }
       for (const p of POSITIONS) { seed.open[p] = standardMap('open', p); seed.vsopen[p] = standardMap('vsopen', p) }
@@ -395,7 +396,7 @@ export default function HandTrainerPage() {
           {/* ── EDITOR ── */}
           {screen === 'editor' && custom && (
             <RangeEditor key="editor" custom={custom} setCustom={setCustom}
-              onValidate={() => { localStorage.setItem(STORE_KEY, JSON.stringify(custom)); setScreen('setup') }} />
+              onValidate={() => { if (writeUser(owner, STORE_KEY, custom)) setScreen('setup') }} />
           )}
 
           {/* ── QUIZ ── */}
