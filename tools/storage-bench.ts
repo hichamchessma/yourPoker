@@ -19,7 +19,8 @@ import { useSoundStore } from '../src/renderer/src/store/soundStore'
 import { useUpgrade } from '../src/renderer/src/store/upgradeStore'
 import { useEntitlements, refreshProFromServer } from '../src/renderer/src/lib/entitlements'
 import { deleteSession, historyState, purgeHistory, retryPurges, loadSessions, pullSessionsFromCloud, saveSession } from '../src/renderer/src/lib/historyStore'
-import { loadPerfs, pullPerfsFromCloud, savePerf } from '../src/renderer/src/lib/perfStore'
+import { loadPerfs, pullPerfsFromCloud, recentPerfs, restorePerfs, savePerf, PERF_SYNCED_EVENT } from '../src/renderer/src/lib/perfStore'
+import { instantOf, sameInstant } from '../src/renderer/src/lib/instant'
 import { computePlayerStats } from '../src/renderer/src/lib/playerStats'
 import { newGame, resolveGame, resumeGame } from '../src/renderer/src/lib/gameNav'
 import { createTableLife } from '../src/renderer/src/lib/tableLife'
@@ -847,7 +848,8 @@ async function main(): Promise<void> {
   same('T118 the disk list is full of newer ones: it is not pushed out, nor dropped: still held, still shown', [onDisk().length, shown().some(x => x[0] === 'long' && x[1] === 35), heldFor('A', 'history_cash').length, note()], [40, true, 1, 'partial'])
   sl = await fullSave(35); writeUser('A', 'history_cash', fill(40, 1e12)); await sync(); same('T118 full of older ones: it takes its place, the usual limit applies', [onDisk().length, onDisk()[0], heldFor('A', 'history_cash').length, note()], [40, ['long', 35], 0, null])
   clear(); await signIn('A'); disk.full = true; savePerf('cash', perf(7)); await settle(); disk.full = false; writeUser('A', 'perf_cash', Array.from({ length: 60 }, (_, i) => ({ date: new Date(Date.now() + 1e6 + i * 1000).toISOString(), score: 1, grade: 'B', decisions: 1 }))); srv.db.perf_scores = []; await sync()
-  same('T118 scores: same', [readUser<OldS[]>('A', 'perf_cash')?.length, loadPerfs('cash').some(p => p.score === 7), heldFor('A', 'perf_cash').length], [60, true, 1])
+  // phase 2.1.1: the held score is no longer kept OUT of a full list of 60 (memory only): it is written with them (61)
+  same('T118 scores: not pushed out nor dropped — stored with the 60 newer ones, no longer only in memory', [readUser<OldS[]>('A', 'perf_cash')?.length, loadPerfs('cash').some(p => p.score === 7), heldFor('A', 'perf_cash').length], [61, true, 0])
   clear(); await signIn('A'); disk.full = true; const pf = perf(7); savePerf('cash', pf); await settle(); disk.full = false; writeUser('A', 'perf_cash', [{ ...pf, score: 8 }]); await sync()
   same('T110 scores: two different ones at one instant both stay', loadPerfs('cash').map(p => p.score).sort(), [7, 8])
   // T119
@@ -1386,6 +1388,245 @@ async function main(): Promise<void> {
     ok('T238 the sign-out is retried only while it is pending: no polling otherwise', /if \(state !== 'unsealed'\) return\s+const id = window\.setInterval/.test(apn) && (apn.match(/setInterval/g) ?? []).length === 1)
     ok('T237 closing a warning hides that state only', /closed === state/.test(apn) && /if \(state === 'durable'\) setClosed\(null\)/.test(apn)) }
   reset(); forgetAuthMemory()
+
+  section('PHASE 2.1 — scores: the newest 60, one instant = one identity (to the microsecond), conflicts kept')
+  {
+    const G2 = globalThis as unknown as Record<string, unknown>, hadWindow = 'window' in G2
+    if (!hadWindow) G2.window = new EventTarget()          // PERF_SYNCED_EVENT is only fired where there is a window
+    let events = 0; const onEvent = (): void => { events++ }
+    ;(G2.window as EventTarget).addEventListener(PERF_SYNCED_EVENT, onEvent)
+    let lsWrites = 0; const before0 = disk.before; disk.before = k => { if (/:perf_(cash|tournament)$/.test(k)) lsWrites++ }
+    const T1 = Date.UTC(2026, 1, 1)
+    const at = (i: number): string => new Date(T1 + i * 60_000).toISOString()
+    const row = (u: string, kind: string, date: string, score: number, over: object = {}) => ({ user_id: u, kind, scored_at: date, score, grade: 'B', decisions: 3, ...over })
+    const entry = (i: number, over: object = {}) => ({ date: at(i), score: i, grade: 'B', decisions: 3, ...over })
+    const cloud = (n: number, kind = 'cash', from = 1): void => { for (let i = from; i < from + n; i++) srv.db.perf_scores.push(row('A', kind, at(i), i)) }
+    const range = (a: number, b: number): number[] => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i)
+    const got = (k: 'cash' | 'tournament' = 'cash'): number[] => loadPerfs(k).map(p => p.score)
+    const stored = (k = 'cash', u = 'A'): Array<{ date: string; score: number }> | null => readUser(u, `perf_${k}`)
+    const start = (): void => { fresh(); disk.full = false; disk.blocked = false; events = 0; lsWrites = 0 }
+    /** A signed in with this local list, nothing pulled yet. */
+    const withLocal = async (local: object[], k = 'cash'): Promise<void> => { srv.down = true; await signIn('A'); writeUser('A', `perf_${k}`, local); srv.down = false; events = 0; lsWrites = 0; srv.writes = 0 }
+
+    // ── the instant rule itself (pure) ──
+    const same0 = ['2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00.000000+00:00', '2026-01-01T01:00:00+01:00', '2025-12-31T19:00:00-05:00', '2026-01-01 00:00:00+00']
+    same('T246 one instant, six writings', same0.map(d => instantOf(d)), same0.map(() => Date.UTC(2026, 0, 1) * 1000))
+    ok('T246 …all the same instant', same0.every(d => sameInstant(d, same0[0])))
+    ok('T247 .123001 and .123999: two instants (Date.parse would make them one)', !sameInstant('2026-01-01T00:00:00.123001Z', '2026-01-01T00:00:00.123999Z') && instantOf('2026-01-01T00:00:00.123999Z')! - instantOf('2026-01-01T00:00:00.123001Z')! === 998)
+    same('T247 not instants: no offset, impossible date, garbage, not a text', ['2026-01-01T00:00:00', '2026-02-30T00:00:00Z', '2026-01-01T24:00:00Z', 'yesterday', '', 1767225600000, null].map(d => instantOf(d)), [null, null, null, null, null, null, null])
+    ok('T247 an unreadable date is the same instant as nothing, not even itself', !sameInstant('yesterday', 'yesterday') && !sameInstant(undefined, undefined))
+
+    // ── S1: the newest 60, oldest first ──
+    for (const n of [0, 1, 59, 60, 61, 75, 150]) {
+      start(); cloud(n); await signIn('A')
+      same(`T248 ${n} scores in the cloud, none here: the newest 60, oldest first`, got(), range(Math.max(1, n - 59), n))
+    }
+    start(); cloud(150); await withLocal(range(141, 150).map(i => entry(i))); await pullPerfsFromCloud()
+    same('T249 here 141..150, cloud 1..150: 91..150', got(), range(91, 150))
+    start(); cloud(75); await withLocal(range(76, 80).map(i => entry(i))); await pullPerfsFromCloud()
+    same('T249 here newer than the cloud (76..80 never sent): 21..80, the newer ones kept', got(), range(21, 80))
+    start(); cloud(75); await withLocal(range(50, 75).map(i => entry(i))); await pullPerfsFromCloud()
+    same('T249 overlapping: 16..75, each once, stored as shown', [got(), stored()?.map(p => p.score)], [range(16, 75), range(16, 75)])
+    const offline = { date: new Date(T1 + 59 * 60_000 + 30_000).toISOString(), score: 999, grade: 'B', decisions: 3 }
+    start(); cloud(120); await withLocal([...range(1, 59).map(i => entry(i)), offline]); await pullPerfsFromCloud()
+    same('T250 a score never sent, older than the 60 newest: NOT pushed out by the cloud (the ones the cloud proves to have are)', got(), [999, ...range(61, 120)])
+    start(); cloud(120); srv.db.perf_scores.forEach(r => { if (r.score <= 59) r.score += 1000 }); await withLocal([...range(1, 59).map(i => entry(i)), offline]); await pullPerfsFromCloud()
+    same('T250 …nor the ones it cannot prove (the cloud has other values there)', got(), [...range(1, 59), 999, ...range(61, 120)])
+    start(); cloud(75); cloud(10, 'tournament', 101); srv.db.perf_scores.push(row('A', 'tournament', at(75), 7500)); await signIn('A')
+    same('T251 cash and tournament: independent, even at one instant', [got(), got('tournament')], [range(16, 75), [7500, ...range(101, 110)]])
+
+    // ── S2: one instant, however it is written ──
+    for (const v of ['2026-02-01T00:00:00+00:00', '2026-02-01T00:00:00.000000+00:00', '2026-02-01T01:00:00+01:00', '2026-02-01T00:00:00.000Z']) {
+      start(); srv.db.perf_scores.push(row('A', 'cash', v, 5)); await withLocal([{ date: '2026-02-01T00:00:00.000Z', score: 5, grade: 'B', decisions: 3 }]); srv.rawDates = true; await pullPerfsFromCloud()
+      same(`T252 here …000Z, cloud ${v}: one score, its text untouched, nothing written`, [got(), stored()?.map(p => p.date), lsWrites, events], [[5], ['2026-02-01T00:00:00.000Z'], 0, 0])
+    }
+    start(); srv.db.perf_scores.push(row('A', 'cash', '2026-02-01T00:00:00.123001Z', 5), row('A', 'cash', '2026-02-01T00:00:00.123999Z', 5)); await withLocal([{ date: '2026-02-01T00:00:00.123Z', score: 5, grade: 'B', decisions: 3 }]); await pullPerfsFromCloud()
+    same('T253 .123 here, .123001 and .123999 in the cloud: three events (same values, different microseconds)', [got(), stored()?.length], [[5, 5, 5], 3])
+    start(); await withLocal([{ date: 'yesterday', score: 4, grade: 'B', decisions: 3 }, { date: 'yesterday', score: 4, grade: 'B', decisions: 3 }, entry(1)]); await pullPerfsFromCloud(); await pullPerfsFromCloud()
+    same('T254 unreadable dates: never merged, kept first (oldest), nothing rewritten', [got(), lsWrites], [[4, 4, 1], 0])
+
+    // ── conflicts: same instant, other values ──
+    for (const [here, there] of [[50, 80], [80, 50]]) {
+      start(); srv.db.perf_scores.push(row('A', 'cash', at(1), there)); await withLocal([entry(1, { score: here })])
+      for (let n = 0; n < 10; n++) await pullPerfsFromCloud()
+      same(`T255 here ${here}, cloud ${there} at one instant: both kept, same order, 10 pulls, the cloud row untouched, nothing sent`, [got(), srv.db.perf_scores.map(r => r.score), srv.writes, lsWrites, events], [[50, 80], [there], 0, 1, 1])
+    }
+    start(); cloud(60); await withLocal([entry(1, { score: 1000 })]); await pullPerfsFromCloud()
+    same('T256 at the 60 limit, two versions of one instant count as ONE place: both kept', got(), [1, 1000, ...range(2, 60)])
+    srv.db.perf_scores.push(row('A', 'cash', at(61), 61)); await pullPerfsFromCloud()
+    same('T256 …one more: the version the cloud has goes out, the one only here stays', got(), [1000, ...range(2, 61)])
+
+    // ── duplicates already on this device (written by the old pull) ──
+    const dirty = (): Array<{ date: string; score: number; grade: string; decisions: number }> => [
+      ...range(38, 75).map(i => entry(i)), ...range(38, 59).map(i => ({ ...entry(i), date: at(i).replace('.000Z', '+00:00') })),
+    ].sort((a, b) => a.date.localeCompare(b.date))
+    const sharedBefore = (): string => JSON.stringify(Object.keys(localStorage).filter(k => !k.startsWith('yourpoker:user:')).sort().map(k => [k, localStorage.getItem(k)]))
+    start(); localStorage.setItem('yourpoker_perf_cash', JSON.stringify(dirty())); await withLocal([...dirty(), entry(76), { ...entry(76, { score: 760 }), date: at(76).replace('.000Z', '+00:00') }])
+    const shared = sharedBefore()
+    same('T257 duplicates on the disk are not shown, even before any repair', [got(), lsWrites], [[...range(38, 76), 760], 0])
+    srv.down = true; await pullPerfsFromCloud()
+    same('T257 repaired offline (no cloud needed): equivalents once, the two versions of 76 kept, written ONCE, nothing sent, no event', [stored()?.map(p => p.score), lsWrites, srv.writes, events], [[...range(38, 76), 760], 1, 0, 0])
+    await pullPerfsFromCloud(); await pullPerfsFromCloud()
+    same('T257 …and never again', lsWrites, 1)
+    same('T257 the old shared keys are untouched', sharedBefore(), shared)
+    srv.down = false
+    start(); await withLocal(dirty()); disk.full = true; await pullPerfsFromCloud()
+    same('T258 repair refused by a full disk: the disk as it was, the view still clean', [stored()?.length, got()], [60, range(38, 75)])
+    disk.full = false; await pullPerfsFromCloud(); same('T258 …done once there is room', stored()?.map(p => p.score), range(38, 75))
+    start(); cloud(75); await withLocal(dirty()); await pullPerfsFromCloud()
+    same('T259 the scores the duplicates had pushed out come back from the cloud: 16..75, one event', [got(), stored()?.length, events], [range(16, 75), 60, 1])
+    const snap = JSON.stringify(stored()); lsWrites = 0; events = 0; srv.writes = 0
+    for (let n = 0; n < 10; n++) { srv.rawDates = n % 2 === 0; await pullPerfsFromCloud() }
+    same('T260 10 more pulls, the dates written differently each time: nothing changes, nothing written, no event, nothing sent', [JSON.stringify(stored()) === snap, lsWrites, events, srv.writes], [true, 0, 0, 0])
+    srv.rawDates = false
+
+    // ── isolation, errors, timing ──
+    const midPull = async (between: () => Promise<void> | void): Promise<void> => {
+      srv.hold(); const p = pullPerfsFromCloud(); await settle(); const held = srv.take(); await between(); held.forEach(h => h.go()); await p; await settle()
+    }
+    start(); cloud(75); cloud(75, 'tournament'); await withLocal([]); await midPull(async () => { signOut(); await signIn('B') })
+    same('T261 A\'s pull answered after B signed in: nothing for B, nothing written for A', [got(), got('tournament'), stored('cash', 'B'), stored('tournament', 'B'), stored(), stored('tournament')], [[], [], null, null, [], null])
+    start(); cloud(75); await withLocal([]); await midPull(() => signOut())
+    same('T261 A signed out during the pull: nothing written', stored(), [])
+    start(); cloud(75); await withLocal([]); await midPull(() => { purgeUser('A') })
+    same('T261 A deleted during the pull: nothing recreated', Object.keys(localStorage).filter(k => k.startsWith('yourpoker:user:A:')), [])
+    reloadUserStorage()
+    start(); cloud(75); await withLocal([]); await midPull(() => { useAuthStore.getState().setSession(session('A')) })
+    same('T262 a token refresh (same account) during the pull: applied', got(), range(16, 75))
+    start(); cloud(75); await withLocal([]); disk.full = true; await pullPerfsFromCloud()
+    same('T263 full disk: nothing written, no event, no error', [stored(), events], [[], 0])
+    disk.full = false; await pullPerfsFromCloud(); same('T263 …room again: done, one event', [got(), events], [range(16, 75), 1])
+    start(); cloud(75); await withLocal([]); disk.blocked = true; let threw = false
+    try { await pullPerfsFromCloud(); loadPerfs('cash') } catch { threw = true }
+    disk.blocked = false; same('T263 storage blocked: no error, nothing shown', [threw, got()], [false, []])
+    start(); cloud(75); await signIn('A'); disk.full = true; savePerf('cash', entry(200)); await settle(); await pullPerfsFromCloud()
+    same('T264 a score held in this tab (disk full) stays shown through a pull', [got().at(-1), heldFor('A', 'perf_cash').length], [200, 1])
+    disk.full = false; await pullPerfsFromCloud()
+    same('T264 …room again: stored with the newest 60, released from memory', [stored()?.map(p => p.score), heldFor('A', 'perf_cash').length], [[...range(17, 75), 200], 0])
+    for (const how of ['down', 'throws'] as const) {
+      start(); cloud(75); await withLocal(range(70, 75).map(i => entry(i))); srv[how] = true; await pullPerfsFromCloud(); srv[how] = false
+      same(`T265 cloud unavailable (${how === 'down' ? 'error returned' : 'exception'}): nothing changes`, [got(), lsWrites, events], [range(70, 75), 0, 0])
+    }
+    start(); cloud(75); await signIn('A'); srv.db.perf_scores.push(row('A', 'cash', at(76), 76), row('A', 'cash', at(77), 77))
+    await midPull(async () => { savePerf('cash', entry(78)); await settle() })
+    same('T266 late cloud answer, a new score saved meanwhile: all of it, in order', got(), range(19, 78))
+    start(); cloud(75); await withLocal([]); await Promise.all([pullPerfsFromCloud(), pullPerfsFromCloud(), pullPerfsFromCloud()])
+    same('T267 three pulls at once: same result, no duplicate', [got(), stored()?.length], [range(16, 75), 60])
+    start(); cloud(5); srv.db.perf_scores.push(row('B', 'cash', at(3), 333)); await signIn('A'); signOut(); await signIn('B')
+    same('T268 same instant, two accounts: each its own', [got(), stored('cash', 'A')?.map(p => p.score)], [[333], range(1, 5)])
+
+    // ── PHASE 2.1.1 — the limit of 60 never removes the only known copy of a score ──
+    /** Lets `n` requests through, holds the next one, runs `between`, then answers it with `how`. */
+    const atRequest = async (n: number, between: () => Promise<void> | void, how: 'go' | 'fail' | 'refuse' = 'go'): Promise<void> => {
+      srv.hold(); const p = pullPerfsFromCloud()
+      for (let i = 0; i < n; i++) { await settle(); const h = srv.take(); srv.hold(); h.forEach(x => x.go()) }
+      await settle(); const h = srv.take(); await between(); h.forEach(x => x[how]()); await p; await settle()
+    }
+    const notice = (): unknown => useSaveNotice.getState().notice
+    const at0 = (): number[] | undefined => stored()?.filter(p => p.date === at(0)).map(p => p.score)
+    // defect 1: a restored second version
+    start(); cloud(75); await withLocal([entry(0)]); await pullPerfsFromCloud()
+    same('T269 a score only here, older than the cloud\'s newest 60: kept with them', [got(), stored()?.length], [[0, ...range(16, 75)], 61])
+    same('T269 a second version of it, restored: answered "restored" AND really stored, both versions', [restorePerfs('A', 'cash', [entry(0, { score: 99 })]), at0(), stored()?.length], [['restored'], [0, 99], 62])
+    reloadUserStorage(); same('T269 …after a restart too', loadPerfs('cash').filter(p => p.date === at(0)).map(p => p.score), [0, 99])
+    disk.full = true; const r269 = restorePerfs('A', 'cash', [entry(0, { score: 7 })]); disk.full = false
+    same('T269 the disk refuses: "failed", nothing destroyed', [r269, at0()], [['failed'], [0, 99]])
+    same('T269 the window the report uses stays the newest 60 instants', recentPerfs('cash').map(p => p.score), range(16, 75))
+    start(); localStorage.setItem('yourpoker.perf.cash', JSON.stringify([entry(5)])); const legacy = localStorage.getItem('yourpoker.perf.cash')
+    srv.db.perf_scores.push(row('A', 'cash', at(5), 5)); await withLocal([])
+    const hook = disk.before; disk.before = k => { if (k.endsWith(':perf_cash')) throw new Error('QuotaExceededError') }
+    const m1 = await migrateLegacy(); disk.before = hook
+    same('T269 migration: a restore the disk refused is not settled (tried again)', [m1?.state, m1?.settled.length, stored()], ['retry', 0, []])
+    same('T269 …not settled either by the next start within the recheck delay (the phase 1 rule)', [(await migrateLegacy())?.settled.length, stored()], [0, []])
+    const clock = Date.now; Date.now = () => clock() + 7 * 86_400_000; const m2 = await migrateLegacy(); Date.now = clock
+    same('T269 …and done once it is tried again, the old key untouched', [m2?.restored, stored()?.map(p => p.score), localStorage.getItem('yourpoker.perf.cash') === legacy], [1, [5], true])
+    // defect 2: the offline tidy-up
+    start(); cloud(75); await withLocal([entry(-2), entry(0), entry(0, { score: 7 }), ...range(16, 75).map(i => entry(i))])
+    srv.down = true; disk.full = true
+    savePerf('cash', entry(76)); savePerf('cash', entry(77)); savePerf('cash', entry(-1)); await settle()
+    same('T270 three scores held in this tab (disk full, cloud down), the player told', [heldFor('A', 'perf_cash').length, notice()], [3, 'lost'])
+    await pullPerfsFromCloud()
+    same('T270 disk still full: nothing released, nothing settled, nothing lost', [heldFor('A', 'perf_cash').length, stored()?.length, notice(), got().length], [3, 63, 'lost', 66])
+    disk.full = false; await pullPerfsFromCloud()
+    same('T270 room again, still offline: ALL written (the old ones only here are not assumed to be in the cloud), memory released, warning closed', [stored()?.map(p => p.score), heldFor('A', 'perf_cash').length, notice()], [[-2, -1, 0, 7, ...range(16, 77)], 0, null])
+    reloadUserStorage(); same('T270 …after a restart', got(), [-2, -1, 0, 7, ...range(16, 77)])
+    srv.down = false
+    // defect 3: a new score older than the 60 kept
+    start(); srv.down = true; await signIn('A'); writeUser('A', 'perf_cash', range(16, 75).map(i => entry(i)))
+    savePerf('cash', entry(0)); await settle()
+    same('T271 a new score older than the 60 here (late answer, wrong clock), cloud down: stored, nothing held, nothing to warn about', [at0(), stored()?.length, heldFor('A', 'perf_cash').length, notice()], [[0], 61, 0, null])
+    same('T271 …its date untouched; the report\'s window unchanged', [loadPerfs('cash')[0].date, recentPerfs('cash').map(p => p.score)], [at(0), range(16, 75)])
+    savePerf('cash', entry(75)); savePerf('cash', entry(75, { score: 5 })); await settle()
+    same('T271 same instant: same values once, other values beside it (nothing overwritten)', stored()?.filter(p => p.date === at(75)).map(p => p.score), [5, 75])
+    start(); srv.down = true; await signIn('A')
+    for (let i = 1; i <= 150; i++) { savePerf('cash', entry(i)); if ([61, 75, 150].includes(i)) same(`T272 ${i} scores saved offline in a row: ${i} on the disk`, [stored()?.length, heldFor('A', 'perf_cash').length], [i, 0]) }
+    reloadUserStorage(); signOut(); await signIn('A')
+    same('T272 closed and opened again (still offline): all 150; the window = the newest 60', [got().length, recentPerfs('cash').map(p => p.score)], [150, range(91, 150)])
+    savePerf('cash', { ...entry(0), date: new Date(T1 - 3 * 86_400_000).toISOString() }); await settle()
+    same('T272 a clock three days back: kept, first', [got()[0], got().length], [0, 151])
+    srv.down = false; for (let i = 200; i <= 260; i++) srv.db.perf_scores.push(row('A', 'cash', at(i), i))
+    events = 0; await pullPerfsFromCloud()
+    same('T272 back online, another history in the cloud: its newest 60 join, nothing only here leaves, one event', [got().length, recentPerfs('cash').map(p => p.score), events], [211, range(201, 260), 1])
+    lsWrites = 0; events = 0; srv.writes = 0
+    for (let n = 0; n < 10; n++) await pullPerfsFromCloud()
+    same('T272 …10 more pulls: nothing written, no event, nothing sent', [got().length, lsWrites, events, srv.writes], [211, 0, 0, 0])
+    // defect 4: the account changes while the proof is asked
+    for (const how of ['fail', 'refuse', 'go'] as const) {
+      for (const to of ['B', 'signed out', 'A again', 'deleted'] as const) {
+        start(); cloud(75); await withLocal([entry(0)])
+        await atRequest(2, async () => { if (to === 'deleted') { purgeUser('A'); return } signOut(); if (to === 'B') await signIn('B'); if (to === 'A again') await signIn('A') }, how)
+        const answer = how === 'fail' ? 'exception' : how === 'refuse' ? 'error returned' : 'late success'
+        if (to === 'deleted') same(`T273 A deleted during the proof (${answer}): nothing recreated, no event`, [Object.keys(localStorage).filter(k => k.startsWith('yourpoker:user:A:')), events], [[], 0])
+        else if (to === 'A again') same(`T273 A out and back during the proof (${answer}): only the new sign-in's pull counts`, [stored()?.map(p => p.score), events], [[0, ...range(16, 75)], 1])
+        else same(`T273 A → ${to} during the proof (${answer}): the old pull stops, A untouched, no event`, [stored()?.map(p => p.score), stored('cash', 'B'), events], [[0], null, 0])
+        reloadUserStorage()
+      }
+    }
+    start(); cloud(75); await withLocal([entry(0)]); await atRequest(2, () => { useAuthStore.getState().setSession(session('A')) }, 'go')
+    same('T273 a token refresh during the proof: the pull goes on', [stored()?.map(p => p.score), events], [[0, ...range(16, 75)], 1])
+    start(); cloud(75); cloud(75, 'tournament'); await withLocal([]); await atRequest(1, async () => { signOut(); await signIn('B') }, 'go')
+    same('T273 A → B after the first format was merged: the second stops, no event under B', [stored('tournament')?.length, stored(), stored('tournament', 'B'), events], [60, [], null, 0])
+    start(); cloud(75); await withLocal([...range(-120, -1).map(i => entry(i))]); const before274 = srv.requests; await pullPerfsFromCloud()
+    same('T274 120 scores to prove: asked in bounded batches, none proven, all kept', [srv.requests - before274, got().length], [2 + 3, 180])
+
+    // ── PHASE 2.1.2 — restoring: "present" means ON THE DISK, not in this tab's memory ──
+    const P = entry(5), Pz = { ...P, date: P.date.replace('.000Z', '+00:00') }, heldP = (): number => heldFor('A', 'perf_cash').length
+    const failPerf = (): (() => void) => { const h = disk.before; disk.before = k => { if (k.endsWith(':perf_cash')) throw new Error('QuotaExceededError') }; return () => { disk.before = h } }
+    start(); await withLocal([P])
+    same('T275 on the disk: present, nothing written', [restorePerfs('A', 'cash', [P]), lsWrites], [['present'], 0])
+    same('T275 on the disk under another writing of the instant: present', [restorePerfs('A', 'cash', [Pz]), lsWrites], [['present'], 0])
+    same('T275 a contradictory version: restored beside it', [restorePerfs('A', 'cash', [entry(5, { score: 9 })]), stored()?.map(p => p.score)], [['restored'], [5, 9]])
+    start(); await withLocal([]); disk.full = true; srv.down = true; savePerf('cash', { ...P }); await settle(); srv.down = false
+    same('T276 a score only in this tab\'s memory (disk full), the player told', [heldP(), stored(), notice()], [1, [], 'lost'])
+    same('T276 restoring it while the disk still refuses: failed — kept in memory, warning kept, disk empty', [restorePerfs('A', 'cash', [P]), heldP(), stored(), notice()], [['failed'], 1, [], 'lost'])
+    disk.full = false
+    same('T277 storage back: restored = really on the disk, memory released, warning closed', [restorePerfs('A', 'cash', [P]), stored()?.map(p => p.score), heldP(), notice()], [['restored'], [5], 0, null])
+    reloadUserStorage(); same('T277 …after a restart', loadPerfs('cash').map(p => p.score), [5])
+    start(); await withLocal([P]); hold('A', 'perf_cash', [{ ...P }])
+    same('T278 on the disk AND in memory: present, nothing written', [restorePerfs('A', 'cash', [P]), lsWrites], [['present'], 0])
+    start(); await withLocal([]); let undo = failPerf()
+    same('T279 twice in one call (two writings), the final write fails: both failed', [restorePerfs('A', 'cash', [P, Pz]), stored()], [['failed', 'failed'], []])
+    undo(); same('T279 …it succeeds: both restored, stored once', [restorePerfs('A', 'cash', [P, Pz]), stored()?.map(p => p.score)], [['restored', 'restored'], [5]])
+    start(); await withLocal([entry(1)]); undo = failPerf()
+    same('T280 the final write fails: nothing claimed restored, what was there untouched', [restorePerfs('A', 'cash', [P, entry(1)]), stored()?.map(p => p.score)], [['failed', 'present'], [1]])
+    undo()
+    start(); localStorage.setItem('yourpoker.perf.cash', JSON.stringify([P])); srv.db.perf_scores.push(row('A', 'cash', P.date, 5)); await withLocal([]); hold('A', 'perf_cash', [{ ...P }])
+    undo = failPerf(); const g1 = await migrateLegacy(); undo()
+    same('T281 migration: that score only in memory, the disk refusing → not settled, still in memory', [g1?.state, g1?.settled.length, stored(), heldP()], ['retry', 0, [], 1])
+    const clk = Date.now; Date.now = () => clk() + 7 * 86_400_000; const g2 = await migrateLegacy(); Date.now = clk
+    same('T281 …disk back: on the disk, settled, memory released', [g2?.settled.length, stored()?.map(p => p.score), heldP()], [1, [5], 0])
+    // a score held in memory, then let go because the cloud proves it: its warning goes with it
+    start(); await withLocal(range(16, 75).map(i => entry(i))); disk.full = true; srv.down = true; savePerf('cash', entry(0)); await settle(); srv.down = false
+    srv.db.perf_scores.push(...range(16, 75).map(i => row('A', 'cash', at(i), i)), row('A', 'cash', at(0), 0))      // the server had it (answer lost)
+    same('T282 a score held (disk full), the player told it is lost', [heldP(), notice()], [1, 'lost'])
+    await atRequest(1, () => { disk.full = false })
+    same('T282 the cloud proves it and the limit lets it go: memory released AND warning closed', [heldP(), stored()?.length, notice()], [0, 60, null])
+
+    ;(G2.window as EventTarget).removeEventListener(PERF_SYNCED_EVENT, onEvent)
+    if (!hadWindow) delete G2.window
+    disk.before = before0; disk.full = false; disk.blocked = false; srv.down = false; srv.throws = false; srv.rawDates = false
+  }
+  fresh()
 
   section('Source guard')
   const src = join(process.cwd(), 'src/renderer/src')

@@ -46,7 +46,7 @@ import { useUpgrade } from '../store/upgradeStore'
 import { useUsage } from '../store/usageStore'
 import { createTableLife } from '../lib/tableLife'
 import type { Uid } from '../lib/userStorage'
-import { loadPerfs, savePerf } from '../lib/perfStore'
+import { recentPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
 import { LeaveTableModal } from '../components/SessionDialogs'
@@ -2770,7 +2770,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     setPerfLoading(true)
     void evaluateSessionAsync(handHistoryRef.current).then(ev => {
       const kind: SessionKind = tournament ? 'tournament' : 'cash'
-      const prev = loadPerfs(kind, owner)
+      const prev = recentPerfs(kind, owner)      // the progression window: the newest 60 (all are kept)
       const avg = prev.length ? Math.round(prev.reduce((s, p) => s + p.score, 0) / prev.length) : null
       savePerf(kind, { date: new Date().toISOString(), score: ev.score, grade: ev.grade, decisions: ev.decisions }, owner)
       setPerfTrend({ avg, prevCount: prev.length })

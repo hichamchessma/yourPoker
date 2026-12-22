@@ -39,6 +39,7 @@ import { supabase } from './supabase'
 import { storedSession } from './leaveAccount'
 import { CLOUD_MAX_HANDS, HISTORY_SYNCED_EVENT, restoreSessions, storedSessions, type SavedSession, type SessionKind } from './historyStore'
 import { PERF_SYNCED_EVENT, restorePerfs, type PerfEntry } from './perfStore'
+import { sameInstant } from './instant'
 import { currentEpoch, currentUid, isCurrent, isOpen, readUser, writeUser, type RestoreResult, type Uid } from './userStorage'
 
 const KINDS: SessionKind[] = ['tournament', 'cash']
@@ -113,7 +114,8 @@ export function judgeSession(s: unknown, kind: SessionKind, row: Row | undefined
 
 export function judgePerf(p: unknown, kind: SessionKind, rows: Row[], a: Account): Verdict {
   if (!isPerf(p)) return 'corrupt'
-  const row = rows.find(r => r.user_id === a.uid && r.kind === kind && ms(r.scored_at) === ms(p.date))
+  // the instant to the microsecond, whatever the writing (lib/instant.ts) — the proof is otherwise unchanged
+  const row = rows.find(r => r.user_id === a.uid && r.kind === kind && sameInstant(r.scored_at, p.date))
   if (!row) return 'noRow'
   if (Number(row.score) !== p.score || row.grade !== p.grade || Number(row.decisions) !== p.decisions) return 'mismatch'
   return tooOld(p.date, a) ? 'beforeAccount' : 'proven'

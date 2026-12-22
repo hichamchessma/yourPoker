@@ -7,7 +7,21 @@ type Row = Record<string, any>
 import { beginSignIn as realBegin, configureAuthStorage, isRefused as realRefused } from '../../src/renderer/src/lib/authStorage'
 configureAuthStorage('sb-test-auth-token', true)      // the app's real adapter instance (its fence is consulted below)
 
-export interface Held { table: string; verb: string; user: string | null; go: () => void }
+/** A request held on its way: `go` answers it as usual, `fail` throws (fetch failure), `refuse` returns `{ error }`. */
+export interface Held { table: string; verb: string; user: string | null; go: () => void; fail: () => void; refuse: () => void }
+
+// timestamptz, like PostgreSQL + PostgREST: compared, keyed and sorted by INSTANT, to the microsecond
+// (written independently of the app's lib/instant.ts on purpose), returned in UTC as "…+00:00".
+const TIMESTAMPTZ = new Set(['scored_at', 'played_at'])
+function micros(v: unknown): number {
+  const t = String(v), frac = /\.(\d+)/.exec(t), base = Date.parse(t.replace(/\.\d+/, ''))
+  return Number.isNaN(base) ? NaN : base * 1000 + (frac ? Math.round(Number(`0.${frac[1]}`) * 1e6) : 0)
+}
+function pgText(v: unknown): string {
+  const u = micros(v), frac = String(((u % 1e6) + 1e6) % 1e6).padStart(6, '0').replace(/0+$/, '')
+  return new Date(Math.floor(u / 1e6) * 1000).toISOString().slice(0, 19) + (frac ? `.${frac}` : '') + '+00:00'
+}
+const value = (k: string, v: unknown): unknown => (TIMESTAMPTZ.has(k) ? micros(v) : v)
 
 export const isSupabaseConfigured = true
 
@@ -16,6 +30,12 @@ export const srv = {
   token: null as string | null,
   db: { sessions: [] as Row[], perf_scores: [] as Row[], daily_usage: [] as Row[], subscriptions: [] as Row[] } as Record<string, Row[]>,
   down: false,
+  /** The call throws (fetch failure) instead of returning `{ error }`. */
+  throws: false,
+  /** timestamptz returned as they were sent instead of PostgREST's "+00:00" text. */
+  rawDates: false,
+  /** Writes (upsert, delete) that reached the server. */
+  writes: 0,
   /** Writes are answered with `{ error }`, nothing is thrown. */
   reject: false,
   /** When each account was created (default: 1 Jan 2026). */
@@ -41,7 +61,7 @@ export const srv = {
   refused: 0,
   /** When set, every new request waits here until released; reads were computed when they left. */
   held: null as Held[] | null,
-  reset(): void { this.token = null; this.down = false; this.reject = false; this.created = {}; this.names = {}; this.signOuts = 0; this.passwords = []; this.revoked = []; this.pwError = null; this.gate = null; this.requests = 0; this.refused = 0; this.fenced.clear(); this.remote = []; this.afterFence = () => {}; this.held = null; for (const t of Object.keys(this.db)) this.db[t] = [] },
+  reset(): void { this.token = null; this.down = false; this.throws = false; this.rawDates = false; this.writes = 0; this.reject = false; this.created = {}; this.names = {}; this.signOuts = 0; this.passwords = []; this.revoked = []; this.pwError = null; this.gate = null; this.requests = 0; this.refused = 0; this.fenced.clear(); this.remote = []; this.afterFence = () => {}; this.held = null; for (const t of Object.keys(this.db)) this.db[t] = [] },
   hold(): void { this.held = [] },
   /** Stop holding, and hand over what was held: the caller delivers it when (and in the order) it wants. */
   take(): Held[] { const h = this.held ?? []; this.held = null; return h },
@@ -61,8 +81,8 @@ class Query {
   select(): this { return this }
   order(k: string, o?: { ascending?: boolean }): this { this.sort = [k, o?.ascending === false ? -1 : 1]; return this }
   limit(n: number): this { this.max = n; return this }
-  eq(k: string, v: unknown): this { this.tests.push(r => r[k] === v); return this }
-  in(k: string, vs: unknown[]): this { const n = (x: unknown) => (k === 'scored_at' ? Date.parse(String(x)) : x); const set = new Set(vs.map(n)); this.tests.push(r => set.has(n(r[k]))); return this }
+  eq(k: string, v: unknown): this { this.tests.push(r => value(k, r[k]) === value(k, v)); return this }
+  in(k: string, vs: unknown[]): this { const set = new Set(vs.map(x => value(k, x))); this.tests.push(r => set.has(value(k, r[k]))); return this }
   gte(k: string, v: string): this { this.tests.push(r => r[k] >= v); return this }
   maybeSingle(): this { this.single = true; return this }
   upsert(row: Row): this { this.verb = 'upsert'; this.row = JSON.parse(JSON.stringify(row)); return this }
@@ -73,18 +93,24 @@ class Query {
     srv.requests++
     const mine = (r: Row): boolean => r.user_id === user && this.tests.every(t => t(r))
     const hits = rows.filter(mine)
-    if (this.sort) { const [k, d] = this.sort; hits.sort((a, b) => (a[k] < b[k] ? -d : a[k] > b[k] ? d : 0)) }
+    // sorted BEFORE the limit, as the database does
+    if (this.sort) { const [k, d] = this.sort; hits.sort((a, b) => { const x = value(k, a[k]) as number, y = value(k, b[k]) as number; return x < y ? -d : x > y ? d : 0 }) }
     const found: Row[] = JSON.parse(JSON.stringify(hits.slice(0, this.max)))
-    const down = srv.down
-    if (srv.held) await new Promise<void>(go => srv.held!.push({ table: this.table, verb: this.verb, user, go }))
+    if (!srv.rawDates) for (const r of found) for (const k of TIMESTAMPTZ) if (k in r && r[k] != null) r[k] = pgText(r[k])
+    const down = srv.down, throws = srv.throws
+    let outcome = 'go' as 'go' | 'fail' | 'refuse'
+    if (srv.held) await new Promise<void>(r => srv.held!.push({ table: this.table, verb: this.verb, user, go: () => r(), fail: () => { outcome = 'fail'; r() }, refuse: () => { outcome = 'refuse'; r() } }))
     else await Promise.resolve()
+    if (throws || outcome === 'fail') throw new TypeError('Failed to fetch')
+    if (outcome === 'refuse') return { data: null, error: { message: 'network' } }
     if (down) return { data: null, error: { message: 'network' } }
+    if (this.verb !== 'select') srv.writes++
     if (this.verb === 'select') return { data: this.single ? found[0] ?? null : found, error: null }
     if (this.verb === 'delete') { srv.db[this.table] = srv.db[this.table].filter(r => !mine(r)); return { data: null, error: null } }
     if (user === null || this.row.user_id !== user) { srv.refused++; return { data: null, error: { message: 'RLS' } } }
     if (srv.reject) return { data: null, error: { message: 'value too large' } }
     const pk = this.table === 'sessions' ? ['user_id', 'id'] : this.table === 'daily_usage' ? ['user_id', 'day'] : ['user_id', 'kind', 'scored_at']
-    const old = srv.db[this.table].find(r => pk.every(k => r[k] === this.row[k]))
+    const old = srv.db[this.table].find(r => pk.every(k => value(k, r[k]) === value(k, this.row[k])))
     if (!old) srv.db[this.table].push(this.row)
     else if (this.table === 'daily_usage') { old.hands = Math.max(old.hands, this.row.hands); old.premium = Math.max(old.premium, this.row.premium) }
     else Object.assign(old, this.row)
