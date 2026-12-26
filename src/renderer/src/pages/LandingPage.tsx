@@ -139,10 +139,10 @@ export default function LandingPage() {
   const signup = () => navigate('/auth?mode=signup')   // every "start free" CTA lands on the sign-up form
   const user = useAuthStore(s => s.user)
   // signed-in → straight to the Stripe Payment Link; signed-out → account first; closed → Pricing notice
-  const goPro = (cycle: Cycle) => {
-    const r = startCheckout(cycle, user)
+  const goPro = async (cycle: Cycle) => {
+    const r = await startCheckout(cycle, user)
     if (r === 'auth') signup()
-    else if (r === 'off') navigate('/pricing')
+    else if (r === 'off' || r === 'pro') navigate('/pricing')      // already PRO: Pricing says so (and links the portal)
   }
   const [demoOpen, setDemoOpen] = useState(false)
   const toDemo = () => { void loadDemo(); setDemoOpen(true) }

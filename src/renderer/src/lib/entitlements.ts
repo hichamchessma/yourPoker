@@ -12,6 +12,7 @@ import { supabase } from './supabase'
 import { track } from './analytics'
 import { signedInAs } from './cloudOwner'
 import { currentEpoch, currentUid, isCurrent, onUserSwitch, readUser, writeUser } from './userStorage'
+import { checkoutReturn, RETURN_POLL } from './checkoutReturn'
 
 // `at` = when the check was SENT: answers can come back out of order (two checks, two tabs),
 // and the most recently asked one wins.
@@ -62,34 +63,48 @@ export async function refreshProFromServer(): Promise<void> {
   } catch { /* ignore — offline / not configured */ }
 }
 
-// The Stripe Payment Link of a billing cycle, or null while checkout is closed (not configured).
-// client_reference_id = the Supabase user id → the webhook maps the payment back to the account
-// (checkout.session.completed); prefilled_email saves the player from typing it again.
-export function checkoutUrl(cycle: 'monthly' | 'yearly', email?: string, userId?: string): string | null {
-  // a value pasted into the Vercel dashboard easily carries a space / line break (or quotes):
-  // strip them so the query string below always lands on the real link
-  const base = String((cycle === 'yearly'
-    ? import.meta.env.VITE_STRIPE_CHECKOUT_YEARLY
-    : import.meta.env.VITE_STRIPE_CHECKOUT_MONTHLY) ?? '').replace(/\s+/g, '').replace(/^["']|["']$/g, '')
-  if (!base) return null
-  try {
-    const url = new URL(base)
-    if (userId) url.searchParams.set('client_reference_id', userId)
-    if (email) url.searchParams.set('prefilled_email', email)
-    return url.toString()
-  } catch { return base }
+// ── Back from the payment ──
+// The Payment Links send the player back to `…?checkout=success` (Stripe → Payment Link → after payment). The
+// webhook may land a few seconds AFTER that: the status is read again every few seconds until PRO shows, for
+// about a minute (then the usual moments take over: sign-in, token refresh, next start).
+export function watchCheckoutReturn(): void {
+  if (typeof window === 'undefined') return
+  const clean = checkoutReturn(window.location.href)
+  if (clean === null) return
+  window.history.replaceState(window.history.state, '', clean)      // a reload doesn't start it again
+  let n = 0
+  const tick = (): void => {
+    if (useEntitlements.getState().isPro || ++n > RETURN_POLL.tries) return
+    void refreshProFromServer().finally(() => { if (!useEntitlements.getState().isPro) setTimeout(tick, RETURN_POLL.everyMs) })
+  }
+  tick()
 }
 
-/** "S'abonner" from anywhere (landing, Pricing, upgrade modal): a logged-out visitor signs in
- *  FIRST (a payment without client_reference_id could never be linked to an account), then the
- *  browser leaves for Stripe. 'off' = checkout not configured → the caller shows a notice. */
-export function startCheckout(cycle: 'monthly' | 'yearly', user: { id: string; email?: string | null } | null): 'auth' | 'redirect' | 'off' {
+/** "S'abonner" from anywhere (landing, Pricing, upgrade modal). A logged-out visitor signs in FIRST;
+ *  then api/create-checkout-session.ts creates the Stripe Checkout Session SERVER-SIDE for the account
+ *  of the access token (never an id from the URL) and the browser leaves for Stripe.
+ *  'pro' = already PRO (here, or the server sees a subscription that still bills → status re-read);
+ *  'off' = checkout not configured / unreachable → the caller shows a notice. */
+export async function startCheckout(cycle: 'monthly' | 'yearly', user: { id: string; email?: string | null } | null): Promise<'auth' | 'redirect' | 'off' | 'pro'> {
   if (!user) return 'auth'
-  const url = checkoutUrl(cycle, user.email ?? undefined, user.id)
-  if (!url) return 'off'
-  track('checkout_started', { cycle })
-  window.location.href = url
-  return 'redirect'
+  if (useEntitlements.getState().isPro) return 'pro'
+  try {
+    const { data } = await supabase.auth.getSession()
+    const token = data?.session?.access_token
+    if (!token || data.session?.user?.id !== user.id) return 'auth'
+    const r = await fetch('/api/create-checkout-session', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cycle }),
+    })
+    if (r.status === 401) return 'auth'
+    if (r.status === 409) { await refreshProFromServer(); return 'pro' }
+    const body = r.ok ? await r.json().catch(() => null) : null
+    if (typeof body?.url !== 'string' || !body.url.startsWith('https://')) return 'off'
+    track('checkout_started', { cycle })
+    window.location.href = body.url
+    return 'redirect'
+  } catch { return 'off' }
 }
 
 // Features reserved for Pro (used for menu badges + page gates). Easy to re-split.

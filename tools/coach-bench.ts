@@ -19,7 +19,10 @@ import { generateBarrelSpot, generateBalancedSpot, PLAN_MIX, startBarrel, barrel
 import { handClass as mkHandClass, playWith, opponentsOf } from '../src/renderer/src/lib/marrakechSim'
 import { severityOf, evLossOf, reflexOf, debriefHand } from '../src/renderer/src/lib/handDebrief'
 import { createHmac } from 'crypto'
-import { verifyStripeSignature, statusOf, planOf, periodEndOf } from '../api/_stripe'
+import { verifyStripeSignature, statusOf, planOf, periodEndOf, processEvent, REVIEW, type SubRecord, type WebhookDeps } from '../api/_stripe'
+import { refundDuplicate, STRIPE_VERSION } from '../api/_refund'
+import { createCheckout, checkoutForm, checkoutKey, CHECKOUT_WINDOW_MS, type CheckoutDeps } from '../api/_checkout'
+import { checkoutReturn, RETURN_POLL } from '../src/renderer/src/lib/checkoutReturn'
 import { authErrorOf, isExistingAccount } from '../src/renderer/src/lib/authErrors'
 import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_account'
 import { broadwayBlock, splitBroadwayMarkers, comboCat, boardCats, hudVisible, rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
@@ -1317,6 +1320,303 @@ console.log('AA. Freemium (gratuit vs PRO):')
   t(planOf(subOf('active', false, 'year')) === 'yearly' && planOf(subOf('active')) === 'monthly' &&
     periodEndOf(subOf('active')) === new Date(ts * 1000).toISOString() && periodEndOf({ current_period_end: ts }) === new Date(ts * 1000).toISOString(),
     'webhook Stripe : plan monthly / yearly + fin de période lue sur l’abonnement OU sur son item')
+  // Webhook events (api/_stripe.ts processEvent) on an in-memory database + Stripe: the state is always read LIVE
+  {
+    const rows: SubRecord[] = [], live: Record<string, any> = {}, cancelled: string[] = [], refunded: string[] = []
+    // the database's compare-and-swap, as PostgreSQL does it (UPDATE … WHERE ls_subscription_id = expected / INSERT … ON CONFLICT DO NOTHING)
+    const swapIn = (tbl: SubRecord[]) => async (u: string, exp: string | null, f: Omit<SubRecord, 'user_id'>) => {
+      const r = tbl.find(x => x.user_id === u)
+      if ((r?.ls_subscription_id ?? null) !== exp) return false
+      if (r) Object.assign(r, f); else tbl.push({ user_id: u, ...f })
+      return true
+    }
+    const d: WebhookDeps = {
+      rowOfUser: async u => rows.find(r => r.user_id === u) ?? null,
+      rowOfSub: async s => rows.find(r => r.ls_subscription_id === s) ?? null,
+      swap: swapIn(rows),
+      getSub: async s => (live[s] ? JSON.parse(JSON.stringify(live[s])) : 'gone'),
+      cancelSub: async s => { if (live[s]) live[s].status = 'canceled'; cancelled.push(s); return true },
+      refundSub: async s => { refunded.push(s); return { state: 'refunded' as const, detail: '' } },
+    }
+    const mk = (id: string, status = 'active', o: object = {}) => { live[id] = { id, status, cancel_at_period_end: false, metadata: {}, items: { data: [{ price: { recurring: { interval: 'month' } }, current_period_end: ts }] }, ...o } }
+    const ev = (type: string, object: object) => processEvent({ type, data: { object } }, d)
+    const paid = (u: string, s: string) => ev('checkout.session.completed', { mode: 'subscription', client_reference_id: u, subscription: s })
+    const upd = (s: string, stale: object = {}) => ev('customer.subscription.updated', { id: s, ...stale })      // the payload is never trusted
+    const st = (u: string) => { const r = rows.find(x => x.user_id === u); return r ? `${r.status}:${r.ls_subscription_id}` : 'none' }
+    mk('sub_A'); await paid('A', 'sub_A'); await paid('A', 'sub_A'); await upd('sub_A')
+    t(st('A') === 'active:sub_A' && !cancelled.length && !refunded.length, 'Stripe : paiement → PRO ; le même événement 2× (et son updated) → rien de plus, aucune résiliation')
+    live.sub_A.status = 'unpaid'; await upd('sub_A'); const unpaid = st('A')
+    live.sub_A.status = 'active'; await upd('sub_A', { status: 'unpaid' })
+    t(unpaid === 'expired:sub_A' && st('A') === 'active:sub_A', 'Stripe (I1) : impayé → FREE, facture régularisée → PRO rétabli (même si l’événement reçu dit encore unpaid)')
+    live.sub_A.status = 'paused'; await ev('customer.subscription.paused', { id: 'sub_A' }); const paused = st('A')
+    live.sub_A.status = 'active'; await ev('customer.subscription.resumed', { id: 'sub_A' })
+    t(paused === 'expired:sub_A' && st('A') === 'active:sub_A', 'Stripe (I1) : abonnement mis en pause → FREE, repris → PRO')
+    live.sub_A.status = 'canceled'; await ev('customer.subscription.deleted', { id: 'sub_A' }); await upd('sub_A', { status: 'active' }); await paid('A', 'sub_A')
+    t(st('A') === 'expired:sub_A', 'Stripe : résilié → FREE ; un ancien « updated: active » ou le checkout rejoués APRÈS ne le ressuscitent pas (état lu en direct)')
+    delete live.sub_A; await upd('sub_A'); t(st('A') === 'expired:sub_A', 'Stripe : abonnement inconnu de Stripe (404) → FREE')
+    // out of order: the subscription's own events before its checkout
+    mk('sub_B', 'active', { cancel_at_period_end: true }); const early = await upd('sub_B'); await paid('B', 'sub_B')
+    t(/not linked/.test(early) && st('B') === 'cancelled:sub_B', 'Stripe : updated reçu AVANT le checkout → ignoré, puis le checkout lit l’état réel (résiliation en fin de période conservée)')
+    // I3 duplicates
+    mk('sub_C1'); await paid('C', 'sub_C1'); mk('sub_C2'); const dup = await paid('C', 'sub_C2'); await paid('C', 'sub_C2'); await upd('sub_C2'); await ev('customer.subscription.deleted', { id: 'sub_C2' })
+    t(/duplicate/.test(dup) && st('C') === 'active:sub_C1' && live.sub_C2.status === 'canceled' && live.sub_C1.status === 'active' && cancelled.filter(s => s === 'sub_C2').length >= 1 && !cancelled.includes('sub_C1') &&
+      refunded.includes('sub_C2') && !refunded.includes('sub_C1'),
+      'Stripe (I3) : 2e abonnement alors que le 1er facture encore → le 2e est REMBOURSÉ puis résilié, la référence existante est GARDÉE (même avec les événements rejoués)')
+    mk('sub_D1', 'active', { cancel_at_period_end: true }); await paid('D', 'sub_D1'); mk('sub_D2'); await paid('D', 'sub_D2')
+    t(st('D') === 'active:sub_D2' && live.sub_D1.status === 'active' && !cancelled.includes('sub_D1') && !cancelled.includes('sub_D2'), 'Stripe (I3) : l’ancien se termine en fin de période → le nouveau est lié, l’ancien n’est pas touché (déjà payé)')
+    mk('sub_E1', 'unpaid'); await paid('E', 'sub_E1'); mk('sub_E2'); await paid('E', 'sub_E2')
+    t(st('E') === 'active:sub_E2' && live.sub_E1.status === 'canceled', 'Stripe (I3) : l’ancien est impayé (pourrait reprendre) → résilié, le nouveau est lié')
+    mk('sub_F1', 'canceled'); rows.push({ user_id: 'F', status: 'expired', plan: 'monthly', ls_subscription_id: 'sub_F1', current_period_end: null }); mk('sub_F2'); await paid('F', 'sub_F2')
+    t(st('F') === 'active:sub_F2', 'Stripe : réabonnement après résiliation → le nouveau est lié')
+    // the checkout event lost: the subscription's own event links it (its metadata was written at creation, server-side)
+    mk('sub_G1', 'active', { metadata: { user_id: 'G' } }); await ev('customer.subscription.created', { id: 'sub_G1' })
+    t(st('G') === 'active:sub_G1', 'Stripe : checkout.session.completed jamais reçu → customer.subscription.created (metadata posée à la création) lie l’abonnement')
+    mk('sub_K1', 'active', { metadata: { user_id: 'K' } }); const wrong = await paid('Z', 'sub_K1')
+    t(/another account/.test(wrong) && st('Z') === 'none' && !cancelled.includes('sub_K1'), 'Stripe : checkout dont l’abonnement a été créé pour un AUTRE compte → jamais rattaché au mauvais compte')
+    // a world where several webhooks run AT THE SAME TIME: each one reads, then the others run (the read is stale when it writes)
+    const world = () => {
+      const tbl: SubRecord[] = [], lv: Record<string, any> = {}, can: string[] = [], ref: string[] = []
+      const pause = () => new Promise(z => setTimeout(z, 3))
+      const dd: WebhookDeps = {
+        rowOfUser: async u => { const r = tbl.find(x => x.user_id === u); const seen = r ? { ...r } : null; await pause(); return seen },
+        rowOfSub: async s => { const r = tbl.find(x => x.ls_subscription_id === s); const seen = r ? { ...r } : null; await pause(); return seen },
+        swap: swapIn(tbl),
+        getSub: async s => { const v = lv[s] ? JSON.parse(JSON.stringify(lv[s])) : 'gone'; await pause(); return v },
+        cancelSub: async (s, why) => { if (lv[s]) { lv[s].status = 'canceled'; lv[s].cancellation_details = { comment: why } } can.push(s); return true },
+        refundSub: async s => { ref.push(s); return { state: 'refunded' as const, detail: '' } },
+      }
+      const sub = (id: string, owner: string | null, interval = 'month') => { lv[id] = { id, status: 'active', cancel_at_period_end: false, metadata: owner ? { user_id: owner } : {}, items: { data: [{ price: { recurring: { interval } }, current_period_end: ts }] } } }
+      const billingNow = () => Object.values(lv).filter((x: any) => x.status === 'active').map((x: any) => x.id)
+      const refOf = (u: string) => tbl.find(r => r.user_id === u)?.ls_subscription_id ?? null
+      const run = (type: string, object: object) => processEvent({ type, data: { object } }, dd)
+      return { tbl, lv, can, ref, dd, sub, billingNow, refOf, run }
+    }
+    // Codex's case: two checkout.session.completed for one account processed AT THE SAME TIME, no metadata to catch it afterwards
+    {
+      const w = world(); w.sub('sub_H1', null); w.sub('sub_H2', null)
+      await Promise.all(['sub_H1', 'sub_H2'].map(s => w.run('checkout.session.completed', { mode: 'subscription', client_reference_id: 'H', subscription: s })))
+      for (const s of ['sub_H1', 'sub_H2']) await w.run('customer.subscription.updated', { id: s })
+      const b = w.billingNow(), other = b[0] === 'sub_H1' ? 'sub_H2' : 'sub_H1'
+      t(b.length === 1 && b[0] === w.refOf('H') && w.ref.includes(other) && w.can.includes(other) && !w.ref.includes(b[0]),
+        `Stripe (I3) : deux checkouts SIMULTANÉS pour un compte, sans metadata → un seul abonnement facture et c'est celui enregistré, l'autre est remboursé + résilié (facturés : ${b.join(',')}, enregistré : ${w.refOf('H')})`)
+    }
+    // the same with ALL their events at once (2 checkouts + 2 created + 2 updated), in every order
+    {
+      let ok = 0
+      for (let k = 0; k < 6; k++) {
+        const w = world(); w.sub('sub_J1', 'J'); w.sub('sub_J2', 'J', 'year')
+        const evs: [string, object][] = [
+          ['checkout.session.completed', { mode: 'subscription', client_reference_id: 'J', subscription: 'sub_J1' }],
+          ['checkout.session.completed', { mode: 'subscription', client_reference_id: 'J', subscription: 'sub_J2' }],
+          ['customer.subscription.created', { id: 'sub_J1' }], ['customer.subscription.created', { id: 'sub_J2' }],
+          ['customer.subscription.updated', { id: 'sub_J1' }], ['customer.subscription.updated', { id: 'sub_J2' }],
+        ]
+        const order = evs.map((e, i) => [e, (i * 7 + k * 5) % 11] as const).sort((x, y) => x[1] - y[1]).map(x => x[0])
+        await Promise.all(order.map(([ty, o]) => w.run(ty, o)))
+        const b = w.billingNow()
+        if (b.length === 1 && b[0] === w.refOf('J') && w.ref.length >= 1 && !w.ref.includes(b[0])) ok++
+      }
+      t(ok === 6, `Stripe (I3) : 2 abonnements d'un compte, leurs 6 événements traités en même temps (6 ordres) → toujours UN abonnement facturé, enregistré, l'autre remboursé (${ok}/6)`)
+    }
+    // a refund that fails: error → Stripe retries the event → refunded THEN cancelled (never cancelled without refund)
+    {
+      const w = world(); w.sub('sub_L1', 'L'); w.sub('sub_L2', 'L')
+      await w.run('checkout.session.completed', { mode: 'subscription', client_reference_id: 'L', subscription: 'sub_L1' })
+      let fails = 1, threw = false
+      const dd: WebhookDeps = { ...w.dd, refundSub: async s => { if (fails-- > 0) throw new Error('stripe 500'); w.ref.push(s); return { state: 'refunded' as const, detail: '' } } }
+      try { await processEvent({ type: 'checkout.session.completed', data: { object: { mode: 'subscription', client_reference_id: 'L', subscription: 'sub_L2' } } }, dd) } catch { threw = true }
+      const afterFail = w.lv.sub_L2.status
+      await processEvent({ type: 'checkout.session.completed', data: { object: { mode: 'subscription', client_reference_id: 'L', subscription: 'sub_L2' } } }, dd)
+      t(threw && afterFail === 'active' && w.ref.includes('sub_L2') && w.lv.sub_L2.status === 'canceled' && w.refOf('L') === 'sub_L1',
+        'Stripe (I3) : remboursement du doublon en échec → erreur (Stripe réessaie), le doublon n’est pas résilié avant d’être remboursé')
+    }
+    {
+      let threw = false; const dd: WebhookDeps = { ...d, swap: async () => false }
+      mk('sub_M1'); try { await processEvent({ type: 'checkout.session.completed', data: { object: { mode: 'subscription', client_reference_id: 'M', subscription: 'sub_M1' } } }, dd) } catch { threw = true }
+      t(threw && st('M') === 'none', 'Stripe : la ligne change sans cesse sous le webhook → erreur 500 (Stripe réessaie), jamais une écriture aveugle')
+    }
+    {
+      const w = world(); w.sub('sub_Q1', 'Q'); await w.run('checkout.session.completed', { mode: 'subscription', client_reference_id: 'Q', subscription: 'sub_Q1' })
+      w.lv.sub_Q1.cancel_at_period_end = true
+      let lose = 1; const dd: WebhookDeps = { ...w.dd, swap: async (u, e, f) => (lose-- > 0 ? false : w.dd.swap(u, e, f)) }
+      await processEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_Q1' } } }, dd)
+      t(w.tbl.find(r => r.user_id === 'Q')?.status === 'cancelled', 'Stripe : la ligne a changé entre la lecture et l’écriture d’un événement → relue et réécrite, jamais une mise à jour perdue')
+    }
+    // The REAL refund path (api/_refund.ts refundDuplicate) against a simulated Stripe, behind fetch
+    {
+      const DAY = 86400, T = 1_800_000_000
+      const stripe = () => {
+        const S = {
+          invoices: {} as Record<string, any[]>, refunds: {} as Record<string, any[]>, posts: 0, idem: {} as Record<string, any>,
+          nextStatus: 'succeeded', fail: null as null | ((path: string, method: string) => any), badHeaders: 0, page: 2,
+        }
+        const res = (status: number, body: any) => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(JSON.stringify(body)) })
+        const fetchFn = async (url: string, init: any = {}) => {
+          const u = new URL(url), method = init.method ?? 'GET', h = init.headers ?? {}
+          if (h.Authorization !== 'Bearer rk_test' || h['Stripe-Version'] !== STRIPE_VERSION || (method === 'POST' && !h['Idempotency-Key'])) S.badHeaders++
+          const forced = S.fail?.(u.pathname, method); if (forced) return forced
+          const q = u.searchParams, lim = Math.min(Number(q.get('limit') ?? 10), S.page)
+          const page = (all: any[]) => { const i = q.get('starting_after') ? all.findIndex(x => x.id === q.get('starting_after')) + 1 : 0; return res(200, { data: all.slice(i, i + lim), has_more: i + lim < all.length }) }
+          if (method === 'GET' && u.pathname === '/v1/invoices') return page((S.invoices[q.get('subscription')!] ?? []).filter(i => i.status === q.get('status')))
+          if (method === 'GET' && u.pathname === '/v1/refunds') return page(S.refunds[q.get('charge')!] ?? [])
+          if (method === 'POST' && u.pathname === '/v1/refunds') {
+            if (S.idem[h['Idempotency-Key']]) return res(200, S.idem[h['Idempotency-Key']])
+            const f = new URLSearchParams(init.body), ch = f.get('charge')!
+            const r = { id: `re_${++S.posts}`, charge: ch, amount: Object.values(S.invoices).flat().find(i => i.charge === ch)?.amount_paid ?? 0, status: S.nextStatus, metadata: { invoice: f.get('metadata[invoice]') } }
+            ;(S.refunds[ch] ??= []).push(r); S.idem[h['Idempotency-Key']] = JSON.parse(JSON.stringify(r)); return res(200, r)      // a replay returns the ORIGINAL response, as Stripe does
+          }
+          return res(404, { error: { code: 'resource_missing' } })
+        }
+        return { S, fetchFn }
+      }
+      const inv = (id: string, start: number, end: number, o: object = {}) => ({ id, status: 'paid', amount_paid: 1499, charge: `ch_${id}`, lines: { data: [{ type: 'subscription', period: { start, end } }], has_more: false }, ...o })
+      // a webhook world whose refundSub is the REAL refundDuplicate over the simulated Stripe
+      const rw = () => {
+        const w = world(), st = stripe()
+        w.dd.refundSub = (id, kept) => refundDuplicate(st.fetchFn as any, 'rk_test', id, kept)
+        w.sub('sub_K', 'R'); w.lv.sub_K.start_date = T; w.sub('sub_D', 'R'); w.lv.sub_D.start_date = T - 3
+        return { w, ...st }
+      }
+      const link = (w: ReturnType<typeof world>) => w.run('checkout.session.completed', { mode: 'subscription', client_reference_id: 'R', subscription: 'sub_K' })
+      const dup = (w: ReturnType<typeof world>) => w.run('checkout.session.completed', { mode: 'subscription', client_reference_id: 'R', subscription: 'sub_D' })
+      const tryRun = async (p: Promise<string>) => { try { return await p } catch (e: any) { return `THROW ${e?.message}` } }
+      // nominal: the duplicate's checkout payment → refunded (Stripe says succeeded), then cancelled; replay → nothing more
+      {
+        const { w, S } = rw(); await link(w); S.invoices.sub_D = [inv('in_D1', T - 3, T - 3 + 30 * DAY)]
+        const r1 = await dup(w), again = await tryRun(w.run('customer.subscription.deleted', { id: 'sub_D' }))
+        t(/refunded and cancelled sub_D/.test(r1) && w.lv.sub_D.status === 'canceled' && S.posts === 1 && S.refunds.ch_in_D1[0].status === 'succeeded' && /refunded/.test(again) && S.posts === 1 && S.badHeaders === 0 && w.refOf('R') === 'sub_K',
+          'remboursement réel (fetch simulé) : le paiement du doublon remboursé (succeeded confirmé), puis résilié ; rejoué → aucun 2e remboursement ; version Stripe épinglée + Idempotency-Key')
+      }
+      // defect 1: a paid invoice without a charge → billing stopped, said MANUAL REVIEW, never "refunded"
+      {
+        const { w, S } = rw(); await link(w); S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY, { charge: null })]
+        const r = await tryRun(dup(w))
+        t(r.startsWith(REVIEW) && !/refunded and/.test(r) && w.lv.sub_D.status === 'canceled' && String(w.lv.sub_D.cancellation_details.comment).includes(REVIEW) && S.posts === 0,
+          `remboursement réel : facture payée SANS charge → doublon résilié (plus de facturation) mais « ${REVIEW} », jamais un faux succès`)
+      }
+      // defect 2: a pending refund is not a success → error (Stripe retries), re-checked without a 2nd refund, success only once Stripe says succeeded
+      {
+        const { w, S } = rw(); await link(w); S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]; S.nextStatus = 'pending'
+        const r1 = await tryRun(dup(w)), stopped = w.lv.sub_D.status
+        const r2 = await tryRun(w.run('customer.subscription.deleted', { id: 'sub_D' }))
+        S.refunds.ch_in_D1[0].status = 'succeeded'
+        const r3 = await tryRun(dup(w))
+        t(r1.startsWith('THROW') && /pending/.test(r1) && stopped === 'canceled' && r2.startsWith('THROW') && S.posts === 1 && /refunded and cancelled/.test(r3) && S.posts === 1,
+          'remboursement réel : remboursement « pending » → erreur (Stripe réessaie), doublon déjà résilié, re-vérifié sans 2e remboursement ; succès seulement une fois « succeeded »')
+      }
+      // defect 3: several paid invoices → only the one(s) billed while the kept subscription ran; the older ones untouched
+      {
+        const { w, S } = rw(); w.lv.sub_D.start_date = T - 90 * DAY; await link(w)
+        S.invoices.sub_D = [inv('in_O1', T - 90 * DAY, T - 60 * DAY), inv('in_O2', T - 60 * DAY, T - 30 * DAY), inv('in_O3', T - 30 * DAY, T), inv('in_N1', T + 2, T + 30 * DAY)]
+        const r = await dup(w)
+        t(/refunded and cancelled/.test(r) && S.posts === 1 && S.refunds.ch_in_N1?.length === 1 && !S.refunds.ch_in_O1 && !S.refunds.ch_in_O2 && !S.refunds.ch_in_O3,
+          'remboursement réel : plusieurs factures payées (et pagination) → SEULE celle facturée pendant l’abonnement gardé est remboursée, les anciennes intactes')
+        const x = rw(); await link(x.w); x.S.invoices.sub_D = [inv('in_S1', T - 10 * DAY, T + 20 * DAY)]
+        const rs = await tryRun(dup(x.w))
+        t(rs.startsWith(REVIEW) && x.S.posts === 0 && x.w.lv.sub_D.status === 'canceled', `remboursement réel : facture à cheval sur le début de l’abonnement gardé → pas de remboursement automatique, « ${REVIEW} »`)
+      }
+      // transient failure (Stripe 500 on the refund) → nothing cancelled, the retry refunds once
+      {
+        const { w, S } = rw(); await link(w); S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]
+        let n = 1; S.fail = (_p, m) => (m === 'POST' && n-- > 0 ? { ok: false, status: 500, json: async () => ({}) } : null)
+        const r1 = await tryRun(dup(w)), active = w.lv.sub_D.status
+        const r2 = await dup(w)
+        t(r1.startsWith('THROW') && active === 'active' && /refunded and cancelled/.test(r2) && S.posts === 1,
+          'remboursement réel : Stripe 500 pendant le remboursement → erreur, rien résilié ; la reprise rembourse une seule fois')
+      }
+      // refund failed / refused / partly refunded / already refunded in the dashboard
+      {
+        const a = rw(); await link(a.w); a.S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]; a.S.nextStatus = 'failed'
+        const ra = await tryRun(dup(a.w))
+        const b2 = rw(); await link(b2.w); b2.S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]; b2.S.fail = (_p, m) => (m === 'POST' ? { ok: false, status: 400, json: async () => ({ error: { code: 'charge_disputed' } }) } : null)
+        const rb = await tryRun(dup(b2.w))
+        const c = rw(); await link(c.w); c.S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]; c.S.refunds.ch_in_D1 = [{ id: 're_x', status: 'succeeded', amount: 500 }]
+        const rc = await tryRun(dup(c.w))
+        const e2 = rw(); await link(e2.w); e2.S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]; e2.S.refunds.ch_in_D1 = [{ id: 're_y', status: 'succeeded', amount: 1499 }]
+        const re = await tryRun(dup(e2.w))
+        t(ra.startsWith(REVIEW) && rb.startsWith(REVIEW) && rc.startsWith(REVIEW) && c.S.posts === 0 && /refunded and cancelled/.test(re) && e2.S.posts === 0,
+          `remboursement réel : remboursement échoué / refusé / déjà partiel → « ${REVIEW} » ; déjà remboursé (tableau de bord) → constaté, aucun 2e remboursement`)
+      }
+      // Stripe unreachable while listing invoices → error, nothing cancelled
+      {
+        const { w, S } = rw(); await link(w); S.invoices.sub_D = [inv('in_D1', T - 3, T + 30 * DAY)]; S.fail = p => { if (p === '/v1/invoices') throw new Error('ECONNRESET'); return null }
+        const r = await tryRun(dup(w))
+        t(r.startsWith('THROW') && w.lv.sub_D.status === 'active' && S.posts === 0, 'remboursement réel : Stripe injoignable → erreur (Stripe réessaie), doublon pas résilié sans décision')
+      }
+    }
+    // Checkout created SERVER-SIDE (api/_checkout.ts) + two devices buying at the same time, end to end
+    {
+      const w = world()
+      const users: Record<string, { id: string; email: string }> = { tokA1: { id: 'A2', email: 'a@x.test' }, tokA2: { id: 'A2', email: 'a@x.test' }, tokB: { id: 'B2', email: 'b@x.test' } }
+      const sessions: Record<string, { id: string; url: string; form: Record<string, string> }> = {}, byKey: Record<string, { form: string; id: string }> = {}
+      let created = 0, stripeCalls = 0
+      const cd: CheckoutDeps = {
+        userOf: async tk => users[tk] ?? null,
+        rowOfUser: async u => w.tbl.find(r => r.user_id === u) ?? null,
+        getSub: async s => (w.lv[s] ? JSON.parse(JSON.stringify(w.lv[s])) : 'gone'),
+        createSession: async (key, form) => {             // Stripe's Idempotency-Key: same key + same parameters → the same session
+          stripeCalls++; await new Promise(z => setTimeout(z, 2))
+          const k = byKey[key]
+          if (k) return k.form === JSON.stringify(form) ? sessions[k.id] : null
+          const id = `cs_${++created}`; byKey[key] = { form: JSON.stringify(form), id }
+          sessions[id] = { id, url: `https://checkout.stripe.test/${id}`, form }; return sessions[id]
+        },
+      }
+      const env = (now: number) => ({ prices: { monthly: 'price_M', yearly: 'price_Y' }, appUrl: 'https://app.test', now })
+      const T0 = 1_800_000_000_000 - (1_800_000_000_000 % CHECKOUT_WINDOW_MS) + 60_000
+      const ask = (tok: string | null, cycle: string, now = T0, body: object = {}) => createCheckout({ authorization: tok ? `Bearer ${tok}` : undefined, body: { cycle, ...body }, origin: 'https://evil.test' }, env(now), cd)
+      // Stripe "pays" a session: the subscription is born with subscription_data[metadata], then the webhooks run
+      let subN = 0
+      const pay = async (sid: string): Promise<Promise<string>[]> => {
+        if (!sessions[sid]) return []
+        const f = sessions[sid].form, id = `sub_P${++subN}`
+        w.lv[id] = { id, status: 'active', cancel_at_period_end: false, metadata: { user_id: f['subscription_data[metadata][user_id]'] }, items: { data: [{ price: { recurring: { interval: f['line_items[0][price]'] === 'price_Y' ? 'year' : 'month' } }, current_period_end: ts }] } }
+        return [w.run('customer.subscription.created', { id }), w.run('checkout.session.completed', { mode: 'subscription', client_reference_id: f.client_reference_id, subscription: id })]
+      }
+      const r401 = await ask(null, 'monthly'), r401b = await ask('tokNope', 'monthly'), r400 = await ask('tokA1', 'weekly')
+      const r503 = await createCheckout({ authorization: 'Bearer tokA1', body: { cycle: 'yearly' }, origin: null }, { prices: { monthly: 'price_M' }, now: T0 }, cd)
+      t(r401.status === 401 && r401b.status === 401 && r400.status === 400 && r503.status === 503 && created === 0,
+        'checkout serveur : sans jeton / jeton invalide → 401, cycle inconnu → 400, prix non configuré → 503, aucune session créée')
+      // device 1 and device 2 of the SAME account, same cycle, at the same time (and a forged user id in the body)
+      const [d1, d2] = await Promise.all([ask('tokA1', 'monthly', T0, { user_id: 'B2', client_reference_id: 'B2' }), ask('tokA2', 'monthly', T0 + 9 * 60_000)])
+      const s1 = sessions[String(d1.body.url).split('/').pop()!]
+      t(d1.status === 200 && d2.status === 200 && d1.body.url === d2.body.url && created === 1 &&
+        s1.form.client_reference_id === 'A2' && s1.form['metadata[user_id]'] === 'A2' && s1.form['subscription_data[metadata][user_id]'] === 'A2' &&
+        s1.form.customer_email === 'a@x.test' && s1.form.success_url === 'https://app.test/profile?checkout=success' && s1.form['line_items[0][price]'] === 'price_M',
+        'checkout serveur : deux appareils du MÊME compte, même cycle, en même temps → la MÊME session (payable une seule fois) ; compte = celui du jeton (un id dans le corps est ignoré), retour sur APP_URL')
+      const exp = Number(s1.form.expires_at) * 1000, edge = checkoutForm({ userId: 'u', cycle: 'monthly', price: 'price_M', origin: 'https://app.test', now: T0 - 60_000 + CHECKOUT_WINDOW_MS - 1 })
+      t(exp - (T0 + 9 * 60_000) >= 30 * 60_000 && exp - T0 <= 24 * 3600_000 && Number(edge.expires_at) * 1000 - (T0 - 60_000 + CHECKOUT_WINDOW_MS - 1) > 30 * 60_000 &&
+        checkoutKey('u', 'monthly', T0) === checkoutKey('u', 'monthly', T0 + 20 * 60_000) && checkoutKey('u', 'monthly', T0) !== checkoutKey('u', 'yearly', T0) && checkoutKey('u', 'monthly', T0) !== checkoutKey('v', 'monthly', T0),
+        'checkout serveur : expiration ≥ 30 min (exigence Stripe) même en fin de fenêtre ; clé = compte + cycle + fenêtre de 30 min')
+      // the account's other device picks the OTHER cycle at the same moment → a second session; both are paid simultaneously
+      const d3 = await ask('tokA2', 'yearly', T0 + 60_000)
+      t(d3.status === 200 && d3.body.url !== d1.body.url && created === 2, 'checkout serveur : autre cycle sur l’autre appareil → une 2e session (le choix reste possible)')
+      await Promise.all([...await pay(s1.id), ...await pay(String(d3.body.url).split('/').pop()!)])
+      const bn = w.billingNow()
+      t(bn.length === 1 && bn[0] === w.refOf('A2') && new Set(w.ref).size === 1 && w.ref[0] !== bn[0] && w.can.includes(w.ref[0]),
+        `achats SIMULTANÉS depuis deux appareils (deux cycles, deux paiements) → un seul abonnement facturé et enregistré sur le bon compte, l'autre remboursé + résilié (facturés : ${bn.join(',')})`)
+      // now PRO: a third attempt is refused BEFORE any payment
+      const before = stripeCalls, d4 = await ask('tokA1', 'yearly', T0 + 2 * CHECKOUT_WINDOW_MS)
+      t(d4.status === 409 && d4.body.error === 'already_pro' && stripeCalls === before, 'checkout serveur : compte déjà facturé → 409 already_pro, AUCUNE session créée (prévention avant encaissement)')
+      // another account at the same time never gets A's session, and its payment lands on its own row
+      const db2 = await ask('tokB', 'monthly', T0)
+      await Promise.all(await pay(String(db2.body.url).split('/').pop()!))
+      t(db2.status === 200 && db2.body.url !== d1.body.url && w.refOf('B2') !== null && w.refOf('B2') !== w.refOf('A2') && w.billingNow().length === 2,
+        'checkout serveur : un autre compte au même moment → sa propre session, son paiement sur SA ligne')
+      // the subscription ended → buying again is allowed
+      w.lv[w.refOf('A2')!].status = 'canceled'; const d5 = await ask('tokA1', 'monthly', T0 + 3 * CHECKOUT_WINDOW_MS)
+      t(d5.status === 200, 'checkout serveur : abonnement terminé → nouvel achat possible')
+    }
+    t(/no client_reference_id/.test(await ev('checkout.session.completed', { mode: 'subscription', subscription: 'sub_X' })) && /ignored/.test(await ev('invoice.paid', {})),
+      'Stripe : paiement sans compte → ignoré (à rattacher à la main) ; événement non suivi → ignoré')
+    let threw = false; const d2: WebhookDeps = { ...d, getSub: async () => { throw new Error('stripe 500') } }
+    try { await processEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_C1' } } }, d2) } catch { threw = true }
+    t(threw && st('C') === 'active:sub_C1', 'Stripe : Stripe injoignable → erreur (500 → Stripe réessaie), rien d’écrit')
+  }
+  // I2: back from the payment
+  t(checkoutReturn('https://app.example/profile?checkout=success&x=1#h') === '/profile?x=1#h' && checkoutReturn('https://app.example/profile') === null &&
+    checkoutReturn('https://app.example/?checkout=cancel') === null && RETURN_POLL.everyMs * RETURN_POLL.tries >= 60_000,
+    'retour de paiement (I2) : ?checkout=success reconnu puis retiré de l’URL, statut PRO relu ~1 min')
   // Sign-up (lib/authErrors.ts): every Supabase Auth error → a translated key that exists in the 3 locales
   const ae = (e: unknown) => authErrorOf(e)
   const keys = [ae({ code: 'weak_password', status: 422, message: 'Password should be at least 6 characters.' }).key,

@@ -1,30 +1,33 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Stripe webhook (Vercel serverless function). The "S'abonner" buttons open a Stripe Payment
-// Link with ?client_reference_id=<supabase user id>; Stripe POSTs the events here, we verify
-// the signature (native `crypto`, no Stripe SDK) and write the user's PRO status into the
-// Supabase `subscriptions` table with the SERVICE-ROLE key (never the client).
+// Stripe webhook (Vercel serverless function). The "S'abonner" buttons open a Checkout Session that
+// api/create-checkout-session.ts created SERVER-SIDE for the verified account (client_reference_id +
+// subscription metadata user_id = that account); Stripe POSTs the events here, we verify
+// the signature (native `crypto`, no Stripe SDK), READ THE SUBSCRIPTION LIVE from Stripe and write
+// the account's PRO status into the Supabase `subscriptions` table with the SERVICE-ROLE key.
+// The decisions (repeated / out-of-order events, duplicates, revival after an unpaid invoice) are
+// in api/_stripe.ts processEvent, pure and covered by the coach bench (AA). Every write to the row is a
+// compare-and-swap (UPDATE … WHERE ls_subscription_id = <expected> / INSERT … ON CONFLICT DO NOTHING):
+// two webhooks of one account racing can never both link their subscription.
 //
-// INERT until these are set in Vercel:
+// INERT until ALL of these are set in Vercel (else 500 → Stripe keeps retrying, nothing is lost):
 //   STRIPE_WEBHOOK_SECRET       (whsec_… — Stripe → Developers → Webhooks → the endpoint)
+//   STRIPE_SECRET_KEY           (rk_… restricted: Subscriptions read/write, Checkout Sessions write, Invoices read,
+//                                Refunds write, Customers read, Customer portal write)
 //   SUPABASE_URL                (same value as VITE_SUPABASE_URL)
 //   SUPABASE_SERVICE_ROLE_KEY   (Supabase → Settings → API → service_role — SECRET)
-// Optional:
-//   STRIPE_SECRET_KEY           (sk_… / rk_… with read access to subscriptions) — at checkout,
-//                               reads the exact plan + period end; without it they are inferred
-//                               from the amount and corrected by the next subscription event.
 //
-// Events: checkout.session.completed (links the sub_… to the user), customer.subscription.updated
-// (renewal, cancel at period end, payment trouble), customer.subscription.deleted (ended).
+// Events: checkout.session.completed, customer.subscription.created / updated / deleted / paused / resumed.
 // The Stripe subscription id is stored in the historical `ls_subscription_id` column.
 // ─────────────────────────────────────────────────────────────────────────────
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { verifyStripeSignature, statusOf, planOf, periodEndOf, type Status, type Plan } from './_stripe'
+import { createClient } from '@supabase/supabase-js'
+import { verifyStripeSignature, processEvent, REVIEW, type Fields, type SubRecord, type WebhookDeps } from './_stripe'
+import { refundDuplicate } from './_refund'
 
 // We need the RAW body to verify the signature, so disable Vercel's body parser.
 export const config = { api: { bodyParser: false } }
 
-const YEARLY_MIN_CENTS = 5000  // 89 € yearly vs 14,99 € monthly — only used without STRIPE_SECRET_KEY
-const GRACE_DAYS = 2           // fallback period end = 1 interval + grace, until the next event fixes it
+const STRIPE = 'https://api.stripe.com/v1'
+const COLS = 'user_id,status,plan,ls_subscription_id,current_period_end'
 
 async function readRawBody(req: any): Promise<Buffer> {
   const chunks: Buffer[] = []
@@ -32,61 +35,46 @@ async function readRawBody(req: any): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-async function fetchSubscription(id: string): Promise<any | null> {
-  const key = process.env.STRIPE_SECRET_KEY
-  if (!key) return null
-  try {
-    const r = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${key}` } })
-    return r.ok ? await r.json() : null
-  } catch { return null }
-}
-
-/** checkout.session.completed → the first link between the Stripe subscription and the account. */
-async function onCheckoutCompleted(db: SupabaseClient, session: any): Promise<string> {
-  const userId = session?.client_reference_id
-  const subId = typeof session?.subscription === 'string' ? session.subscription : session?.subscription?.id
-  if (session?.mode !== 'subscription' || !subId) return 'skipped: not a subscription checkout'
-  if (!userId) return 'skipped: no client_reference_id (paid without being signed in?)'
-
-  const sub = await fetchSubscription(subId)
-  let status: Status, plan: Plan | null, periodEnd: string | null
-  if (sub) {
-    status = statusOf(sub); plan = planOf(sub); periodEnd = periodEndOf(sub)
-  } else {
-    // No API key: the session itself says it's paid; plan from the amount, period end = one
-    // interval + grace (the renewal's customer.subscription.updated moves it forward).
-    status = session.payment_status === 'paid' || session.payment_status === 'no_payment_required' ? 'active' : 'expired'
-    plan = Number(session.amount_total) >= YEARLY_MIN_CENTS ? 'yearly' : 'monthly'
-    const end = new Date()
-    if (plan === 'yearly') end.setFullYear(end.getFullYear() + 1); else end.setMonth(end.getMonth() + 1)
-    end.setDate(end.getDate() + GRACE_DAYS)
-    periodEnd = end.toISOString()
+function depsFor(supabaseUrl: string, serviceKey: string, stripeKey: string): WebhookDeps {
+  const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+  const auth = { Authorization: `Bearer ${stripeKey}` }
+  const getSub = async (id: string): Promise<any | 'gone'> => {
+    const r = await fetch(`${STRIPE}/subscriptions/${encodeURIComponent(id)}`, { headers: auth })
+    if (r.status === 404) return 'gone'
+    if (!r.ok) throw new Error(`stripe ${r.status}`)
+    return r.json()
   }
-  const { error } = await db.from('subscriptions').upsert({
-    user_id: userId, status, plan, ls_subscription_id: subId, current_period_end: periodEnd, updated_at: new Date().toISOString(),
-  }, { onConflict: 'user_id' })
-  if (error) throw new Error(error.message)
-  return `linked ${subId} → ${status}`
-}
-
-/** customer.subscription.updated / .deleted → find the account by its sub_… id. */
-async function onSubscriptionChange(db: SupabaseClient, sub: any, deleted: boolean): Promise<string> {
-  const subId = sub?.id
-  if (!subId) return 'skipped: no subscription id'
-  const { data: row, error: readErr } = await db.from('subscriptions').select('user_id,status').eq('ls_subscription_id', subId).maybeSingle()
-  if (readErr) throw new Error(readErr.message)
-  // Not linked yet (checkout.session.completed not received) → it will read the live state itself.
-  if (!row) return `skipped: ${subId} not linked to an account yet`
-  // A deleted subscription is terminal: a late, out-of-order "updated" must not revive it.
-  if (row.status === 'expired' && !deleted) return 'skipped: subscription already ended'
-  const { error } = await db.from('subscriptions').update({
-    status: deleted ? 'expired' : statusOf(sub),
-    plan: planOf(sub),
-    current_period_end: periodEndOf(sub),
-    updated_at: new Date().toISOString(),
-  }).eq('user_id', row.user_id).eq('ls_subscription_id', subId)
-  if (error) throw new Error(error.message)
-  return `${subId} → ${deleted ? 'expired' : statusOf(sub)}`
+  const one = async (col: string, v: string): Promise<SubRecord | null> => {
+    const { data, error } = await db.from('subscriptions').select(COLS).eq(col, v).maybeSingle()
+    if (error) throw new Error(error.message)
+    return (data as SubRecord | null) ?? null
+  }
+  return {
+    rowOfUser: id => one('user_id', id),
+    rowOfSub: id => one('ls_subscription_id', id),
+    swap: async (userId: string, expected: string | null, f: Fields) => {
+      const row = { ...f, updated_at: new Date().toISOString() }
+      if (expected === null) {
+        // no row yet → INSERT … ON CONFLICT DO NOTHING RETURNING (only the request that inserted gets a row back)
+        const ins = await db.from('subscriptions').upsert({ user_id: userId, ...row }, { onConflict: 'user_id', ignoreDuplicates: true }).select('user_id')
+        if (ins.error) throw new Error(ins.error.message)
+        if (ins.data?.length) return true
+      }
+      // a row exists → UPDATE only while it still references `expected` (row lock + re-check in PostgreSQL)
+      const q = db.from('subscriptions').update(row).eq('user_id', userId)
+      const up = await (expected === null ? q.is('ls_subscription_id', null) : q.eq('ls_subscription_id', expected)).select('user_id')
+      if (up.error) throw new Error(up.error.message)
+      return (up.data?.length ?? 0) > 0
+    },
+    getSub,
+    cancelSub: async (id: string, why: string) => {
+      const r = await fetch(`${STRIPE}/subscriptions/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { ...auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ 'cancellation_details[comment]': why.slice(0, 200) }).toString() })
+      if (r.ok || r.status === 404) return true
+      const live = await getSub(id)                             // already cancelled answers with an error too
+      return live === 'gone' || live?.status === 'canceled'
+    },
+    refundSub: (id: string, kept: any) => refundDuplicate(fetch as any, stripeKey, id, kept),
+  }
 }
 
 export default async function handler(req: any, res: any) {
@@ -95,7 +83,8 @@ export default async function handler(req: any, res: any) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET
   const supabaseUrl = process.env.SUPABASE_URL
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!secret || !supabaseUrl || !serviceKey) { res.status(500).json({ error: 'payments not configured' }); return }
+  const stripeKey = (process.env.STRIPE_SECRET_KEY ?? '').trim()
+  if (!secret || !supabaseUrl || !serviceKey || !stripeKey) { res.status(500).json({ error: 'payments not configured' }); return }
 
   // 1) Verify the signature over the raw body.
   const raw = await readRawBody(req)
@@ -106,18 +95,11 @@ export default async function handler(req: any, res: any) {
   // 2) Parse the event.
   let event: any
   try { event = JSON.parse(raw.toString('utf8')) } catch { res.status(400).json({ error: 'bad json' }); return }
-  const obj = event?.data?.object
 
-  // 3) Write with the service role (bypasses RLS — server only). A thrown error → 500 → Stripe retries.
-  const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+  // 3) Decide from the LIVE subscription and write with the service role. A thrown error → 500 → Stripe retries.
   try {
-    let result: string
-    switch (event?.type) {
-      case 'checkout.session.completed': result = await onCheckoutCompleted(db, obj); break
-      case 'customer.subscription.updated': result = await onSubscriptionChange(db, obj, false); break
-      case 'customer.subscription.deleted': result = await onSubscriptionChange(db, obj, true); break
-      default: result = `ignored ${event?.type}`
-    }
+    const result = await processEvent(event, depsFor(supabaseUrl, serviceKey, stripeKey))
+    if (result.startsWith(REVIEW)) console.error(`[stripe-webhook] ${result}`)        // Vercel logs: a duplicate's refund to settle by hand
     res.status(200).json({ ok: true, result })
   } catch (e: any) {
     res.status(500).json({ error: String(e?.message ?? e) })

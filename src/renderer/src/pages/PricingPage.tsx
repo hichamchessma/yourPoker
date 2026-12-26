@@ -7,9 +7,9 @@ import { useIsPro, startCheckout } from '../lib/entitlements'
 import PricingCards, { type Cycle } from '../components/PricingCards'
 import ManageSubscriptionButton from '../components/ManageSubscriptionButton'
 
-// In-app Pricing: the SAME grid as the landing (PricingCards). "Passer PRO maintenant" opens the
-// Stripe Payment Link of the chosen cycle (VITE_STRIPE_CHECKOUT_MONTHLY / _YEARLY) with the
-// account's user id + email, so the webhook can write the subscription. No client-side unlock.
+// In-app Pricing: the SAME grid as the landing (PricingCards). "Passer PRO maintenant" opens a Stripe
+// Checkout Session created server-side for the signed-in account (api/create-checkout-session.ts), so
+// the webhook writes the subscription on that account. No client-side unlock.
 export default function PricingPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -17,8 +17,8 @@ export default function PricingPage() {
   const isPro = useIsPro()
   const [unavailable, setUnavailable] = useState(false)
 
-  const goPro = (cycle: Cycle) => {
-    const r = startCheckout(cycle, user)
+  const goPro = async (cycle: Cycle) => {
+    const r = await startCheckout(cycle, user)
     if (r === 'auth') navigate('/auth')
     else if (r === 'off') setUnavailable(true)
   }

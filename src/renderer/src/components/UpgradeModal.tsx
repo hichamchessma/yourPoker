@@ -26,9 +26,9 @@ export default function UpgradeModal() {
   const [consentErr, setConsentErr] = useState(false)
   useEffect(() => { if (!req) { setConsent(false); setConsentErr(false) } }, [req])
   // one tap → the Stripe Payment Link of that cycle (signed out → account first; closed → Pricing)
-  const goPro = (cycle: Cycle) => {
+  const goPro = async (cycle: Cycle) => {
     if (user && !consent) { setConsentErr(true); return }
-    const r = startCheckout(cycle, user)
+    const r = await startCheckout(cycle, user)
     if (r === 'redirect') return
     close(); navigate(r === 'auth' ? '/auth' : '/pricing')
   }

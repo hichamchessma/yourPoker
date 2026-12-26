@@ -6,7 +6,7 @@
 // (its hands still count). The Preflop Ranges quiz in GTO, scenarios and replays stay unlimited.
 // PRO: everything, unlimited. The counters live in store/usageStore (local + Supabase mirror).
 
-/** MEMBRE PRO — must match the two Stripe Payment Links (VITE_STRIPE_CHECKOUT_MONTHLY / _YEARLY). */
+/** MEMBRE PRO — must match the two Stripe prices (STRIPE_PRICE_MONTHLY / _YEARLY, server-side). */
 export const PRICE = { monthly: 14.99, yearly: 89, currency: '€' }
 
 export const FREE_DAILY_HANDS = 8

@@ -10,7 +10,7 @@ import { isWeb, isElectron } from './lib/platform'
 
 import { useAuthStore } from './store/authStore'
 import { applyAuth, recoveryLink } from './lib/passwordRecovery'
-import { refreshProFromServer } from './lib/entitlements'
+import { refreshProFromServer, watchCheckoutReturn } from './lib/entitlements'
 import { pullSessionsFromCloud } from './lib/historyStore'
 import { pullPerfsFromCloud } from './lib/perfStore'
 import { useUsage } from './store/usageStore'
@@ -67,6 +67,8 @@ supabase.auth.onAuthStateChange((event, session) => {
 
 // Other tabs signing in or out, a tab coming back from the background or the back/forward cache
 watchOtherTabs()
+// back from a Stripe payment: the PRO status is read again until the webhook has landed
+watchCheckoutReturn()
 
 // Safety: never get stuck on the loading spinner if no auth event ever arrives.
 setTimeout(() => useAuthStore.getState().setLoading(false), 2500)
