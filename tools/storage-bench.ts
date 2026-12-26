@@ -18,8 +18,9 @@ import { useFxStore } from '../src/renderer/src/store/fxStore'
 import { useSoundStore } from '../src/renderer/src/store/soundStore'
 import { useUpgrade } from '../src/renderer/src/store/upgradeStore'
 import { useEntitlements, refreshProFromServer } from '../src/renderer/src/lib/entitlements'
-import { deleteSession, historyState, purgeHistory, retryPurges, loadSessions, pullSessionsFromCloud, saveSession } from '../src/renderer/src/lib/historyStore'
-import { loadPerfs, pullPerfsFromCloud, recentPerfs, restorePerfs, savePerf, PERF_SYNCED_EVENT } from '../src/renderer/src/lib/perfStore'
+import { deleteSession, historyState, purgeHistory, retryPurges, loadSessions, pullSessionsFromCloud, restoreSessions, saveSession } from '../src/renderer/src/lib/historyStore'
+import { confirmPerf, loadPerfs, pullPerfsFromCloud, recentPerfs, restorePerfs, savePerf, PERF_SYNCED_EVENT, type PerfEntry } from '../src/renderer/src/lib/perfStore'
+import { claim, confirm, dropPerf, dueOps, enqueue, isOpId, newOpId, opsOf, settle as settleOp, sweepOrphans, type OutboxOp } from '../src/renderer/src/lib/outboxDb'
 import { instantOf, sameInstant } from '../src/renderer/src/lib/instant'
 import { computePlayerStats } from '../src/renderer/src/lib/playerStats'
 import { newGame, resolveGame, resumeGame } from '../src/renderer/src/lib/gameNav'
@@ -31,11 +32,11 @@ import { deleteAccount } from '../src/renderer/src/lib/deleteAccount'
 import { applyAuth, changeRecoveredPassword, recoveryLink } from '../src/renderer/src/lib/passwordRecovery'
 import { dismissLegacy, legacyReport, judgeSession, migrateLegacy, type LegacyReport } from '../src/renderer/src/lib/legacyMigration'
 import { canonical } from '../src/renderer/src/lib/canonical'
-import { closeDb, DB_NAME, DB_VERSION, req as dbReq, tx } from '../src/renderer/src/lib/idb'
+import { closeDb, DB_NAME, DB_VERSION, req as dbReq, tx, txOn, type Runner } from '../src/renderer/src/lib/idb'
 import { deleteSessions, putSessions } from '../src/renderer/src/lib/historyDb'
 import { diagnoseRelease } from '../src/renderer/src/lib/legacyRelease'
 import { ARCHIVED_KEYS, type ArchivedKey, checkArchives, archiveLegacy, archivesToReview, listArchives, readArchive, restoreArchive } from '../src/renderer/src/lib/legacyArchive'
-import { wholeVersion } from '../src/renderer/src/lib/sessionVersions'
+import { projectionPrint, wholeVersion } from '../src/renderer/src/lib/sessionVersions'
 import { dismissSave, useSaveNotice } from '../src/renderer/src/store/saveNoticeStore'
 import { dayKey } from '../src/renderer/src/lib/freemium'
 import type { HandHistoryRecord } from '../src/renderer/src/lib/handTypes'
@@ -1392,6 +1393,8 @@ async function main(): Promise<void> {
   section('PHASE 2.1 — scores: the newest 60, one instant = one identity (to the microsecond), conflicts kept')
   {
     const G2 = globalThis as unknown as Record<string, unknown>, hadWindow = 'window' in G2
+    // 2.1's rules are about localStorage and this tab's memory: no IndexedDB here (its outbox copies: T283 and on)
+    const idb21 = G2.indexedDB; await closeDb(); G2.indexedDB = undefined
     if (!hadWindow) G2.window = new EventTarget()          // PERF_SYNCED_EVENT is only fired where there is a window
     let events = 0; const onEvent = (): void => { events++ }
     ;(G2.window as EventTarget).addEventListener(PERF_SYNCED_EVENT, onEvent)
@@ -1625,8 +1628,292 @@ async function main(): Promise<void> {
     ;(G2.window as EventTarget).removeEventListener(PERF_SYNCED_EVENT, onEvent)
     if (!hadWindow) delete G2.window
     disk.before = before0; disk.full = false; disk.blocked = false; srv.down = false; srv.throws = false; srv.rawDates = false
+    G2.indexedDB = idb21
   }
   fresh()
+
+  section('PHASE 2.2.1 — the outbox: what the cloud must get, stored WITH the data (no sender yet)')
+  {
+    const G3 = globalThis as unknown as Record<string, unknown>
+    const STORES5 = ['accounts', 'sessions', 'deleted', 'archives', 'archiveLog']
+    const opsFor = (u = 'A'): Promise<OutboxOp[]> => opsOf(u)
+    const opsK = async (u: string, k: string): Promise<OutboxOp[]> => (await opsOf(u)).filter(o => o.kind === k)
+    const rawOpen = (version?: number): Promise<IDBDatabase> => new Promise((res, rej) => { const r = version === undefined ? (G3.indexedDB as IDBFactory).open(DB_NAME) : (G3.indexedDB as IDBFactory).open(DB_NAME, version); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
+    const v1Base = (): Promise<IDBDatabase> => new Promise((res, rej) => { const r = (G3.indexedDB as IDBFactory).open(DB_NAME, 1); r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('accounts', { keyPath: 'uid' }); d.createObjectStore('sessions', { keyPath: ['uid', 'id', 'v'] }).createIndex('byDate', ['uid', 'kind', 'at']); d.createObjectStore('deleted', { keyPath: ['uid', 'id'] }); d.createObjectStore('archives', { keyPath: ['key', 'sha'] }); d.createObjectStore('archiveLog', { keyPath: ['key', 'sha'] }) }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
+    const dump = (run: Runner): Promise<string> => run(STORES5, 'readonly', async st => JSON.stringify(await Promise.all(STORES5.map(n => dbReq(st(n).getAll())))))
+    const oldSession = (id: number, n: number, kind = 'cash', over: object = {}) => ({ id, kind, date: new Date(Date.UTC(2026, 0, 5) + id).toISOString(), title: `s${id}`, subtitle: '', resultBB: 2, hands: fulfil(n), ...over }) as never as Saved
+    /** Tab closed, app started again: only the storages are left (and the network is off). */
+    const restart = async (u = 'A'): Promise<void> => { await stored(u); await wait(20); signOut(); await closeDb(); reloadUserStorage(); srv.down = true; await signIn(u); srv.down = false; await wait(20) }
+    const resolves = async (o: OutboxOp): Promise<boolean> => (await rowsOf<DbRow>('sessions')).some(r => r.uid === o.uid && r.id === o.ref!.id && (r.s as never as Saved).kind === o.ref!.kind && projectionPrint(r.s as never) === o.ref!.print)
+    const scoresShown = (k: 'cash' | 'tournament' = 'cash'): number[] => loadPerfs(k).map(p => p.score)
+    const onDiskP = (k = 'cash', u = 'A'): PerfEntry[] => readUser<PerfEntry[]>(u, `perf_${k}`) ?? []
+    /** A device whose IndexedDB nobody has opened yet (newDevice's clean-up already opens the current version). */
+    const blank = async (): Promise<void> => { await newDevice(); await closeDb(); G3.indexedDB = new IDBFactory() }
+    const FIELDS = ['uid', 'op', 'fmt', 'kind', 'target', 'print', 'seq', 'rev', 'state', 'due', 'attempts', 'createdAt', 'lease', 'after', 'lastError', 'shadow', 'ref', 'body', 'del']
+
+    // T283 / T284 / T285 — the database moves from v1 to v2, additively
+    await blank()
+    const v1 = await v1Base()
+    await txOn(v1)(STORES5, 'readwrite', async st => {
+      await dbReq(st('accounts').put({ uid: 'A', taken: { cash: 'x' }, future: 7 }))
+      await dbReq(st('sessions').put({ uid: 'A', id: 5001, v: 1, kind: 'cash', at: Date.UTC(2026, 0, 5), s: JSON.parse(JSON.stringify(oldSession(5001, 3))) }))
+      await dbReq(st('deleted').put({ uid: 'A', id: 4000 })); await dbReq(st('archives').put({ key: 'k', sha: 's', raw: 'r' })); await dbReq(st('archiveLog').put({ key: 'k', sha: 's', state: 'verified' }))
+    })
+    const before283 = await dump(txOn(v1)); v1.onversionchange = () => v1.close()        // an old tab, which lets a newer version through (idb.ts does)
+    await signIn('A')
+    const names = async (): Promise<string[]> => { const d = await rawOpen(); const n = [...d.objectStoreNames].sort(); d.close(); return n }
+    same('T283 v1 → v2: every row of the five stores exactly as it was, the outbox added, nothing else', [await dump(tx) === before283, DB_VERSION, await names(), (await opsFor()).length], [true, 2, ['accounts', 'archiveLog', 'archives', 'deleted', 'outbox', 'sessions'], 0])
+    same('T283 …the old session is shown, its deletion mark still holds', [shown(), (await rowsOf<{ id: number }>('deleted')).map(m => m.id)], [[['s5001', 3]], [4000]])
+    const vErr = await rawOpen(1).then(() => 'opened', e => (e as Error).name)
+    const asOld = await rawOpen()
+    same('T284 an older app asks for v1: VersionError, then opens the newer base as it is (idb.ts) and reads it', [vErr, asOld.version, (await txOn(asOld)(['sessions'], 'readonly', st => dbReq<unknown[]>(st('sessions').getAll()))).length], ['VersionError', 2, 1])
+    savePerf('cash', perf(1)); await wait(30)
+    await txOn(asOld)(['accounts'], 'readwrite', async st => { const a = await dbReq<Record<string, unknown>>(st('accounts').get('A')); await dbReq(st('accounts').put({ ...a, taken: { ...(a.taken as object), cash: 'y' } })) })      // what the old putSessions does with `taken`
+    const acc = await rowsOf<Record<string, unknown>>('accounts')
+    same('T284 …its writes of `accounts` keep the sequence and every newer field', [acc[0].seq, acc[0].future, (acc[0].taken as Record<string, string>).cash], [1, 7, 'y'])
+    asOld.close()
+    // interrupted upgrade
+    await blank(); const v1b = await v1Base(); await txOn(v1b)(['accounts'], 'readwrite', st => dbReq(st('accounts').put({ uid: 'A' }))); v1b.close()
+    const aborted = await new Promise<string>(res => { const r = (G3.indexedDB as IDBFactory).open(DB_NAME, 2); r.onupgradeneeded = () => { r.result.createObjectStore('outbox', { keyPath: ['uid', 'op'] }); r.transaction!.abort() }; r.onerror = () => res(r.error?.name ?? '?'); r.onsuccess = () => { r.result.close(); res('opened') } })
+    const stillV1 = await rawOpen(); const v1state = [stillV1.version, stillV1.objectStoreNames.contains('outbox'), (await txOn(stillV1)(['accounts'], 'readonly', st => dbReq<unknown[]>(st('accounts').getAll()))).length]; stillV1.close()
+    same('T285 an upgrade cut short: the base stays v1, whole, no half store', [aborted, ...v1state], ['AbortError', 1, false, 1])
+    await signIn('A'); same('T285 …the next start upgrades it', await names(), ['accounts', 'archiveLog', 'archives', 'deleted', 'outbox', 'sessions'])
+    // an old tab that cannot let the upgrade through (frozen)
+    await blank(); const frozen = await v1Base(); frozen.onversionchange = null
+    await signIn('A'); saveSession('cash', meta('while blocked'), fulfil(4)); await wait(4300)
+    same('T285 blocked by an old tab: the game goes on, localStorage keeps it WITH its marker', [shown(), onDisk(), isOpId((readUser<Saved[]>('A', 'history_cash') ?? [])[0]?.o)], [[['while blocked', 4]], [['while blocked', 4]], true])
+    frozen.close(); await closeDb(); await restart()
+    same('T285 …the old tab closes: upgraded, the session and its operation stored together, once', [await inDb('A'), (await opsK('A', 'session.put')).length], [[['while blocked', 4]], 1])
+    await restart(); same('T285 …and once only', (await opsK('A', 'session.put')).length, 1)
+
+    // T286 — a session and its operation: one transaction
+    await newDevice(); await signIn('A'); breakPut('outbox'); saveSession('cash', meta('atomic'), fulfil(5)); await wait(60); breakPut(null)
+    same('T286 the operation cannot be written: the row is undone with it (nothing half), localStorage keeps both', [await inDb('A'), (await opsFor()).length, onDisk(), isOpId((readUser<Saved[]>('A', 'history_cash') ?? [])[0]?.o)], [[], 0, [['atomic', 5]], true])
+    await restart(); same('T286 …the next start stores them together', [await inDb('A'), (await opsK('A', 'session.put')).length], [[['atomic', 5]], 1])
+    saveSession('cash', meta('ok'), fulfil(6)); await stored(); await wait(20)
+    const okOp = (await opsK('A', 'session.put')).find(o => o.ref!.print === projectionPrint(loadSessions('cash').find(s => s.title === 'ok')! as never))
+    same('T286 a normal save: row and operation, the marker kept out of the row, the operation a shadow of the direct send', [!!okOp, okOp?.shadow, okOp?.state, okOp?.attempts, (await rowsOf<DbRow>('sessions')).every(r => !('o' in (r.s as object)))], [true, true, 'ready', 0, true])
+
+    // T287 — history_pending: a marker rebuilds the operation, an old entry stays local data
+    await newDevice(); await signIn('A'); saveSession('cash', meta('cut'), fulfil(7)); const pend = localStorage.getItem('yourpoker:user:A:history_pending')!
+    await newDevice(); localStorage.setItem('yourpoker:user:A:history_pending', pend); srv.down = true; await signIn('A'); srv.down = false; await wait(20)
+    same('T287 tab closed right after a save: the next start stores the session AND its operation', [await inDb('A'), (await opsK('A', 'session.put')).length, readUser('A', 'history_pending')], [[['cut', 7]], 1, []])
+    await newDevice(); localStorage.setItem('yourpoker:user:A:history_pending', JSON.stringify([{ ...JSON.parse(pend)[0], o: undefined, id: 77 }, { ...JSON.parse(pend)[0], id: 78, title: 'bad', o: 'not-an-id' }])); await signIn('A'); await wait(20)
+    same('T287 entries without a valid marker (older app, damaged): stored as data, NO operation', [(await inDb('A')).length, (await opsFor()).length], [2, 0])
+
+    // T288 — the same creation twice
+    await newDevice(); await signIn('A'); const s288 = { ...oldSession(8800, 9), o: newOpId() }
+    await Promise.all([putSessions('A', [s288], () => true), putSessions('A', [s288], () => true), putSessions('A', [{ ...s288, o: newOpId() }], () => true)])
+    same('T288 the same session saved three times at once (same op, or same data and content): ONE operation', [(await opsK('A', 'session.put')).length, (await inDb('A')).length], [1, 1])
+
+    // T289 — a more complete version takes over the operation; a contradictory one never does
+    await newDevice(); await signIn('A'); const all100 = fulfil(100), v = (n: number, hands = all100) => ({ ...oldSession(9100, 0), hands: hands.slice(-n) }) as Saved
+    await putSessions('A', [{ ...v(5), o: newOpId() }], () => true)
+    const steps: unknown[] = []
+    for (const n of [5, 20, 35, 100]) {
+      if (n > 5) await putSessions('A', [v(n)], () => true)
+      const [o] = await opsK('A', 'session.put'); steps.push([n, (await inDb('A')).map(r => (r as unknown[])[1]), await resolves(o), o.ref!.print === projectionPrint(v(n) as never)])
+    }
+    same('T289 5 → 20 → 35 → 100 hands: one row, the most complete; the operation always finds it and sends its last 20', steps, [[5, [5], true, true], [20, [20], true, true], [35, [35], true, true], [100, [100], true, true]])
+    same('T289 …20, 35 and 100 hands send the same thing (their last 20): the same print', [projectionPrint(v(20) as never) === projectionPrint(v(35) as never), projectionPrint(v(35) as never) === projectionPrint(v(100) as never), projectionPrint(v(5) as never) === projectionPrint(v(20) as never)], [true, true, false])
+    const odd = fulfil(100); const clash289 = { ...v(30, odd) }
+    await putSessions('A', [clash289], () => true); const [o289] = await opsK('A', 'session.put')
+    same('T289 same id, contradictory content: kept beside it, the operation NOT moved to it', [(await inDb('A')).length, await resolves(o289), o289.ref!.print === projectionPrint(v(100) as never)], [2, true, true])
+    await restart(); const [o289b] = await opsK('A', 'session.put'); same('T289 after a restart: still found', await resolves(o289b), true)
+    // during a reservation
+    await putSessions('A', [{ ...oldSession(9200, 0), hands: all100.slice(-5), o: newOpId() }], () => true)
+    const all9200 = (n: number) => ({ ...oldSession(9200, 0), hands: all100.slice(-n) }) as Saved
+    let c289 = await claim('A', 'tab1', 60_000); while (c289 && c289.ref?.id !== 9200) { await settleOp('A', c289, 'tab1', { retryAt: Date.now() + 3_600_000 }); c289 = await claim('A', 'tab1', 60_000) }
+    await putSessions('A', [all9200(20)], () => true)
+    const again289 = await claim('A', 'tab2', 60_000)
+    same('T289 replaced while reserved: the old answer can no longer confirm it, it can be taken again with the new content', [await confirm('A', c289!, 'tab1'), again289?.op === c289?.op, again289?.print === projectionPrint(all9200(20) as never)], ['stale', true, true])
+    deleteSession('cash', 9200); await wait(40)
+    const after289 = (await opsFor()).filter(o => o.target === 's:9200').map(o => [o.kind, o.state, o.kind === 'session.delete' ? o.after === again289?.op : null])
+    same('T289 deleted after the replacement: its creation cancelled (it may have left), the deletion queued after it', after289.sort(), [['session.delete', 'ready', true], ['session.put', 'cancelled', null]])
+
+    // T290 — a cash session and a tournament with the same id
+    await newDevice(); await signIn('A'); const hands290 = fulfil(4), twin = (kind: string) => ({ ...oldSession(6001, 0, kind), hands: hands290, o: newOpId() }) as never as Saved      // SAME hands, texts, date: only the format differs
+    await putSessions('A', [twin('cash')], () => true, undefined, { shadow: true }); await putSessions('A', [twin('tournament')], () => true, undefined, { shadow: true }); await restart()      // as lot 2.2.1 saves them
+    const shownBoth = () => [loadSessions('cash').filter(s => s.id === 6001).length, loadSessions('tournament').filter(s => s.id === 6001).length]
+    same('T290 same id, date, texts and hands, one cash, one tournament: neither absorbs the other', [shownBoth(), (await inDb('A')).length, (await opsK('A', 'session.put')).length], [[1, 1], 2, 2])
+    deleteSession('cash', 6001); await wait(40)
+    same('T290 deleting the cash one leaves the tournament (screen, IndexedDB), the marks say which', [shownBoth(), (await rowsOf<DbRow>('sessions')).map(r => (r.s as never as Saved).kind), (await rowsOf<{ kind?: string }>('deleted')).map(m => m.kind), readUser('A', 'history_deleted')], [[0, 1], ['tournament'], ['cash'], ['cash:6001']])
+    const d290 = (await opsK('A', 'session.delete'))[0]; same('T290 …its cloud deletion is for that format only; its creation (maybe sent) cancelled, the tournament\'s untouched', [d290?.del, (await opsK('A', 'session.put')).map(o => [o.ref!.kind, o.state]).sort()], [{ id: 6001, kind: 'cash' }, [['cash', 'cancelled'], ['tournament', 'ready']]])
+    await restart(); same('T290 …after a restart too', shownBoth(), [0, 1])
+    deleteSession('tournament', 6001); await wait(40); await restart()
+    same('T290 deleting the other one too: both gone, one mark for every format', [shownBoth(), (await inDb('A')).length, (await rowsOf<{ kind?: string }>('deleted')).map(m => m.kind ?? 'all')], [[0, 0], 0, ['all']])
+
+    // T291 … T294 — scores: their own copy in the outbox
+    await newDevice(); await signIn('A'); savePerf('cash', perf(10)); await wait(30)
+    const [p291] = await opsK('A', 'perf.put'), e291 = onDiskP()[0]
+    same('T291 a score: its marker in the SAME write, its operation with its own copy (closed list of fields)', [isOpId(e291.o), p291.op === e291.o, Object.keys(p291.body!).sort(), p291.target === `p:cash:${instantOf(e291.date)}`, p291.shadow, Object.keys(p291).every(k => FIELDS.includes(k))], [true, true, ['date', 'decisions', 'grade', 'kind', 'score'], true, true, true])
+    // localStorage full, IndexedDB fine → confirmation simulated → restart offline
+    for (const how of ['full', 'blocked'] as const) {
+      await newDevice(); await signIn('A'); savePerf('cash', perf(1)); await wait(30)
+      disk[how] = true; savePerf('cash', perf(2)); await wait(40)
+      same(`T292 localStorage ${how}: the score is in the outbox, so neither this tab's memory nor a warning is needed`, [scoresShown(), heldFor('A', 'perf_cash').length, note()], [[1, 2], 0, null])
+      let c = await claim('A', 'tab1', 60_000); while (c && c.body?.score !== 2) { await confirmPerf('A', c, 'tab1'); c = await claim('A', 'tab1', 60_000) }
+      same(`T292 ${how}: the cloud confirms it while it is in no list → the row stays as the device's copy (score 1 too: its marker could not leave the disk)`, [await confirmPerf('A', c!, 'tab1'), (await opsK('A', 'perf.put')).map(o => [o.body!.score, o.state]).sort()], ['kept', [[1, 'kept'], [2, 'kept']]])
+      disk[how] = false
+      if (how === 'full') { disk.full = true; await restart(); same('T292 full: closed and opened again offline, storage still full: still there, still counted', [scoresShown(), recentPerfs('cash').map(p => p.score)], [[1, 2], [1, 2]]); disk.full = false }
+      const writes = srv.writes; await sync(); await wait(30)
+      same(`T292 ${how}: room again → back in its list, the kept row goes, nothing is sent for it`, [onDiskP().map(p => [p.score, p.o === undefined]), (await opsK('A', 'perf.put')).length, srv.writes - writes], [[[1, true], [2, true]], 0, 0])
+    }
+    // two tabs writing their lists from older reads
+    await newDevice(); await signIn('A'); savePerf('cash', perf(10)); savePerf('cash', perf(11)); await wait(30)
+    writeUser('A', 'perf_cash', onDiskP().filter(p => p.score !== 10))      // the other tab's write, read before score 10
+    same('T293 another tab wrote its list without this score: still shown (its copy)', scoresShown(), [10, 11])
+    await restart(); await sync()
+    same('T293 …after a restart: both, back on the disk, and no new operation', [scoresShown(), onDiskP().map(p => p.score), (await opsK('A', 'perf.put')).length], [[10, 11], [10, 11], 2])
+    // a marker without its operation
+    await newDevice(); await signIn('A'); savePerf('cash', perf(20)); await wait(30); const mark294 = onDiskP()[0].o
+    await tx(['outbox'], 'readwrite', st => dbReq(st('outbox').clear()))      // the browser stopped before the operation was written
+    writeUser('A', 'perf_cash', [...onDiskP(), { date: new Date(Date.now() - 9e6).toISOString(), score: 21, grade: 'B', decisions: 2 }])      // a score with no marker (pulled, restored)
+    await restart(); await restart()
+    same('T294 a marker without its operation: rebuilt under the same id, once; a score without marker: none', [(await opsK('A', 'perf.put')).map(o => [o.op === mark294, o.body!.score])], [[[true, 20]]])
+
+    // T295 — reading, restoring, archiving, tidying never create an operation
+    await newDevice(); await signIn('A'); const before295 = (await opsFor()).length
+    srv.db.sessions.push({ user_id: 'A', id: 3333, kind: 'cash', played_at: '2026-01-03T00:00:00.000Z', title: 'cloud', subtitle: '', result_bb: 1, currency: null, hands: [] })
+    srv.db.perf_scores.push({ user_id: 'A', kind: 'cash', scored_at: '2026-01-03T00:00:00.000Z', score: 5, grade: 'C', decisions: 1 })
+    await sync(); restorePerfs('A', 'cash', [{ date: '2026-01-02T00:00:00.000Z', score: 4, grade: 'C', decisions: 1 }]); restoreSessions('A', 'cash', [oldSession(3334, 2)])
+    localStorage.setItem('yourpoker_history_cash', JSON.stringify([oldSession(3335, 2)])); await migrateLegacy(); await archiveLegacy(); await restart(); await sync(); await wait(30)
+    same('T295 a cloud pull, a restoration, the legacy migration, the archives, a tidy-up: data stored, no operation', [loadSessions('cash').some(s => s.id === 3333), loadSessions('cash').some(s => s.id === 3334), scoresShown().includes(5), scoresShown().includes(4), (await opsFor()).length - before295], [true, true, true, true, 0])
+    localStorage.removeItem('yourpoker_history_cash')
+
+    // T296 — reservations: two connections, revisions, leases, states
+    await newDevice(); await signIn('A'); savePerf('cash', perf(30)); await wait(30)
+    const second = await rawOpen(), on2 = txOn(second), t0 = Date.now()
+    const both = await Promise.all([claim('A', 'tab1', 60_000, t0), claim('A', 'tab2', 60_000, t0, on2)])
+    const c1 = both.find(Boolean)!, who = both[0] ? 'tab1' : 'tab2', other = who === 'tab1' ? 'tab2' : 'tab1'
+    same('T296 two connections reserve at the same time: exactly one gets it', both.filter(Boolean).length, 1)
+    same('T296 …the other tab can neither confirm nor settle it; a wrong content can\'t confirm it', [await confirm('A', c1, other, {}, t0 + 1, on2), await settleOp('A', c1, other, { retryAt: t0 }, t0 + 1, on2), await confirm('A', { ...c1, print: 'x' }, who, {}, t0 + 1)], ['stale', 'stale', 'stale'])
+    const c2 = await claim('A', other, 60_000, t0 + 61_000, on2)
+    same('T296 the reservation runs out (tab closed / frozen): the other tab takes it, a newer revision', [c2?.op === c1.op, c2?.rev, c1.rev], [true, c1.rev + 1, c1.rev])
+    same('T296 the first tab wakes up: its answer can\'t confirm nor settle it any more', [await confirm('A', c1, who, {}, t0 + 61_001), await settleOp('A', c1, who, { retryAt: t0 }, t0 + 61_001)], ['stale', 'stale'])
+    same('T296 a confirmation after the reservation\'s end is refused too', await confirm('A', c2!, other, {}, t0 + 200_000, on2), 'stale')
+    const c3 = await claim('A', 'tab1', 60_000, t0 + 200_000); await settleOp('A', c3!, 'tab1', { retryAt: t0 + 300_000, error: 'offline' }, t0 + 200_001)
+    same('T296 settled for later: not sent before its time, sent after', [await claim('A', 'tab1', 60_000, t0 + 299_000), (await claim('A', 'tab1', 60_000, t0 + 300_000))?.op === c1.op], [null, true])
+    const c4 = await claim('A', 'tab1', 60_000, t0 + 400_000); await settleOp('A', c4!, 'tab1', { state: 'conflict', error: 'other version' }, t0 + 400_001)
+    await tx(['outbox'], 'readwrite', async st => { for (const o of [{ uid: 'A', op: 'future-1', fmt: 9, kind: 'perf.put', target: 'p:x', print: 'x', seq: 99, rev: 0, state: 'ready', due: 0, attempts: 0, createdAt: 0 }, { uid: 'A', op: 'future-2', fmt: 1, kind: 'score.merge', target: 'p:y', print: 'y', seq: 100, rev: 0, state: 'ready', due: 0, attempts: 0, createdAt: 0 }]) await dbReq(st('outbox').put(o)) })
+    await sweepOrphans(); await restart()
+    same('T296 a conflict, and two operations of a newer app: never reserved, kept through sweeps and restarts', [await claim('A', 'tab1', 60_000, t0 + 900_000), (await opsFor()).map(o => [o.op.startsWith('future') ? o.op : 'perf', o.state]).sort()], [null, [['future-1', 'ready'], ['future-2', 'ready'], ['perf', 'conflict']]])
+    second.close()
+
+    // T297 — deletions cancel what became useless
+    await newDevice(); await signIn('A')
+    await putSessions('A', [{ ...oldSession(7001, 3), o: newOpId() }], () => true)                              // as lot 2.2.2 will save: no other path sends it
+    await deleteSessions('A', [{ id: 7001, kind: 'cash' }], () => true, { queue: true })
+    same('T297 a creation that never left (and nothing else sent it): removed, no cloud deletion needed', (await opsFor()).filter(o => o.target === 's:7001').length, 0)
+    saveSession('cash', meta('shadow'), fulfil(3)); await stored(); await wait(20); const id297 = loadSessions('cash')[0].id
+    deleteSession('cash', id297); await wait(40)
+    same('T297 a creation the direct path also sent (lot 2.2.1): it MAY be on the server → cancelled, deletion queued', (await opsFor()).filter(o => o.target === `s:${id297}`).map(o => [o.kind, o.state]).sort(), [['session.delete', 'ready'], ['session.put', 'cancelled']])
+    await putSessions('A', [{ ...oldSession(7003, 3), o: newOpId() }], () => true); const t297 = Date.now()
+    let c297 = await claim('A', 'tab1', 60_000, t297); while (c297 && c297.ref?.id !== 7003) { await settleOp('A', c297, 'tab1', { retryAt: t297 + 3_600_000 }); c297 = await claim('A', 'tab1', 60_000, t297) }
+    await deleteSessions('A', [{ id: 7003, kind: 'cash' }], () => true, { queue: true })
+    const del297 = (await opsFor()).find(o => o.target === 's:7003' && o.kind === 'session.delete')!
+    const due297 = async (at: number): Promise<boolean> => (await dueOps('A', at)).some(o => o.op === del297.op)
+    same('T297 a creation reserved (maybe in flight): cancelled, the deletion waits until its reservation is over', [del297.after === c297!.op, await due297(t297 + 1_000), await due297(t297 + 60_001), await confirm('A', c297!, 'tab1', {}, t297 + 2)], [true, false, true, 'stale'])
+    const cd = await claim('A', 'tab1', 60_000, t297 + 3_600_001)
+    let cdel = cd; while (cdel && cdel.op !== del297.op) { await settleOp('A', cdel, 'tab1', { retryAt: t297 + 9e9 }, t297 + 3_600_001); cdel = await claim('A', 'tab1', 60_000, t297 + 3_600_001) }
+    same('T297 the deletion confirmed: the creations it cancelled go with it', [await confirm('A', cdel!, 'tab1', {}, t297 + 3_600_002), (await opsFor()).filter(o => o.target === 's:7003').length], ['done', 0])
+    await putSessions('A', [{ ...oldSession(7003, 3), o: newOpId() }], () => true)
+    same('T297 a late save of the deleted session (an old tab, history_pending): no row, no operation', [(await inDb('A')).some(r => (r as unknown[])[0] === 's7003'), (await opsFor()).filter(o => o.target === 's:7003').length], [false, 0])
+
+    // T298 / T299 — accounts: purge, isolation, orphans
+    await newDevice(); await signIn('B'); savePerf('cash', perf(40)); saveSession('cash', meta('b'), fulfil(2)); await stored('B'); await wait(30)
+    await signIn('A'); savePerf('cash', perf(41)); saveSession('cash', meta('a'), fulfil(2)); await stored(); await wait(30)
+    const cA = await claim('A', 'tab1', 60_000); const nB = (await opsFor('B')).length
+    same('T298 each account sees and reserves only its own operations', [(await opsFor('A')).every(o => o.uid === 'A'), (await claim('B', 'tab1', 60_000))?.op !== undefined && !(await opsFor('A')).some(o => o.op === cA!.op && o.uid === 'B')], [true, true])
+    signOut(); await sweepOrphans(); same('T299 an account merely signed out keeps its operations through a sweep', (await opsFor('A')).length, 2)
+    await signIn('A'); purgeUser('A'); await wait(40)
+    let late298 = 'stored'; await enqueue('A', [{ kind: 'perf.put', target: 'p:cash:1', print: 'x' }], () => true).catch(() => { late298 = 'refused' })
+    same('T298 account deleted: its operations gone in the same transaction as its rows, B untouched; a late write refused, a late answer harmless', [(await opsFor('A')).length, await inDb('A'), (await opsFor('B')).length, late298, await confirm('A', cA!, 'tab1')], [0, [], nB, 'refused', 'stale'])
+    const f298 = G3.indexedDB; await closeDb(); G3.indexedDB = undefined; await signIn('C'); savePerf('cash', perf(50)); purgeUser('C'); await wait(20)
+    same('T298 IndexedDB away when C is deleted: noted, and nothing can be queued for C meanwhile', [unfinishedPurges(), savePerf('cash', perf(51), 'C').length], [['C'], 0])
+    G3.indexedDB = f298; await retryPurges(); same('T298 …finished as soon as it is back', [unfinishedPurges(), (await opsFor('C')).length], [[], 0])
+    signOut(); await signIn('C'); savePerf('cash', perf(52)); await wait(30)      // deleted accounts are signed out (deleteAccount)
+    await tx(['accounts', 'sessions'], 'readwrite', async st => { await dbReq(st('accounts').delete('C')) })      // what the purge of an older app (no outbox) leaves behind
+    same('T299 orphans (their account row removed by an older app): swept, nobody else\'s', [await sweepOrphans(), (await opsFor('C')).length, (await opsFor('B')).length], [1, 0, nB])
+
+    // T300 — no secret, closed list of fields
+    await signIn('A'); await enqueue('A', [{ kind: 'perf.put', target: 'p:cash:9', print: 'v', body: { kind: 'cash', date: '2026-01-01T00:00:00Z', score: 1, grade: 'A', decisions: 1, access_token: 'SECRET' } as never, ...({ headers: { Authorization: 'Bearer SECRET' }, refresh_token: 'SECRET', password: 'SECRET' } as object) } as never], () => true)
+    localStorage.setItem('sb-x-auth-token', '{"access_token":"eyJSECRET","refresh_token":"SECRET"}'); savePerf('cash', perf(60)); saveSession('cash', meta('s'), fulfil(2)); await stored(); await wait(30)
+    const everyOp = JSON.stringify(await tx(['outbox'], 'readonly', st => dbReq(st('outbox').getAll())))
+    same('T300 no token, header, password or stray field in any operation', [/SECRET|access_token|refresh_token|Bearer|password|eyJ|headers/i.test(everyOp), (JSON.parse(everyOp) as object[]).every(o => Object.keys(o).every(k => FIELDS.includes(k)))], [false, true])
+    localStorage.removeItem('sb-x-auth-token')
+
+    // T301 — the sequence, from several connections
+    await newDevice(); await signIn('A'); const s2 = await rawOpen()
+    await Promise.all(Array.from({ length: 6 }, (_, i) => enqueue('A', [{ kind: 'perf.put', target: `p:cash:${i}`, print: 'v' }], () => true, i % 2 ? txOn(s2) : tx)))
+    writeUser('A', 'history_cash', [oldSession(1201, 2)]); await restart()           // takeIn writes `accounts` (taken) after that
+    const seqs = (await opsFor()).map(o => o.seq).sort((a, b) => a - b), acc301 = (await rowsOf<Record<string, unknown>>('accounts'))[0]
+    same('T301 six queued from two connections: six distinct numbers in a row; `taken` written after keeps the sequence', [seqs, acc301.seq, !!acc301.taken], [[1, 2, 3, 4, 5, 6], 6, true])
+    s2.close()
+
+    // T302 — no IndexedDB: the marker is the durable intention, taken in when it comes back
+    await newDevice(null); await signIn('A'); saveSession('cash', meta('no idb'), fulfil(3)); savePerf('cash', perf(70)); await wait(30)
+    same('T302 no IndexedDB: session and score stored with their markers (one write each)', [isOpId((readUser<Saved[]>('A', 'history_cash') ?? [])[0]?.o), isOpId(onDiskP()[0]?.o)], [true, true])
+    G3.indexedDB = new IDBFactory(); await restart(); await restart()
+    same('T302 …IndexedDB back: each gets its operation, once', [(await opsK('A', 'session.put')).length, (await opsK('A', 'perf.put')).length, await inDb('A')], [1, 1, [['no idb', 3]]])
+
+    // T303 — 2.1's guarantees with the outbox there
+    await newDevice(); await signIn('A'); const at303 = new Date(Date.UTC(2026, 1, 3, 10, 0, 0, 123)).toISOString()
+    savePerf('cash', { date: at303, score: 50, grade: 'B', decisions: 4 }); savePerf('cash', { date: at303.replace('Z', '+00:00'), score: 60, grade: 'A', decisions: 4 }); savePerf('cash', { date: at303, score: 50, grade: 'B', decisions: 4 }); await wait(30)
+    const p303 = await opsK('A', 'perf.put')
+    same('T303 two versions of one instant: two operations (same score identity, other content); the same score again: one more only because it is a new save', [scoresShown(), new Set(p303.map(o => o.target)).size, new Set(p303.map(o => o.print)).size], [[50, 60], 1, 2])
+    await newDevice(); await signIn('A'); const old303 = new Date(Date.UTC(2025, 0, 1)).toISOString()
+    savePerf('cash', { date: old303, score: 1, grade: 'C', decisions: 2 }); await wait(30)      // sent by the direct path: the cloud has it
+    for (let i = 1; i <= 60; i++) srv.db.perf_scores.push({ user_id: 'A', kind: 'cash', scored_at: new Date(Date.UTC(2026, 2, 1) + i * 60_000).toISOString(), score: 100 + i, grade: 'B', decisions: 3 })
+    await sync(); await wait(30); const disk303 = localStorage.getItem('yourpoker:user:A:perf_cash')
+    same('T303 outside the newest 60 and proven in the cloud: it leaves the disk AND the outbox (nothing to send, nothing to keep)', [scoresShown().length, scoresShown().includes(1), (await opsK('A', 'perf.put')).length], [60, false, 0])
+    await sync(); same('T303 …a second pull changes nothing', [localStorage.getItem('yourpoker:user:A:perf_cash') === disk303, scoresShown().length], [true, 60])
+
+    // T304 — deletion marks: the player's (kept while IndexedDB was away) are queued; a cloud read never queues one
+    await newDevice(null); await signIn('A'); saveSession('cash', meta('to delete'), fulfil(2)); await wait(30); const id304 = loadSessions('cash')[0].id
+    deleteSession('cash', id304); await wait(30)
+    G3.indexedDB = new IDBFactory(); await restart(); await restart()
+    same('T304 deleted while IndexedDB was away: the mark is taken in, the cloud deletion queued once (no creation was queued)', [(await opsFor()).filter(o => o.target === `s:${id304}`).map(o => [o.kind, o.state]).sort(), await inDb('A')], [[['session.delete', 'ready']], []])
+    const n304 = (await opsFor()).length
+    srv.db.sessions.push({ user_id: 'A', id: id304, kind: 'cash', played_at: '2026-01-04T00:00:00.000Z', title: 'came back', subtitle: '', result_bb: 0, currency: null, hands: [] })
+    await sync(); await restart(); await sync()
+    same('T304 the cloud still has a session deleted here: not shown, and the read queues nothing', [loadSessions('cash').some(s => s.id === id304), (await opsFor()).length - n304], [false, 0])
+
+    // T305 — a deletion the cloud confirmed stays settled across restarts (the local mark is read again at every start)
+    await newDevice(); await signIn('A'); saveSession('cash', meta('gone for good'), fulfil(3)); await stored(); await wait(20); const id305 = loadSessions('cash')[0].id
+    deleteSession('cash', id305); await wait(40)
+    const t305 = Date.now(); let c305 = await claim('A', 'tab1', 60_000, t305)
+    while (c305 && c305.kind !== 'session.delete') { await settleOp('A', c305, 'tab1', { retryAt: t305 + 9e9 }, t305); c305 = await claim('A', 'tab1', 60_000, t305) }
+    same('T305 the deletion confirmed: nothing left for that session', [await confirm('A', c305!, 'tab1', {}, t305 + 1), (await opsFor()).filter(o => o.target === `s:${id305}`).length], ['done', 0])
+    await restart(); await restart()
+    same('T305 …two restarts later: no new deletion queued, the session still hidden', [(await opsFor()).filter(o => o.target === `s:${id305}`).length, loadSessions('cash').some(s => s.id === id305), readUser<unknown[]>('A', 'history_deleted')?.includes(id305)], [0, false, true])
+
+    // T306 — two compatible versions in ONE transaction (5 then 35 hands): the operation follows the row that stays
+    const h306 = fulfil(35), v306 = (id: number, n: number, o?: string) => ({ ...oldSession(id, 0), hands: h306.slice(-n), ...(o ? { o } : {}) }) as Saved
+    await newDevice(); await signIn('A')
+    await putSessions('A', [v306(7101, 5, newOpId()), v306(7101, 35)], () => true)
+    await putSessions('A', [v306(7102, 5, newOpId()), v306(7102, 35, newOpId())], () => true)
+    const o306 = await opsK('A', 'session.put')
+    same('T306 5 then 35 hands in one call: one row each, every operation finds its row (once per session)', [(await inDb('A')).length, await Promise.all(o306.map(resolves)), o306.map(o => o.ref!.id).sort()], [2, [true, true], [7101, 7102]])
+    await restart(); same('T306 …after a restart too', await Promise.all((await opsK('A', 'session.put')).map(resolves)), [true, true])
+
+    // T307 — a stale confirmation of a score changes nothing: its marker stays on the disk
+    await newDevice(); await signIn('A'); savePerf('cash', perf(80)); await wait(30)
+    const t307 = Date.now(), c307 = await claim('A', 'tab1', 60_000, t307)
+    same('T307 the reservation ran out / another tab: stale, the marker still on the disk, the operation still to send', [await confirmPerf('A', c307!, 'tab1', t307 + 61_000), await confirmPerf('A', c307!, 'tab2', t307 + 1), onDiskP()[0]?.o === c307!.op, (await opsK('A', 'perf.put')).map(o => o.state)], ['stale', 'stale', true, ['ready']])
+    same('T307 …the valid confirmation: the marker leaves the disk and, the score being there, nothing is left in the outbox', [await confirmPerf('A', c307!, 'tab1', t307 + 2), onDiskP().map(p => [p.score, p.o === undefined]), (await opsK('A', 'perf.put')).length, scoresShown()], ['done', [[80, true]], 0, [80]])
+
+    // T308 — a settlement after the reservation's end is refused (it could block an operation another tab may take)
+    await newDevice(); await signIn('A'); savePerf('cash', perf(81)); await wait(30)
+    const t308 = Date.now(), c308 = await claim('A', 'tab1', 60_000, t308)
+    same('T308 settled after its reservation ran out: stale, the operation stays sendable', [await settleOp('A', c308!, 'tab1', { state: 'blocked', error: 'late' }, t308 + 61_000), await settleOp('A', c308!, 'tab1', { retryAt: t308 + 9e9 }, t308 + 61_000), (await opsK('A', 'perf.put')).map(o => o.state), (await claim('A', 'tab2', 60_000, t308 + 61_001))?.op === c308!.op], ['stale', 'stale', ['ready'], true])
+
+    // T309 — dropPerf leaves the operations of a newer format alone
+    await newDevice(); await signIn('A')
+    await tx(['outbox'], 'readwrite', st => dbReq(st('outbox').put({ uid: 'A', op: 'future-3', fmt: 9, kind: 'perf.put', target: 'p:cash:1', print: 'v', seq: 1, rev: 0, state: 'kept', due: 0, attempts: 0, createdAt: 0 })))
+    same('T309 a score operation of a newer format: never dropped, whatever the state asked', [await dropPerf('A', [{ target: 'p:cash:1', print: 'v' }]), await dropPerf('A', [{ target: 'p:cash:1', print: 'v' }], Date.now(), ['kept']), (await opsFor()).map(o => o.op)], [0, 0, ['future-3']])
+    await newDevice(undefined); clear()
+  }
 
   section('Source guard')
   const src = join(process.cwd(), 'src/renderer/src')
@@ -1640,7 +1927,7 @@ async function main(): Promise<void> {
   same('the migration reads the old keys and writes nothing but its claims',
     [...readFileSync(join(src, 'lib/legacyMigration.ts'), 'utf8').matchAll(/localStorage\.(setItem|removeItem|clear)\((\w*)/g)].map(m => `${m[1]} ${m[2]}`), ['setItem key', 'setItem key'])
   same('the archiving writes an old key only to put one back', [...readFileSync(join(src, 'lib/legacyArchive.ts'), 'utf8').matchAll(/localStorage\.(setItem|removeItem|clear)\((\w*)/g)].map(m => `${m[1]} ${m[2]}`), ['setItem key'])
-  same('only the history and the archives use IndexedDB', using(/from '\.\/(idb|historyDb)'/), ['lib/historyDb.ts', 'lib/historyStore.ts', 'lib/legacyArchive.ts'])
+  same('only the history, the outbox and the archives use IndexedDB', using(/from '\.\/(idb|historyDb|outboxDb)'/), ['lib/historyDb.ts', 'lib/historyStore.ts', 'lib/legacyArchive.ts', 'lib/outboxDb.ts', 'lib/perfStore.ts'])
   same('no screen reads the archives, nothing calls the diagnosis', [using(/legacyArchive'/), using(/legacyRelease'/)], [['lib/legacyRelease.ts', 'main.tsx'], []])
   ok('erasures that wait are tried at the start, before anybody signs in', /^void retryPurges\(\)/m.test(readFileSync(join(src, 'lib/historyStore.ts'), 'utf8')))
   same('the diagnosis never writes, removes or clears', [...readFileSync(join(src, 'lib/legacyRelease.ts'), 'utf8').matchAll(/(setItem|removeItem|clear|\.put|\.delete)\(/g)].length, 0)

@@ -25,8 +25,9 @@ import type { HandHistoryRecord } from './handTypes'
 import { supabase } from './supabase'
 import { signedInAs } from './cloudOwner'
 import { hasIdb } from './idb'
-import { deleteSessions, openAccount, purgeAccount, putSessions, readHistory } from './historyDb'
-import { absorb, covers } from './sessionVersions'
+import { deleteSessions, openAccount, purgeAccount, putSessions, readHistory, type GoneMark } from './historyDb'
+import { absorb, cloudProjection, covers, CLOUD_MAX_HANDS } from './sessionVersions'
+import { newOpId, sweepOrphans } from './outboxDb'
 import { settleSave, tellSave } from '../store/saveNoticeStore'
 import { currentEpoch, currentUid, heldFor, hold, isCurrent, notePurge, onUserPurge, onUserSwitch, rawUser, readUser, spaceOf, purgeLeft, unfinishedPurges, wipeKeys, writeUser, writeUserSpare, type RestoreResult, type Uid } from './userStorage'
 
@@ -41,6 +42,10 @@ export interface SavedSession {
   resultBB: number        // net hero result in BB (for color)
   currency?: string       // cash: the table's currency symbol ($/€/DH) so replays format right
   hands: HandHistoryRecord[]
+  /** Saved by the player and meant for the cloud: the id of its outbox operation (lib/outboxDb.ts). Written WITH the
+   *  session (history_pending, the localStorage lists), so the operation can be rebuilt if the tab closes before it
+   *  is stored. Never in an IndexedDB row, never sent. Absent from what a pull, a restoration or the old app wrote. */
+  o?: string
 }
 
 const KEY: Record<SessionKind, string> = {
@@ -51,9 +56,11 @@ const KINDS: SessionKind[] = ['tournament', 'cash']
 const MAX_SESSIONS = 40
 /** Pulled back from the cloud, per kind — more than anyone scrolls through. */
 const CLOUD_MAX_SESSIONS = 30
-/** Hands mirrored per session. Replays are the heavy part AND the cheap part to lose,
- *  so one player's history can never eat the database quota. */
-export const CLOUD_MAX_HANDS = 20
+export { CLOUD_MAX_HANDS }
+/** Lot 2.2.1: the outbox RECORDS what the cloud must get, and nothing sends it yet — the direct path below
+ *  (pushSession, deleteRemoteSession) still does, once. Its operations say so (`shadow`): the server may have
+ *  them though no reservation was made. The sender of lot 2.2.2 replaces that path, it doesn't run beside it. */
+export const DIRECT_SEND = true
 
 /** Fired on `window` once a cloud pull has merged new sessions in, so an already
  *  mounted page can refresh instead of showing a stale list until the next nav. */
@@ -72,6 +79,15 @@ export function isHighlightHand(rec: HandHistoryRecord): boolean {
 const newestFirst = (a: SavedSession, b: SavedSession): number => new Date(b.date).getTime() - new Date(a.date).getTime()
 const itemOf = (id: number): string => `session|${id}`
 
+// A deletion mark: the id (every format, as always) or 'kind:id' — only that format, when the other one has a
+// session with the same id (two sessions that share an id are never erased together).
+type Mark = GoneMark
+const scopedMark = (kind: SessionKind, id: number): string => `${kind}:${id}`
+const isMark = (m: unknown): m is Mark => (typeof m === 'number' && Number.isFinite(m)) || (typeof m === 'string' && /^(cash|tournament):-?\d+$/.test(m))
+const markId = (m: Mark): number => (typeof m === 'number' ? m : Number(m.slice(m.indexOf(':') + 1)))
+/** Is that session (its id AND its format) deleted? */
+const isGone = (gone: Set<Mark>, s: Pick<SavedSession, 'id' | 'kind'>): boolean => gone.has(s.id) || (s.kind !== undefined && gone.has(scopedMark(s.kind, s.id)))
+
 function onDisk(owner: Uid | null, kind: SessionKind): SavedSession[] {
   const raw = readUser<SavedSession[]>(owner, KEY[kind])
   return Array.isArray(raw) ? raw : []
@@ -88,7 +104,7 @@ const waiting = (owner: Uid | null, kind: SessionKind): SavedSession[] => [...he
 function readLocal(owner: Uid | null, kind: SessionKind): SavedSession[] {
   const gone = new Set(deletedIds(owner)), disk = onDisk(owner, kind)
   const all = waiting(owner, kind).reduce(absorb, disk)
-  const list = gone.size ? all.filter(s => !gone.has(s.id)) : all
+  const list = gone.size ? all.filter(s => !isGone(gone, { id: s.id, kind })) : all
   return all === disk ? list : [...list].sort(newestFirst)
 }
 /** The account's sessions: IndexedDB's latest ones, plus the above. */
@@ -98,7 +114,7 @@ function readRaw(owner: Uid | null, kind: SessionKind): SavedSession[] {
   // localStorage's list is in there already, unless it changed since
   const more = l.taken[kind] !== undefined && l.taken[kind] === rawUser(owner, KEY[kind]) ? waiting(owner, kind) : readLocal(owner, kind)
   const held = heldFor<SavedSession>(owner, KEY[kind]), gone = new Set(deletedIds(owner))
-  return more.reduce(absorb, l.lists[kind]).filter(s => !gone.has(s.id)).sort(newestFirst).filter((s, i) => i < MAX_SESSIONS || held.includes(s))
+  return more.reduce(absorb, l.lists[kind]).filter(s => !isGone(gone, { id: s.id, kind })).sort(newestFirst).filter((s, i) => i < MAX_SESSIONS || held.includes(s))
 }
 /** As stored, dates still strings: for comparisons. */
 export const storedSessions = readRaw
@@ -124,15 +140,15 @@ function writeRaw(owner: Uid | null, kind: SessionKind, list: SavedSession[]): b
 // not bring the session back, nor a list that could not be rewritten.
 const DELETED = 'history_deleted'
 const MAX_DELETED = 200
-function localDeleted(owner: Uid | null): number[] {
-  const ids = readUser<number[]>(owner, DELETED)
-  return [...new Set([...(Array.isArray(ids) ? ids : []), ...heldFor<number>(owner, DELETED)])]      // held: the list could not be written
+function localDeleted(owner: Uid | null): Mark[] {
+  const ids = readUser<unknown[]>(owner, DELETED)
+  return [...new Set([...(Array.isArray(ids) ? ids : []), ...heldFor<Mark>(owner, DELETED)])].filter(isMark)      // held: the list could not be written
 }
-const deletedIds = (owner: Uid | null): number[] => [...localDeleted(owner), ...(loadedFor(owner)?.gone ?? [])]
+const deletedIds = (owner: Uid | null): Mark[] => [...localDeleted(owner), ...(loadedFor(owner)?.gone ?? [])]
 /** Store the marks: the latest ones, and every one whose session is still in the list. */
-function noteDeleted(owner: Uid, ids: number[]): void {
+function noteDeleted(owner: Uid, ids: Mark[]): void {
   const there = new Set(KINDS.flatMap(k => onDisk(owner, k).map(s => s.id)))
-  const marks = ids.filter((id, i) => i >= ids.length - MAX_DELETED || there.has(id))
+  const marks = ids.filter((id, i) => i >= ids.length - MAX_DELETED || there.has(markId(id)))
   hold(owner, DELETED, writeUser(owner, DELETED, marks) ? [] : marks)
 }
 
@@ -141,7 +157,7 @@ function reconcile(owner: Uid): void {
   if (heldFor(owner, DELETED).length) noteDeleted(owner, localDeleted(owner))
   const gone = new Set(deletedIds(owner))
   for (const kind of KINDS) {
-    if (waiting(owner, kind).length || onDisk(owner, kind).some(s => gone.has(s.id))) writeRaw(owner, kind, readLocal(owner, kind))
+    if (waiting(owner, kind).length || onDisk(owner, kind).some(s => isGone(gone, { id: s.id, kind }))) writeRaw(owner, kind, readLocal(owner, kind))
   }
   if (heldFor(owner, DELETED).length) noteDeleted(owner, localDeleted(owner))      // the lists just got shorter: there may be room now
 }
@@ -152,7 +168,7 @@ function reconcile(owner: Uid): void {
 interface Loaded {
   owner: Uid
   state: 'loading' | 'ready' | 'failed'
-  lists: Record<SessionKind, SavedSession[]>; gone: number[]
+  lists: Record<SessionKind, SavedSession[]>; gone: Mark[]
   /** localStorage's lists as they were when they were taken in. */
   taken: Partial<Record<SessionKind, string>>
   done: Promise<void>
@@ -180,14 +196,14 @@ async function reread(l: Loaded): Promise<void> {
   if (l === loaded) announce()
 }
 /** After a write: the memory follows, the other tabs are told. */
-async function changed(owner: Uid, added: SavedSession[], removed?: number): Promise<void> {
+async function changed(owner: Uid, added: SavedSession[], removed?: Mark): Promise<void> {
   try { channel?.postMessage(owner) } catch { /* closed */ }
   const l = loadedFor(owner)
   if (!l) return
   if (removed !== undefined) {
-    const full = KINDS.some(k => l.lists[k].length >= MAX_SESSIONS)
+    const full = KINDS.some(k => l.lists[k].length >= MAX_SESSIONS), gone = new Set([removed])
     l.gone = [...l.gone, removed]
-    for (const k of KINDS) l.lists[k] = l.lists[k].filter(s => s.id !== removed)
+    for (const k of KINDS) l.lists[k] = l.lists[k].filter(s => !isGone(gone, { id: s.id, kind: k }))
     if (full) return reread(l)                 // an older one takes the place
   }
   for (const k of KINDS) l.lists[k] = added.filter(s => s.kind === k).reduce(absorb, l.lists[k]).slice().sort(newestFirst).slice(0, MAX_SESSIONS)
@@ -201,11 +217,14 @@ async function load(l: Loaded): Promise<void> {
     if (unfinishedPurges().includes(l.owner)) await purgeHistory(l.owner)
     void retryPurges()
     const { taken = {} } = await openAccount(l.owner, alive(l.owner))
+    void sweepOrphans().catch(() => { /* next time */ })      // the queue of an account an older version deleted
     await takeIn(l, taken).catch(() => { /* no room: they stay where they are */ })
     Object.assign(l, await readHistory(l.owner, MAX_SESSIONS), { state: 'ready' })
   } catch { l.state = 'failed' }
   if (l === loaded) announce()
 }
+/** The account's IndexedDB space is open (its row exists) as far as this tab can tell: for the other stores that write there. */
+export const historyReady = (owner: Uid): Promise<void> => ready(owner).catch(() => {})
 /** The signed-in account's history is loaded; tried again if it had failed. */
 async function ready(owner: Uid): Promise<void> {
   const l = loadedFor(owner)
@@ -228,20 +247,20 @@ const sha = async (text: string): Promise<string> => {
 /** Into IndexedDB: what is only in localStorage or in this tab. localStorage's lists are left as they are. */
 async function takeIn(l: Loaded, known: Record<string, string> = {}): Promise<void> {
   const { owner } = l, marks = localDeleted(owner).filter(id => !l.gone.includes(id))
-  if (marks.length) await deleteSessions(owner, marks, alive(owner))
+  if (marks.length) await deleteSessions(owner, marks.map(m => (typeof m === 'number' ? m : { id: markId(m), kind: m.slice(0, m.indexOf(':')) as SessionKind, only: true })), alive(owner), { queue: true })
   for (const kind of KINDS) {
     const raw = rawUser(owner, KEY[kind])
     if (raw === null || raw === l.taken[kind]) continue
     const print = await sha(raw).catch(() => '')
     if (!print || known[kind] !== print) {
-      const added = await putSessions(owner, onDisk(owner, kind).map(s => ({ ...s, kind, hands: s.hands ?? [] })), alive(owner), { [kind]: print })
+      const added = await putSessions(owner, onDisk(owner, kind).map(s => ({ ...s, kind, hands: s.hands ?? [] })), alive(owner), { [kind]: print }, { shadow: DIRECT_SEND })
       if (l.state === 'ready') await changed(owner, added)
     }
     l.taken[kind] = raw
   }
   const rest = KINDS.flatMap(k => waiting(owner, k))
   if (!rest.length) return
-  const added = await putSessions(owner, rest, alive(owner))
+  const added = await putSessions(owner, rest, alive(owner), undefined, { shadow: DIRECT_SEND })
   if (l.state !== 'ready') for (const k of KINDS) l.lists[k] = added.filter(s => s.kind === k).reduce(absorb, l.lists[k])      // visible from there BEFORE leaving the memory
   else await changed(owner, added)
   KINDS.forEach(k => release(owner, k, rest.filter(s => s.kind === k)))
@@ -252,14 +271,21 @@ async function store(owner: Uid, kind: SessionKind, s: SavedSession): Promise<bo
   const noted = writeUser(owner, PENDING, [...pending(owner), s])
   try {
     await ready(owner)
-    await changed(owner, await putSessions(owner, [s], alive(owner)))
+    await changed(owner, await putSessions(owner, [s], alive(owner), undefined, { shadow: DIRECT_SEND }))
     release(owner, kind, [s])
     return true
   } catch { return (writeRaw(owner, kind, readLocal(owner, kind)) && !heldFor(owner, KEY[kind]).includes(s)) || noted }
 }
-async function unstore(owner: Uid, id: number): Promise<void> {
+async function unstore(owner: Uid, kind: SessionKind, id: number, mark: Mark): Promise<void> {
   settlePending(owner, [id])
-  try { await ready(owner); await deleteSessions(owner, [id], alive(owner)); await changed(owner, [], id) } catch { /* the mark is kept: next time */ }
+  try {
+    await ready(owner)
+    const scoped = await deleteSessions(owner, [{ id, kind, only: typeof mark === 'string' }], alive(owner), { queue: true })
+    // IndexedDB found the other format behind that id: the mark here is narrowed too, so it is not hidden
+    const final = scoped.includes(id) ? scopedMark(kind, id) : id
+    if (final !== mark) noteDeleted(owner, [...localDeleted(owner).filter(x => x !== mark), final])
+    await changed(owner, [], final)
+  } catch { /* the mark is kept: next time */ }
 }
 
 /** 'erased' = CONFIRMED gone: the account's keys AND its IndexedDB rows · 'pending' = not confirmed (keys that
@@ -306,7 +332,7 @@ export function saveSession(
   if (owner === null || spaceOf(owner) === 'closed') return null        // no known owner, or an account deleted meanwhile
   const highlights = hands.filter(isHighlightHand)
   if (highlights.length === 0) return null // nothing worth keeping
-  const session: SavedSession = { id: Date.now(), kind, date: new Date().toISOString(), hands: highlights, ...meta }
+  const session: SavedSession = { id: Date.now(), kind, date: new Date().toISOString(), hands: highlights, ...meta, o: newOpId() }
   let local: boolean | Promise<boolean>
   if (hasIdb()) { hold(owner, KEY[kind], [session, ...heldFor(owner, KEY[kind])]); local = store(owner, kind, session) }      // shown at once, stored behind
   else {
@@ -322,12 +348,15 @@ export function saveSession(
 
 export function deleteSession(kind: SessionKind, id: number, owner: Uid | null = currentUid()): void {
   if (owner === null) return
-  noteDeleted(owner, [...localDeleted(owner).filter(x => x !== id), id])
+  // the other format has a session with that id: only this one goes (see Mark)
+  const other: SessionKind = kind === 'cash' ? 'tournament' : 'cash'
+  const mark: Mark = readRaw(owner, other).some(s => s.id === id) ? scopedMark(kind, id) : id
+  noteDeleted(owner, [...localDeleted(owner).filter(x => x !== mark), mark])
   hold(owner, KEY[kind], heldFor<SavedSession>(owner, KEY[kind]).filter(s => s.id !== id))
   settleSave(owner, itemOf(id))
   reconcile(owner)
-  if (hasIdb()) void unstore(owner, id)
-  void deleteRemoteSession(owner, id)
+  if (hasIdb()) void unstore(owner, kind, id, mark)
+  void deleteRemoteSession(owner, id, kind)
 }
 
 /**
@@ -337,10 +366,10 @@ export function deleteSession(kind: SessionKind, id: number, owner: Uid | null =
  */
 export function restoreSessions(owner: Uid, kind: SessionKind, old: SavedSession[]): RestoreResult[] {
   const merge = (batch: SavedSession[]): RestoreResult[] => {
-    const list = [...readRaw(owner, kind)], mine = [...readLocal(owner, kind)], gone = deletedIds(owner)
+    const list = [...readRaw(owner, kind)], mine = [...readLocal(owner, kind)], gone = new Set(deletedIds(owner))
     let changed = false
     const out = batch.map((s): RestoreResult => {
-      if (gone.includes(s.id)) return 'deleted'
+      if (isGone(gone, { id: s.id, kind })) return 'deleted'
       if (list.some(x => x.id === s.id)) return 'present'
       if (list.length >= MAX_SESSIONS) return 'noRoom'
       const back: SavedSession = { id: s.id, kind, date: s.date, title: s.title, subtitle: s.subtitle, resultBB: s.resultBB, ...(s.currency ? { currency: s.currency } : {}), hands: s.hands }
@@ -377,22 +406,18 @@ function trackPush(owner: Uid, id: number, push: Promise<unknown>): void {
 
 /** True only when the server has it. supabase-js RETURNS its errors (RLS, network…), it doesn't throw. */
 async function pushSession(uid: Uid, kind: SessionKind, s: SavedSession): Promise<boolean> {
-  if (!await signedInAs(uid) || spaceOf(uid) === 'closed' || deletedIds(uid).includes(s.id)) return false
+  if (!await signedInAs(uid) || spaceOf(uid) === 'closed' || isGone(new Set(deletedIds(uid)), { id: s.id, kind })) return false
   try {
-    const { error } = await supabase.from('sessions').upsert({
-      id: s.id, user_id: uid, kind, played_at: s.date,
-      title: s.title, subtitle: s.subtitle, result_bb: s.resultBB,
-      currency: s.currency ?? null,
-      hands: s.hands.slice(-CLOUD_MAX_HANDS),
-    }, { onConflict: 'user_id,id' })
+    const { error } = await supabase.from('sessions').upsert({ ...cloudProjection({ ...s, kind }), user_id: uid }, { onConflict: 'user_id,id' })
     return !error
   } catch { return false }
 }
 
-async function deleteRemoteSession(uid: Uid | null, id: number): Promise<void> {
+async function deleteRemoteSession(uid: Uid | null, id: number, kind: SessionKind): Promise<void> {
   await pushing.get(`${uid}|${id}`)
   if (!await signedInAs(uid)) return
-  try { await supabase.from('sessions').delete().eq('user_id', uid).eq('id', id) } catch { /* ignore */ }
+  // that format only: a row of the other format with the same id is not this session
+  try { await supabase.from('sessions').delete().eq('user_id', uid).eq('id', id).eq('kind', kind) } catch { /* ignore */ }
 }
 
 /**
@@ -417,10 +442,9 @@ export async function pullSessionsFromCloud(): Promise<void> {
         .limit(CLOUD_MAX_SESSIONS)
       if (!isCurrent(uid, ep)) return            // the account changed: the new sign-in runs its own pull
       if (error || !data) continue
-      const local = readRaw(uid, kind)
-      const known = new Set([...local.map(s => s.id), ...deletedIds(uid)])
+      const local = new Set(readRaw(uid, kind).map(s => s.id)), gone = new Set(deletedIds(uid))
       const incoming: SavedSession[] = data
-        .filter(r => !known.has(Number(r.id)))
+        .filter(r => !local.has(Number(r.id)) && !isGone(gone, { id: Number(r.id), kind }))
         .map(r => ({
           id: Number(r.id), kind, date: r.played_at as string,
           title: (r.title as string) ?? '', subtitle: (r.subtitle as string) ?? '',

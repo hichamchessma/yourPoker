@@ -6,7 +6,7 @@
 // version opens the newer database as it is.
 // ─────────────────────────────────────────────────────────────────────────────
 export const DB_NAME = 'yourpoker'
-export const DB_VERSION = 1
+export const DB_VERSION = 2
 /** A browser may never answer (another tab blocks the upgrade, broken profile…): the player doesn't wait for it. */
 const OPEN_MS = 4000
 /** …nor again at every operation that follows. */
@@ -23,6 +23,12 @@ const STORES: Record<string, (db: IDBDatabase) => void> = {
   // what the app wrote before the accounts had their own space; belongs to nobody (lib/legacyArchive.ts)
   archives: db => { db.createObjectStore('archives', { keyPath: ['key', 'sha'] }) },
   archiveLog: db => { db.createObjectStore('archiveLog', { keyPath: ['key', 'sha'] }) },
+  // v2 — what the cloud must still get (lib/outboxDb.ts): by account; the due ones in order; the ones about one item
+  outbox: db => {
+    const s = db.createObjectStore('outbox', { keyPath: ['uid', 'op'] })
+    s.createIndex('byDue', ['uid', 'state', 'due', 'seq'])
+    s.createIndex('byTarget', ['uid', 'target'])
+  },
 }
 
 export function hasIdb(): boolean { try { return typeof indexedDB !== 'undefined' && !!indexedDB } catch { return false } }
@@ -61,11 +67,18 @@ export const req = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, re
 
 /** One atomic transaction. Resolves only once the browser says it is COMPLETE; anything thrown inside
  *  undoes all of it. `work` may await nothing but requests of this very transaction. */
-export async function tx<T>(stores: string[], mode: 'readonly' | 'readwrite', work: (store: (name: string) => IDBObjectStore) => Promise<T>): Promise<T> {
-  const start = (db: IDBDatabase): IDBTransaction => db.transaction(stores, mode, mode === 'readwrite' ? { durability: 'strict' } : undefined)
+export type Work<T> = (store: (name: string) => IDBObjectStore) => Promise<T>
+export type Runner = <T>(stores: string[], mode: 'readonly' | 'readwrite', work: Work<T>) => Promise<T>
+const begin = (db: IDBDatabase, stores: string[], mode: 'readonly' | 'readwrite'): IDBTransaction => db.transaction(stores, mode, mode === 'readwrite' ? { durability: 'strict' } : undefined)
+export async function tx<T>(stores: string[], mode: 'readonly' | 'readwrite', work: Work<T>): Promise<T> {
   let t: IDBTransaction
-  try { t = start(await openDb()) }
-  catch (e) { if ((e as Error)?.name !== 'InvalidStateError') throw e; opened = null; t = start(await openDb()) }      // the connection had just been closed
+  try { t = begin(await openDb(), stores, mode) }
+  catch (e) { if ((e as Error)?.name !== 'InvalidStateError') throw e; opened = null; t = begin(await openDb(), stores, mode) }      // the connection had just been closed
+  return run(t, work)
+}
+/** The same, on a connection of its own (what another tab has: the benches use it). */
+export const txOn = (db: IDBDatabase): Runner => (stores, mode, work) => Promise.resolve().then(() => run(begin(db, stores, mode), work))
+function run<T>(t: IDBTransaction, work: Work<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let out: T, why: unknown
     const abort = (e: unknown): void => { why ??= e; try { t.abort() } catch { reject(why) } }
