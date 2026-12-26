@@ -76,8 +76,9 @@ async function changePassword(user: string | null, password: string): Promise<{ 
 class Query {
   private verb = 'select'; private row: Row = {}; private single = false
   private sort: [string, number] | null = null; private max = Infinity
-  private tests: Array<(r: Row) => boolean> = []
-  constructor(private table: string) {}
+  private tests: Array<(r: Row) => boolean> = []; private ignore = false; private signal: AbortSignal | null = null
+  /** `bound`: the account of a client tied to one token (restFor) — else the shared client's current one. */
+  constructor(private table: string, private bound?: string) {}
   select(): this { return this }
   order(k: string, o?: { ascending?: boolean }): this { this.sort = [k, o?.ascending === false ? -1 : 1]; return this }
   limit(n: number): this { this.max = n; return this }
@@ -85,11 +86,12 @@ class Query {
   in(k: string, vs: unknown[]): this { const set = new Set(vs.map(x => value(k, x))); this.tests.push(r => set.has(value(k, r[k]))); return this }
   gte(k: string, v: string): this { this.tests.push(r => r[k] >= v); return this }
   maybeSingle(): this { this.single = true; return this }
-  upsert(row: Row): this { this.verb = 'upsert'; this.row = JSON.parse(JSON.stringify(row)); return this }
+  upsert(row: Row, o?: { ignoreDuplicates?: boolean }): this { this.verb = 'upsert'; this.row = JSON.parse(JSON.stringify(row)); this.ignore = !!o?.ignoreDuplicates; return this }
+  abortSignal(s: AbortSignal): this { this.signal = s; return this }
   delete(): this { this.verb = 'delete'; return this }
 
   private async run(): Promise<{ data: any; error: any }> {
-    const user = srv.token, rows = srv.db[this.table]
+    const user = this.bound ?? srv.token, rows = srv.db[this.table]
     srv.requests++
     const mine = (r: Row): boolean => r.user_id === user && this.tests.every(t => t(r))
     const hits = rows.filter(mine)
@@ -101,17 +103,19 @@ class Query {
     let outcome = 'go' as 'go' | 'fail' | 'refuse'
     if (srv.held) await new Promise<void>(r => srv.held!.push({ table: this.table, verb: this.verb, user, go: () => r(), fail: () => { outcome = 'fail'; r() }, refuse: () => { outcome = 'refuse'; r() } }))
     else await Promise.resolve()
+    if (this.signal?.aborted) return { data: null, error: { message: 'AbortError: aborted', code: '' } }      // as postgrest-js reports it
     if (throws || outcome === 'fail') throw new TypeError('Failed to fetch')
     if (outcome === 'refuse') return { data: null, error: { message: 'network' } }
     if (down) return { data: null, error: { message: 'network' } }
     if (this.verb !== 'select') srv.writes++
     if (this.verb === 'select') return { data: this.single ? found[0] ?? null : found, error: null }
     if (this.verb === 'delete') { srv.db[this.table] = srv.db[this.table].filter(r => !mine(r)); return { data: null, error: null } }
-    if (user === null || this.row.user_id !== user) { srv.refused++; return { data: null, error: { message: 'RLS' } } }
-    if (srv.reject) return { data: null, error: { message: 'value too large' } }
+    if (user === null || this.row.user_id !== user) { srv.refused++; return { data: null, error: { message: 'RLS', code: '42501' } } }
+    if (srv.reject) return { data: null, error: { message: 'value too large', code: '22001' } }
     const pk = this.table === 'sessions' ? ['user_id', 'id'] : this.table === 'daily_usage' ? ['user_id', 'day'] : ['user_id', 'kind', 'scored_at']
     const old = srv.db[this.table].find(r => pk.every(k => value(k, r[k]) === value(k, this.row[k])))
     if (!old) srv.db[this.table].push(this.row)
+    else if (this.ignore) { /* ON CONFLICT DO NOTHING */ }
     else if (this.table === 'daily_usage') { old.hands = Math.max(old.hands, this.row.hands); old.premium = Math.max(old.premium, this.row.premium) }
     else Object.assign(old, this.row)
     return { data: null, error: null }
@@ -145,6 +149,9 @@ export const revokeRemotely = async (s: { user: { id: string } }): Promise<boole
 export const isAuthStorageKey = (k: string): boolean => k === 'sb-fake-auth-token'
 export const authPersistence = (): 'durable' | 'volatile' => 'durable'
 export const onAuthPersistence = (): (() => void) => () => {}
+
+/** Database calls with ONE token (lib/supabase.ts restFor): judged as its account, whoever signs in meanwhile. */
+export const restFor = (token: string): any => ({ from: (table: string) => new Query(table, token.replace(/^token-/, '')) })
 
 /** A client tied to ONE session, whatever the shared one becomes. */
 export const clientFor = async (s: { user: { id: string } }): Promise<any> => ({

@@ -59,4 +59,10 @@ export async function clientFor(session: Session): Promise<SupabaseClient> {
   return c
 }
 
+/** Database calls made with ONE access token, and only it (no auth module: no storage, no refresh, no listener).
+ *  The outbox's sender (lib/cloudSender.ts) uses it: what it sends for an account is sent as that account, even
+ *  if another one signs in on the shared client while the request is on its way. */
+export const restFor = (accessToken: string): SupabaseClient =>
+  createClient(supabaseUrl, supabaseAnonKey, { accessToken: async () => accessToken })
+
 export const isSupabaseConfigured = isConfigured

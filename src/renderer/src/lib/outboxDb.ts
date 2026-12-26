@@ -42,7 +42,7 @@ export interface OutboxOp {
 }
 /** What a caller asks for; the rest is filled in here. */
 export interface OpSpec { op?: string; kind: OpKind; target: string; print: string; due?: number; after?: string; shadow?: boolean; ref?: SessionRef; body?: PerfBody; del?: OutboxOp['del'] }
-export interface Claim { op: string; rev: number; print: string; kind: OpKind; ref?: SessionRef; body?: PerfBody; del?: OutboxOp['del'] }
+export interface Claim { op: string; rev: number; print: string; kind: OpKind; attempts: number; ref?: SessionRef; body?: PerfBody; del?: OutboxOp['del'] }
 
 type Store = (name: string) => IDBObjectStore
 type Alive = () => boolean
@@ -168,7 +168,7 @@ export const claim = (uid: Uid, tab: string, leaseMs: number, now = Date.now(), 
   if (!o) return null
   const next: OutboxOp = { ...o, rev: o.rev + 1, attempts: o.attempts + 1, lease: { by: tab, until: now + leaseMs } }
   await req(store('outbox').put(next))
-  return { op: next.op, rev: next.rev, print: next.print, kind: next.kind, ref: next.ref, body: next.body, del: next.del }
+  return { op: next.op, rev: next.rev, print: next.print, kind: next.kind, attempts: next.attempts, ref: next.ref, body: next.body, del: next.del }
 })
 
 /** Still the operation `c` reserved — same revision, same content, reserved by `tab`, reservation not over? */
@@ -200,6 +200,39 @@ export const settle = (uid: Uid, c: Pick<Claim, 'op' | 'rev'>, tab: string, outc
   delete next.lease
   await req(store('outbox').put(next))
   return 'done'
+})
+
+/** When the next operation of the account can be sent (its due time, or the end of another tab's reservation);
+ *  null = nothing waits. The sender's timer. */
+export const nextDue = (uid: Uid): Promise<number | null> => tx(['outbox'], 'readonly', async store => {
+  const ready = await req<OutboxOp[]>(store('outbox').index('byDue').getAll(IDBKeyRange.bound([uid, 'ready', -Infinity], [uid, 'ready', Infinity, []])))
+  const at: number[] = []
+  for (const o of ready) {
+    if (!known(o)) continue
+    const dep = o.after ? await req<OutboxOp | undefined>(store('outbox').get([uid, o.after])) : undefined
+    at.push(Math.max(o.due, o.lease?.until ?? 0, dep?.lease?.until ?? 0))      // a deletion waits for the creation in flight
+  }
+  return at.length ? Math.min(...at) : null
+})
+
+/** The network is back: what waits for a later retry is due now (attempts kept, reservations untouched). */
+export const hasten = (uid: Uid, now = Date.now()): Promise<number> => tx(['outbox'], 'readwrite', async store => {
+  let n = 0
+  for (const o of await req<OutboxOp[]>(store('outbox').index('byDue').getAll(IDBKeyRange.bound([uid, 'ready', now, []], [uid, 'ready', Infinity, []], true)))) {
+    if (!known(o)) continue
+    await req(store('outbox').put({ ...o, due: now })); n++      // not reserved (its due time is still ahead)
+  }
+  return n
+})
+
+/** `tab` is done with `op`, whatever became of it meanwhile (a stale answer): its reservation ends now, so what waits
+ *  for it (a deletion after a creation) can go. Nothing else changes. */
+export const release = (uid: Uid, op: string, tab: string, on: Runner = tx): Promise<void> => on(['outbox'], 'readwrite', async store => {
+  const o = await req<OutboxOp | undefined>(store('outbox').get([uid, op]))
+  if (!o || o.lease?.by !== tab) return
+  const next: OutboxOp = { ...o }
+  delete next.lease
+  await req(store('outbox').put(next))
 })
 
 /** The creations of a session made useless (see cancelIn), without deleting it. */

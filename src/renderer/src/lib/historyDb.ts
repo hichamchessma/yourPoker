@@ -105,12 +105,20 @@ export const deleteSessions = (uid: Uid, items: Array<number | { id: number; kin
     const { mayBeThere, neverLeft, inFlight } = await cancelIn(store, uid, `s:${id}`, kind ?? null)
     // the cloud may have it (an older save, a pull, another path…) unless its only creations never left this device
     if (neverLeft > 0 && !mayBeThere) continue
-    const until = Math.max(0, ...inFlight.map(o => o.lease?.until ?? 0))
-    specs.push({ kind: 'session.delete', target: `s:${id}`, print: `del:${kind ?? wanted ?? '*'}`, del: { id, kind: kind ?? wanted ?? null }, ...(inFlight[0] ? { after: inFlight[0].op, due: until } : {}) })
+    // a creation on its way: the deletion goes after it (claim waits while its reservation runs)
+    specs.push({ kind: 'session.delete', target: `s:${id}`, print: `del:${kind ?? wanted ?? '*'}`, del: { id, kind: kind ?? wanted ?? null }, ...(inFlight[0] ? { after: inFlight[0].op } : {}) })
   }
   const { account: next } = await queueIn(store, a, specs)
   if (next !== a) await req(store('accounts').put(next))
   return scoped
+})
+
+/** The row an operation sends (same id, format and cloud projection), or null: deleted, or replaced by a version
+ *  that sends something else. Read by the sender, outside any transaction it keeps open. */
+export const rowFor = (uid: Uid, ref: { id: number; kind: SessionKind; print: string }): Promise<SavedSession | null> => tx(['sessions', 'deleted'], 'readonly', async store => {
+  if (hides(await req<Mark | undefined>(store('deleted').get([uid, ref.id])), ref.kind)) return null
+  const rows = await req<Row[]>(store('sessions').getAll(all(uid, ref.id)))
+  return rows.map(r => r.s).find(s => (s.kind ?? ref.kind) === ref.kind && projectionPrint({ ...s, kind: ref.kind }) === ref.print) ?? null
 })
 
 /** Marks as historyStore reads them: an id (every format) or 'kind:id' (one format). */

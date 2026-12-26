@@ -20,6 +20,7 @@ import { useUpgrade } from '../src/renderer/src/store/upgradeStore'
 import { useEntitlements, refreshProFromServer } from '../src/renderer/src/lib/entitlements'
 import { deleteSession, historyState, purgeHistory, retryPurges, loadSessions, pullSessionsFromCloud, restoreSessions, saveSession } from '../src/renderer/src/lib/historyStore'
 import { confirmPerf, loadPerfs, pullPerfsFromCloud, recentPerfs, restorePerfs, savePerf, PERF_SYNCED_EVENT, type PerfEntry } from '../src/renderer/src/lib/perfStore'
+import { kick, networkBack, pauseSender, senderIdle, backoff, CAP_MS, LEASE_MS } from '../src/renderer/src/lib/cloudSender'
 import { claim, confirm, dropPerf, dueOps, enqueue, isOpId, newOpId, opsOf, settle as settleOp, sweepOrphans, type OutboxOp } from '../src/renderer/src/lib/outboxDb'
 import { instantOf, sameInstant } from '../src/renderer/src/lib/instant'
 import { computePlayerStats } from '../src/renderer/src/lib/playerStats'
@@ -185,7 +186,9 @@ async function main(): Promise<void> {
   signOut(); await signIn('A')
   saveSession('cash', meta('A refused'), [hand()]); savePerf('cash', perf(61))
   srv.token = 'B'; useAuthStore.getState().setSession(session('B')); await settle()
-  same('cloud: refused, not misfiled', [srv.refused, owners('sessions'), owners('perf_scores')], [2, ['A'], ['A']])
+  // lot 2.2.2: the sender sends with the token of the account it sends for, read when it sends — B's token is never
+  // used for A's rows (before: the request left with B's token and RLS refused it, 2 refusals)
+  same('cloud: nothing sent as B, nothing misfiled', [srv.refused, owners('sessions'), owners('perf_scores')], [0, ['A'], ['A']])
   ok('A keeps the session locally', loadSessions('cash', 'A').some(s => s.title === 'A refused'))
 
   section('A → B without a sign-out')
@@ -1633,6 +1636,7 @@ async function main(): Promise<void> {
   fresh()
 
   section('PHASE 2.2.1 — the outbox: what the cloud must get, stored WITH the data (no sender yet)')
+  pauseSender(true)      // the storage layer alone, as lot 2.2.1 delivered it; the sender has its own section (2.2.2)
   {
     const G3 = globalThis as unknown as Record<string, unknown>
     const STORES5 = ['accounts', 'sessions', 'deleted', 'archives', 'archiveLog']
@@ -1692,7 +1696,7 @@ async function main(): Promise<void> {
     await restart(); same('T286 …the next start stores them together', [await inDb('A'), (await opsK('A', 'session.put')).length], [[['atomic', 5]], 1])
     saveSession('cash', meta('ok'), fulfil(6)); await stored(); await wait(20)
     const okOp = (await opsK('A', 'session.put')).find(o => o.ref!.print === projectionPrint(loadSessions('cash').find(s => s.title === 'ok')! as never))
-    same('T286 a normal save: row and operation, the marker kept out of the row, the operation a shadow of the direct send', [!!okOp, okOp?.shadow, okOp?.state, okOp?.attempts, (await rowsOf<DbRow>('sessions')).every(r => !('o' in (r.s as object)))], [true, true, 'ready', 0, true])
+    same('T286 a normal save: row and operation, the marker kept out of the row, NOT a shadow (lot 2.2.2: the sender alone sends it)', [!!okOp, okOp?.shadow, okOp?.state, okOp?.attempts, (await rowsOf<DbRow>('sessions')).every(r => !('o' in (r.s as object)))], [true, undefined, 'ready', 0, true])
 
     // T287 — history_pending: a marker rebuilds the operation, an old entry stays local data
     await newDevice(); await signIn('A'); saveSession('cash', meta('cut'), fulfil(7)); const pend = localStorage.getItem('yourpoker:user:A:history_pending')!
@@ -1746,7 +1750,7 @@ async function main(): Promise<void> {
     // T291 … T294 — scores: their own copy in the outbox
     await newDevice(); await signIn('A'); savePerf('cash', perf(10)); await wait(30)
     const [p291] = await opsK('A', 'perf.put'), e291 = onDiskP()[0]
-    same('T291 a score: its marker in the SAME write, its operation with its own copy (closed list of fields)', [isOpId(e291.o), p291.op === e291.o, Object.keys(p291.body!).sort(), p291.target === `p:cash:${instantOf(e291.date)}`, p291.shadow, Object.keys(p291).every(k => FIELDS.includes(k))], [true, true, ['date', 'decisions', 'grade', 'kind', 'score'], true, true, true])
+    same('T291 a score: its marker in the SAME write, its operation with its own copy (closed list of fields)', [isOpId(e291.o), p291.op === e291.o, Object.keys(p291.body!).sort(), p291.target === `p:cash:${instantOf(e291.date)}`, p291.shadow, Object.keys(p291).every(k => FIELDS.includes(k))], [true, true, ['date', 'decisions', 'grade', 'kind', 'score'], true, undefined, true])
     // localStorage full, IndexedDB fine → confirmation simulated → restart offline
     for (const how of ['full', 'blocked'] as const) {
       await newDevice(); await signIn('A'); savePerf('cash', perf(1)); await wait(30)
@@ -1805,9 +1809,9 @@ async function main(): Promise<void> {
     await putSessions('A', [{ ...oldSession(7001, 3), o: newOpId() }], () => true)                              // as lot 2.2.2 will save: no other path sends it
     await deleteSessions('A', [{ id: 7001, kind: 'cash' }], () => true, { queue: true })
     same('T297 a creation that never left (and nothing else sent it): removed, no cloud deletion needed', (await opsFor()).filter(o => o.target === 's:7001').length, 0)
-    saveSession('cash', meta('shadow'), fulfil(3)); await stored(); await wait(20); const id297 = loadSessions('cash')[0].id
+    const id297 = 7002; await putSessions('A', [{ ...oldSession(id297, 3), o: newOpId() }], () => true, undefined, { shadow: true }); await restart()      // taken in from localStorage: may have gone directly
     deleteSession('cash', id297); await wait(40)
-    same('T297 a creation the direct path also sent (lot 2.2.1): it MAY be on the server → cancelled, deletion queued', (await opsFor()).filter(o => o.target === `s:${id297}`).map(o => [o.kind, o.state]).sort(), [['session.delete', 'ready'], ['session.put', 'cancelled']])
+    same('T297 a creation the direct path may have sent (a marker taken in): it MAY be on the server → cancelled, deletion queued', (await opsFor()).filter(o => o.target === `s:${id297}`).map(o => [o.kind, o.state]).sort(), [['session.delete', 'ready'], ['session.put', 'cancelled']])
     await putSessions('A', [{ ...oldSession(7003, 3), o: newOpId() }], () => true); const t297 = Date.now()
     let c297 = await claim('A', 'tab1', 60_000, t297); while (c297 && c297.ref?.id !== 7003) { await settleOp('A', c297, 'tab1', { retryAt: t297 + 3_600_000 }); c297 = await claim('A', 'tab1', 60_000, t297) }
     await deleteSessions('A', [{ id: 7003, kind: 'cash' }], () => true, { queue: true })
@@ -1863,7 +1867,8 @@ async function main(): Promise<void> {
     const p303 = await opsK('A', 'perf.put')
     same('T303 two versions of one instant: two operations (same score identity, other content); the same score again: one more only because it is a new save', [scoresShown(), new Set(p303.map(o => o.target)).size, new Set(p303.map(o => o.print)).size], [[50, 60], 1, 2])
     await newDevice(); await signIn('A'); const old303 = new Date(Date.UTC(2025, 0, 1)).toISOString()
-    savePerf('cash', { date: old303, score: 1, grade: 'C', decisions: 2 }); await wait(30)      // sent by the direct path: the cloud has it
+    savePerf('cash', { date: old303, score: 1, grade: 'C', decisions: 2 }); await wait(30)
+    pauseSender(false); kick('A'); await senderIdle(); pauseSender(true)      // sent (lot 2.2.2: by the sender): the cloud has it
     for (let i = 1; i <= 60; i++) srv.db.perf_scores.push({ user_id: 'A', kind: 'cash', scored_at: new Date(Date.UTC(2026, 2, 1) + i * 60_000).toISOString(), score: 100 + i, grade: 'B', decisions: 3 })
     await sync(); await wait(30); const disk303 = localStorage.getItem('yourpoker:user:A:perf_cash')
     same('T303 outside the newest 60 and proven in the cloud: it leaves the disk AND the outbox (nothing to send, nothing to keep)', [scoresShown().length, scoresShown().includes(1), (await opsK('A', 'perf.put')).length], [60, false, 0])
@@ -1880,7 +1885,8 @@ async function main(): Promise<void> {
     same('T304 the cloud still has a session deleted here: not shown, and the read queues nothing', [loadSessions('cash').some(s => s.id === id304), (await opsFor()).length - n304], [false, 0])
 
     // T305 — a deletion the cloud confirmed stays settled across restarts (the local mark is read again at every start)
-    await newDevice(); await signIn('A'); saveSession('cash', meta('gone for good'), fulfil(3)); await stored(); await wait(20); const id305 = loadSessions('cash')[0].id
+    await newDevice(); await signIn('A'); const id305 = 7305
+    await putSessions('A', [{ ...oldSession(id305, 3), o: newOpId() }], () => true, undefined, { shadow: true }); await restart()      // a session that may have left (direct path)
     deleteSession('cash', id305); await wait(40)
     const t305 = Date.now(); let c305 = await claim('A', 'tab1', 60_000, t305)
     while (c305 && c305.kind !== 'session.delete') { await settleOp('A', c305, 'tab1', { retryAt: t305 + 9e9 }, t305); c305 = await claim('A', 'tab1', 60_000, t305) }
@@ -1914,6 +1920,124 @@ async function main(): Promise<void> {
     same('T309 a score operation of a newer format: never dropped, whatever the state asked', [await dropPerf('A', [{ target: 'p:cash:1', print: 'v' }]), await dropPerf('A', [{ target: 'p:cash:1', print: 'v' }], Date.now(), ['kept']), (await opsFor()).map(o => o.op)], [0, 0, ['future-3']])
     await newDevice(undefined); clear()
   }
+  pauseSender(false)
+
+  section('PHASE 2.2.2 — the sender: the outbox goes to the cloud, as its account, once, read back before it leaves the queue')
+  {
+    const G4 = globalThis as unknown as Record<string, unknown>
+    const mineRows = (t: string, u = 'A') => srv.db[t].filter(r => r.user_id === u)
+    const onDiskP2 = (k = 'cash', u = 'A'): PerfEntry[] => readUser<PerfEntry[]>(u, `perf_${k}`) ?? []
+    const sess = (id: number, n: number, kind = 'cash', title = `s${id}`) => ({ id, kind, date: new Date(Date.UTC(2026, 0, 5) + id).toISOString(), title, subtitle: '', resultBB: 2, hands: fulfil(n) }) as never as Saved
+    /** Until the sender has nothing it could send now. */
+    const flushed = async (u = 'A'): Promise<void> => { for (let i = 0; i < 150; i++) { await senderIdle(); await wait(5); if (!(await dueOps(u, Date.now())).length) { await senderIdle(); return } await wait(20) } }
+    /** Tab closed, app opened again OFFLINE (the network comes back only when the test says so). */
+    const reopenOffline = async (u = 'A'): Promise<void> => { await stored(u); await flushed(u); signOut(); await closeDb(); reloadUserStorage(); srv.down = true; await signIn(u); await wait(30); await flushed(u) }
+
+    // T310 — online: sent once each, checked, the queue empty
+    await newDevice(); await signIn('A'); const w310 = srv.writes
+    saveSession('cash', meta('online'), fulfil(25)); savePerf('cash', perf(90)); await stored(); await flushed()
+    same('T310 online: the session (its last 20 hands) and the score reach the cloud under A, ONE write each (no direct send beside), the queue empty', [mineRows('sessions').map(r => [r.title, (r.hands as unknown[]).length]), mineRows('perf_scores').map(r => r.score), srv.writes - w310, (await opsOf('A')).length], [[['online', 20]], [90], 2, 0])
+    same('T310 …the score\'s marker left the disk, it is still shown; the session stays whole on the device', [onDiskP2().map(p => [p.score, p.o === undefined]), loadSessions('cash')[0].hands.length], [[[90, true]], 25])
+    const w310b = srv.writes; await reopenOffline(); srv.down = false; await networkBack(); await flushed()
+    same('T310 …reopened, network back: nothing is sent again', srv.writes - w310b, 0)
+
+    // T311 — a game offline, the app closed, reopened offline, then the network comes back
+    await newDevice(); await signIn('A'); srv.down = true
+    saveSession('cash', meta('off 1'), fulfil(5)); await wait(3); saveSession('tournament', meta('off 2'), fulfil(6)); await wait(3); saveSession('cash', meta('off gone'), fulfil(2)); savePerf('cash', perf(91)); await stored(); await flushed()
+    const gone311 = loadSessions('cash').find(s => s.title === 'off gone')!.id
+    deleteSession('cash', gone311); await wait(30); await flushed()
+    const p311 = await opsOf('A'), t311 = Date.now()
+    same('T311 offline: nothing reached the cloud; every creation was tried, each waits for a later retry (not before ~4 s)', [srv.db.sessions.length + srv.db.perf_scores.length, p311.filter(o => o.kind !== 'session.delete' && o.state === 'ready').every(o => o.attempts >= 1 && o.due > t311 + 3_000), p311.filter(o => o.state === 'ready' && o.kind !== 'session.delete').length], [0, true, 3])
+    await reopenOffline()
+    same('T311 …closed and reopened, still offline: still nothing sent, nothing lost (shown, queued)', [srv.db.sessions.length, loadSessions('cash').map(s => s.title), loadSessions('tournament').map(s => s.title), loadPerfs('cash').map(p => p.score), (await opsOf('A')).filter(o => o.state === 'ready' && o.kind !== 'session.delete').length], [0, ['off 1'], ['off 2'], [91], 3])
+    srv.down = false; await networkBack(); await flushed()
+    same('T311 …the network is back: everything goes at once (no waiting for the retry delay); the deleted one never reaches the cloud; the queue is empty', [mineRows('sessions').map(r => r.title).sort(), mineRows('perf_scores').map(r => r.score), (await opsOf('A')).length], [['off 1', 'off 2'], [91], 0])
+    await sync(); same('T311 …a pull afterwards changes nothing', [loadSessions('cash').map(s => s.title), loadSessions('tournament').map(s => s.title)], [['off 1'], ['off 2']])
+
+    // T312 — the retry delays
+    same('T312 retries: 5 s, 10 s, 20 s… capped at 10 min, ±20 %', [backoff(1, 0.5), backoff(2, 0.5), backoff(3, 0.5), backoff(30, 0.5), backoff(1, 0), backoff(1, 1), CAP_MS, LEASE_MS], [5000, 10000, 20000, 600000, 4000, 6000, 600000, 60000])
+
+    // T313 — contradictory data is never overwritten
+    await newDevice(); await signIn('A')
+    srv.db.sessions.push({ user_id: 'A', id: 8800, kind: 'cash', played_at: '2026-01-05T00:00:08.800Z', title: 'other device', subtitle: '', result_bb: 1, currency: null, hands: [] })
+    srv.db.sessions.push({ user_id: 'A', id: 8801, kind: 'tournament', played_at: '2026-01-05T00:00:08.801Z', title: 's8801', subtitle: '', result_bb: 2, currency: null, hands: [] })
+    const at313 = new Date(Date.UTC(2026, 3, 1, 12)).toISOString()
+    srv.db.perf_scores.push({ user_id: 'A', kind: 'cash', scored_at: at313, score: 10, grade: 'C', decisions: 2 })
+    await putSessions('A', [{ ...sess(8800, 3), o: newOpId() }, { ...sess(8801, 0), o: newOpId() }], () => true)
+    savePerf('cash', { date: at313, score: 20, grade: 'A', decisions: 2 }); await wait(30); kick('A'); await flushed()
+    same('T313 another version of an id, the other format behind it, another score at that instant: the cloud\'s rows untouched', [srv.db.sessions.map(r => [r.id, r.kind, r.title]).sort(), srv.db.perf_scores.map(r => r.score)], [[[8800, 'cash', 'other device'], [8801, 'tournament', 's8801']], [10]])
+    same('T313 …each operation kept as a conflict, never sent again by itself; ours still shown here', [(await opsOf('A')).map(o => [o.kind, o.state]).sort(), (await inDb('A')).map(r => (r as unknown[])[0]).sort(), loadPerfs('cash').map(p => p.score)], [[['perf.put', 'conflict'], ['session.put', 'conflict'], ['session.put', 'conflict']], ['s8800', 's8801'], [20]])
+    const w313 = srv.writes; await networkBack(); await flushed(); same('T313 …the network back again: still nothing sent', srv.writes - w313, 0)
+
+    // T314 — strictly per account; a sign-out cuts what is on its way
+    await newDevice(); await signIn('A'); srv.down = true; saveSession('cash', meta('A only'), fulfil(3)); await stored(); await flushed(); srv.down = false
+    signOut(); await signIn('B'); await flushed('B')
+    same('T314 B signed in: A\'s waiting operations are sent neither as B nor as A; they stay', [srv.db.sessions.length, (await opsOf('A')).length, (await opsOf('B')).length, srv.refused], [0, 1, 0, 0])
+    signOut(); await signIn('A'); await flushed()
+    same('T314 …A back: sent under A', mineRows('sessions').map(r => r.title), ['A only'])
+    srv.hold(); saveSession('cash', meta('cut'), fulfil(3)); await stored(); await wait(30)
+    const held314 = srv.take(); signOut(); held314.forEach(h => h.go()); await wait(30)
+    same('T314 a sign-out while it is on its way: the request is aborted, nothing confirmed, still queued for A', [held314.some(h => h.verb === 'upsert' && h.user === 'A'), mineRows('sessions').some(r => r.title === 'cut'), (await opsOf('A')).filter(o => o.kind === 'session.put').length], [true, false, 1])
+    await signIn('A'); await flushed()
+    same('T314 …A signs in again: sent, once', [mineRows('sessions').filter(r => r.title === 'cut').length, (await opsOf('A')).length], [1, 0])
+    // the shared client changes account while a request is on its way: the sender's own client keeps A's token
+    srv.hold(); saveSession('cash', meta('bound'), fulfil(3)); await stored(); await wait(30)
+    const held314b = srv.take(); srv.token = 'B'; held314b.forEach(h => h.go()); await wait(30); await senderIdle(); srv.token = 'A'
+    same('T314 the shared client becomes B\'s mid-send: the write AND the read-back that follows it go with A\'s own token — filed under A, confirmed, nothing under B, nothing refused', [mineRows('sessions').some(r => r.title === 'bound'), (await opsOf('A')).filter(o => o.kind === 'session.put').length, mineRows('sessions', 'B').length, srv.refused], [true, 0, 0, 0])
+
+    // T315 — deletions: in flight, after, respected by later reads
+    await newDevice(); await signIn('A'); srv.hold(); saveSession('cash', meta('in flight'), fulfil(3)); await stored(); await wait(30)
+    const id315 = loadSessions('cash')[0].id; deleteSession('cash', id315); await wait(30)
+    const del315 = (await opsOf('A')).find(o => o.kind === 'session.delete')
+    srv.take().forEach(h => h.go()); await flushed()
+    same('T315 deleted while its creation was on its way: queued after it; the row that landed is deleted right after; nothing left', [!!del315?.after, mineRows('sessions').some(r => r.id === id315), (await opsOf('A')).length], [true, false, 0])
+    saveSession('cash', meta('later gone'), fulfil(3)); await stored(); await flushed(); const id315b = loadSessions('cash').find(s => s.title === 'later gone')!.id
+    deleteSession('cash', id315b); await wait(30); await flushed()
+    same('T315 sent, then deleted: the cloud row goes, confirmed by reading it back', [mineRows('sessions').some(r => r.id === id315b), (await opsOf('A')).length], [false, 0])
+    await sync(); await reopenOffline(); srv.down = false; await networkBack(); await flushed(); await sync()
+    same('T315 …reopened, pulled: neither comes back, no deletion is queued again', [loadSessions('cash').map(s => s.id).filter(i => i === id315 || i === id315b), (await opsOf('A')).length], [[], 0])
+
+    // T316 — no IndexedDB: the last resort, then IndexedDB arrives
+    await newDevice(null); await signIn('A'); saveSession('cash', meta('no idb'), fulfil(3)); savePerf('cash', perf(92)); await wait(40)
+    same('T316 no IndexedDB: sent once directly (no outbox to send it)', [mineRows('sessions').map(r => r.title), mineRows('perf_scores').map(r => r.score)], [['no idb'], [92]])
+    G4.indexedDB = new IDBFactory(); const w316 = srv.writes; await reopenOffline(); srv.down = false; await networkBack(); await flushed()
+    same('T316 …IndexedDB arrives: the markers give them operations, sent again harmlessly (insert-if-absent), confirmed by the read-back: one row each, nothing left', [mineRows('sessions').length, mineRows('perf_scores').length, (await opsOf('A')).length, srv.writes - w316], [1, 1, 0, 2])
+
+    // T317 — a final refusal is kept aside, not retried
+    await newDevice(); await signIn('A'); srv.reject = true; savePerf('cash', perf(93)); await wait(30); await flushed(); srv.reject = false
+    const w317 = srv.writes; await networkBack(); await flushed()
+    same('T317 the server refuses for good (value too large): blocked, kept, shown here, never retried', [(await opsOf('A')).map(o => [o.kind, o.state]), loadPerfs('cash').map(p => p.score), srv.writes - w317], [[['perf.put', 'blocked']], [93], 0])
+
+    // T318 — an account deleted on this device takes its queue; nothing more is sent for it
+    await newDevice(); await signIn('A'); srv.down = true; saveSession('cash', meta('to purge'), fulfil(3)); await stored(); await flushed(); srv.down = false
+    await purgeHistory('A'); await networkBack(); await flushed()
+    same('T318 the account\'s purge: its queue gone, nothing sent afterwards', [(await opsOf('A')).length, srv.db.sessions.length], [0, 0])
+
+    // T319 — signed out while the operation was being reserved: nothing leaves
+    await newDevice(); await signIn('A'); pauseSender(true); saveSession('cash', meta('reserved then out'), fulfil(3)); await stored(); await wait(20); pauseSender(false)
+    const put319 = IDBObjectStore.prototype.put, w319 = srv.writes
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: unknown[]) { if (this.name === 'outbox' && (a[0] as { lease?: unknown })?.lease) { IDBObjectStore.prototype.put = put319; signOut() } return put319.apply(this, a as never) } as never      // the sign-out lands inside claim()
+    kick('A'); await wait(30); await senderIdle(); IDBObjectStore.prototype.put = put319
+    same('T319 signed out during the reservation: no request leaves, the reservation ends at once, still queued for A', [srv.writes - w319, mineRows('sessions').length, (await opsOf('A')).map(o => [o.kind, o.state, !!o.lease])], [0, 0, [['session.put', 'ready', false]]])
+    await signIn('A'); await flushed()
+    same('T319 …A back: sent once', [mineRows('sessions').map(r => r.title), (await opsOf('A')).length], [['reserved then out'], 0])
+
+    // T320 — the last resort (no outbox) says "in the cloud" only for its very row, read back
+    const notice320 = (): unknown => useSaveNotice.getState().notice
+    await newDevice(null); await signIn('A'); disk.blocked = true
+    const s320 = saveSession('cash', meta('mine'), fulfil(3))!
+    srv.db.sessions.push({ user_id: 'A', id: s320.id, kind: 'cash', played_at: s320.date, title: 'another device', subtitle: '', result_bb: 0, currency: null, hands: [] })      // there before the request lands
+    await wait(60)
+    same('T320 no outbox, storage refused, the cloud already has another version of that id: not overwritten, NOT announced as in the cloud', [mineRows('sessions').map(r => r.title), notice320()], [['another device'], 'lost'])
+    await newDevice(null); await signIn('A'); disk.blocked = true; const at320 = '2026-05-01T10:00:00.000Z'
+    srv.db.perf_scores.push({ user_id: 'A', kind: 'cash', scored_at: at320, score: 10, grade: 'C', decisions: 2 })
+    savePerf('cash', { date: at320, score: 20, grade: 'A', decisions: 2 }); await wait(60)
+    same('T320 …a score, another one at that instant: not overwritten, NOT announced as in the cloud', [mineRows('perf_scores').map(r => r.score), notice320()], [[10], 'lost'])
+    await newDevice(null); await signIn('A'); disk.blocked = true; saveSession('cash', meta('alone'), fulfil(3)); savePerf('cash', perf(94)); await wait(60)
+    same('T320 …nothing contradictory: sent, read back, announced as in the cloud', [mineRows('sessions').map(r => r.title), mineRows('perf_scores').map(r => r.score), notice320()], [['alone'], [94], 'cloud'])
+    disk.blocked = false
+    await newDevice(undefined); clear()
+  }
 
   section('Source guard')
   const src = join(process.cwd(), 'src/renderer/src')
@@ -1927,7 +2051,7 @@ async function main(): Promise<void> {
   same('the migration reads the old keys and writes nothing but its claims',
     [...readFileSync(join(src, 'lib/legacyMigration.ts'), 'utf8').matchAll(/localStorage\.(setItem|removeItem|clear)\((\w*)/g)].map(m => `${m[1]} ${m[2]}`), ['setItem key', 'setItem key'])
   same('the archiving writes an old key only to put one back', [...readFileSync(join(src, 'lib/legacyArchive.ts'), 'utf8').matchAll(/localStorage\.(setItem|removeItem|clear)\((\w*)/g)].map(m => `${m[1]} ${m[2]}`), ['setItem key'])
-  same('only the history, the outbox and the archives use IndexedDB', using(/from '\.\/(idb|historyDb|outboxDb)'/), ['lib/historyDb.ts', 'lib/historyStore.ts', 'lib/legacyArchive.ts', 'lib/outboxDb.ts', 'lib/perfStore.ts'])
+  same('only the history, the outbox, its sender and the archives use IndexedDB', using(/from '\.\/(idb|historyDb|outboxDb)'/), ['lib/cloudSender.ts', 'lib/historyDb.ts', 'lib/historyStore.ts', 'lib/legacyArchive.ts', 'lib/outboxDb.ts', 'lib/perfStore.ts'])
   same('no screen reads the archives, nothing calls the diagnosis', [using(/legacyArchive'/), using(/legacyRelease'/)], [['lib/legacyRelease.ts', 'main.tsx'], []])
   ok('erasures that wait are tried at the start, before anybody signs in', /^void retryPurges\(\)/m.test(readFileSync(join(src, 'lib/historyStore.ts'), 'utf8')))
   same('the diagnosis never writes, removes or clears', [...readFileSync(join(src, 'lib/legacyRelease.ts'), 'utf8').matchAll(/(setItem|removeItem|clear|\.put|\.delete)\(/g)].length, 0)

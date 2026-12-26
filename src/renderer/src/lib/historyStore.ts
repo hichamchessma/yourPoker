@@ -26,8 +26,9 @@ import { supabase } from './supabase'
 import { signedInAs } from './cloudOwner'
 import { hasIdb } from './idb'
 import { deleteSessions, openAccount, purgeAccount, putSessions, readHistory, type GoneMark } from './historyDb'
-import { absorb, cloudProjection, covers, CLOUD_MAX_HANDS } from './sessionVersions'
+import { absorb, covers, CLOUD_MAX_HANDS } from './sessionVersions'
 import { newOpId, sweepOrphans } from './outboxDb'
+import { directFor, directSession, kick } from './cloudSender'
 import { settleSave, tellSave } from '../store/saveNoticeStore'
 import { currentEpoch, currentUid, heldFor, hold, isCurrent, notePurge, onUserPurge, onUserSwitch, rawUser, readUser, spaceOf, purgeLeft, unfinishedPurges, wipeKeys, writeUser, writeUserSpare, type RestoreResult, type Uid } from './userStorage'
 
@@ -57,10 +58,12 @@ const MAX_SESSIONS = 40
 /** Pulled back from the cloud, per kind — more than anyone scrolls through. */
 const CLOUD_MAX_SESSIONS = 30
 export { CLOUD_MAX_HANDS }
-/** Lot 2.2.1: the outbox RECORDS what the cloud must get, and nothing sends it yet — the direct path below
- *  (pushSession, deleteRemoteSession) still does, once. Its operations say so (`shadow`): the server may have
- *  them though no reservation was made. The sender of lot 2.2.2 replaces that path, it doesn't run beside it. */
-export const DIRECT_SEND = true
+/** Lot 2.2.2: what the player saves goes to the cloud through the outbox and its sender (lib/cloudSender.ts) — never
+ *  ALSO directly. The direct path below (pushSession, deleteRemoteSession, pushPerf) is only the last resort for what
+ *  got no operation: no IndexedDB, or IndexedDB refused it. Such data keeps its marker on the disk: when IndexedDB
+ *  takes it in later its operation is rebuilt as `shadow` (the server MAY have it), and sending it again is harmless
+ *  (insert-if-absent, then read back). */
+export const DIRECT_SEND = false
 
 /** Fired on `window` once a cloud pull has merged new sessions in, so an already
  *  mounted page can refresh instead of showing a stale list until the next nav. */
@@ -220,6 +223,7 @@ async function load(l: Loaded): Promise<void> {
     void sweepOrphans().catch(() => { /* next time */ })      // the queue of an account an older version deleted
     await takeIn(l, taken).catch(() => { /* no room: they stay where they are */ })
     Object.assign(l, await readHistory(l.owner, MAX_SESSIONS), { state: 'ready' })
+    kick(l.owner)                                                // what takeIn queued (markers, old pending saves) goes too
   } catch { l.state = 'failed' }
   if (l === loaded) announce()
 }
@@ -253,30 +257,32 @@ async function takeIn(l: Loaded, known: Record<string, string> = {}): Promise<vo
     if (raw === null || raw === l.taken[kind]) continue
     const print = await sha(raw).catch(() => '')
     if (!print || known[kind] !== print) {
-      const added = await putSessions(owner, onDisk(owner, kind).map(s => ({ ...s, kind, hands: s.hands ?? [] })), alive(owner), { [kind]: print }, { shadow: DIRECT_SEND })
+      const added = await putSessions(owner, onDisk(owner, kind).map(s => ({ ...s, kind, hands: s.hands ?? [] })), alive(owner), { [kind]: print }, { shadow: true })      // may have gone the direct way
       if (l.state === 'ready') await changed(owner, added)
     }
     l.taken[kind] = raw
   }
   const rest = KINDS.flatMap(k => waiting(owner, k))
   if (!rest.length) return
-  const added = await putSessions(owner, rest, alive(owner), undefined, { shadow: DIRECT_SEND })
+  const added = await putSessions(owner, rest, alive(owner), undefined, { shadow: true })
   if (l.state !== 'ready') for (const k of KINDS) l.lists[k] = added.filter(s => s.kind === k).reduce(absorb, l.lists[k])      // visible from there BEFORE leaving the memory
   else await changed(owner, added)
   KINDS.forEach(k => release(owner, k, rest.filter(s => s.kind === k)))
 }
 
-/** A session already held in memory → IndexedDB, else localStorage. False = it only lives in this tab. */
-async function store(owner: Uid, kind: SessionKind, s: SavedSession): Promise<boolean> {
+/** A session already held in memory → IndexedDB WITH its operation ('idb'), else localStorage ('local'). False = it only
+ *  lives in this tab. */
+async function store(owner: Uid, kind: SessionKind, s: SavedSession): Promise<'idb' | 'local' | false> {
   const noted = writeUser(owner, PENDING, [...pending(owner), s])
   try {
     await ready(owner)
     await changed(owner, await putSessions(owner, [s], alive(owner), undefined, { shadow: DIRECT_SEND }))
     release(owner, kind, [s])
-    return true
-  } catch { return (writeRaw(owner, kind, readLocal(owner, kind)) && !heldFor(owner, KEY[kind]).includes(s)) || noted }
+    return 'idb'
+  } catch { return (writeRaw(owner, kind, readLocal(owner, kind)) && !heldFor(owner, KEY[kind]).includes(s)) || noted ? 'local' : false }
 }
-async function unstore(owner: Uid, kind: SessionKind, id: number, mark: Mark): Promise<void> {
+/** True once IndexedDB has the deletion (and its cloud deletion queued when needed). */
+async function unstore(owner: Uid, kind: SessionKind, id: number, mark: Mark): Promise<boolean> {
   settlePending(owner, [id])
   try {
     await ready(owner)
@@ -285,7 +291,8 @@ async function unstore(owner: Uid, kind: SessionKind, id: number, mark: Mark): P
     const final = scoped.includes(id) ? scopedMark(kind, id) : id
     if (final !== mark) noteDeleted(owner, [...localDeleted(owner).filter(x => x !== mark), final])
     await changed(owner, [], final)
-  } catch { /* the mark is kept: next time */ }
+    return true
+  } catch { return false /* the mark is kept: next time */ }
 }
 
 /** 'erased' = CONFIRMED gone: the account's keys AND its IndexedDB rows · 'pending' = not confirmed (keys that
@@ -333,13 +340,15 @@ export function saveSession(
   const highlights = hands.filter(isHighlightHand)
   if (highlights.length === 0) return null // nothing worth keeping
   const session: SavedSession = { id: Date.now(), kind, date: new Date().toISOString(), hands: highlights, ...meta, o: newOpId() }
-  let local: boolean | Promise<boolean>
-  if (hasIdb()) { hold(owner, KEY[kind], [session, ...heldFor(owner, KEY[kind])]); local = store(owner, kind, session) }      // shown at once, stored behind
+  let where: 'idb' | 'local' | false | Promise<'idb' | 'local' | false>
+  if (hasIdb()) { hold(owner, KEY[kind], [session, ...heldFor(owner, KEY[kind])]); where = store(owner, kind, session) }      // shown at once, stored behind
   else {
-    local = writeRaw(owner, kind, [session, ...readLocal(owner, kind)])
-    if (!local) hold(owner, KEY[kind], [session, ...heldFor(owner, KEY[kind])])
+    where = writeRaw(owner, kind, [session, ...readLocal(owner, kind)]) ? 'local' : false
+    if (!where) hold(owner, KEY[kind], [session, ...heldFor(owner, KEY[kind])])
   }
-  const push = pushSession(owner, kind, session)
+  // with its operation in the outbox: the sender sends it. Without one (no IndexedDB, or it refused): once, directly
+  const local = Promise.resolve(where).then(w => w !== false)
+  const push = Promise.resolve(where).then(w => { if (w === 'idb') { kick(owner); return true } return pushSession(owner, kind, session) })
   trackPush(owner, session.id, push)
   // the cloud only takes the last hands: without the local copy, a long session is NOT safe there
   void Promise.all([push, local]).then(([sent, safe]) => { if (!safe && heldFor(owner, KEY[kind]).includes(session)) tellSave(owner, itemOf(session.id), !sent ? 'lost' : session.hands.length > CLOUD_MAX_HANDS ? 'partial' : 'cloud') })
@@ -355,8 +364,9 @@ export function deleteSession(kind: SessionKind, id: number, owner: Uid | null =
   hold(owner, KEY[kind], heldFor<SavedSession>(owner, KEY[kind]).filter(s => s.id !== id))
   settleSave(owner, itemOf(id))
   reconcile(owner)
-  if (hasIdb()) void unstore(owner, kind, id, mark)
-  void deleteRemoteSession(owner, id, kind)
+  // IndexedDB has it: its cloud deletion is queued (sent by the sender, after a creation still on its way); else directly
+  if (hasIdb()) void unstore(owner, kind, id, mark).then(ok => { if (ok) kick(owner); else void deleteRemoteSession(owner, id, kind) })
+  else void deleteRemoteSession(owner, id, kind)
 }
 
 /**
@@ -406,18 +416,17 @@ function trackPush(owner: Uid, id: number, push: Promise<unknown>): void {
 
 /** True only when the server has it. supabase-js RETURNS its errors (RLS, network…), it doesn't throw. */
 async function pushSession(uid: Uid, kind: SessionKind, s: SavedSession): Promise<boolean> {
-  if (!await signedInAs(uid) || spaceOf(uid) === 'closed' || isGone(new Set(deletedIds(uid)), { id: s.id, kind })) return false
-  try {
-    const { error } = await supabase.from('sessions').upsert({ ...cloudProjection({ ...s, kind }), user_id: uid }, { onConflict: 'user_id,id' })
-    return !error
-  } catch { return false }
+  if (isGone(new Set(deletedIds(uid)), { id: s.id, kind })) return false
+  // insert-if-absent + read back (cloudSender): a contradictory row already there is neither overwritten nor reported as ours
+  return directSession(uid, { ...s, kind })
 }
 
 async function deleteRemoteSession(uid: Uid | null, id: number, kind: SessionKind): Promise<void> {
   await pushing.get(`${uid}|${id}`)
-  if (!await signedInAs(uid)) return
+  const db = await directFor(uid)
+  if (!db) return
   // that format only: a row of the other format with the same id is not this session
-  try { await supabase.from('sessions').delete().eq('user_id', uid).eq('id', id).eq('kind', kind) } catch { /* ignore */ }
+  try { await db.from('sessions').delete().eq('user_id', uid).eq('id', id).eq('kind', kind) } catch { /* ignore */ }
 }
 
 /**

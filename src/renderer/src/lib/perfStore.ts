@@ -8,6 +8,7 @@
 // able to see six months of improvement after switching phone.
 // ─────────────────────────────────────────────────────────────────────────────
 import { DIRECT_SEND, historyReady, type SessionKind } from './historyStore'
+import { directScore, kick, onScoreConfirm } from './cloudSender'
 import { supabase } from './supabase'
 import { signedInAs } from './cloudOwner'
 import { settleSave, tellSave } from '../store/saveNoticeStore'
@@ -96,9 +97,9 @@ const targetOf = (kind: SessionKind, p: PerfEntry): string | null => { const t =
 const printOf = (p: PerfEntry): string => valuesOf(p)
 /** The fields of a score, and its marker when it is still to be sent. */
 const plain = (p: PerfEntry, o?: string): PerfEntry => ({ date: p.date, score: p.score, grade: p.grade, decisions: p.decisions, ...(o ? { o } : {}) })
-const specOf = (kind: SessionKind, p: PerfEntry, op: string): OpSpec | null => {
+const specOf = (kind: SessionKind, p: PerfEntry, op: string, shadow = DIRECT_SEND): OpSpec | null => {
   const target = targetOf(kind, p)
-  return target === null ? null : { op, kind: 'perf.put', target, print: printOf(p), shadow: DIRECT_SEND, body: { kind, date: p.date, score: p.score, grade: p.grade, decisions: p.decisions } }
+  return target === null ? null : { op, kind: 'perf.put', target, print: printOf(p), shadow, body: { kind, date: p.date, score: p.score, grade: p.grade, decisions: p.decisions } }
 }
 const alive = (owner: Uid) => (): boolean => spaceOf(owner) !== 'closed'
 
@@ -110,8 +111,8 @@ async function loadCopies(owner: Uid): Promise<boolean> {
   const ops = (await opsOf(owner)).filter(o => o.kind === 'perf.put' && o.body)
   const have = new Set(ops.map(o => o.op))
   const lost: OpSpec[] = []
-  for (const kind of KINDS) for (const p of onDisk(owner, kind)) if (isOpId(p.o) && !have.has(p.o)) { const sp = specOf(kind, p, p.o); if (sp) lost.push(sp) }
-  if (lost.length) { try { ops.push(...await enqueue(owner, lost, alive(owner))) } catch { /* no account row yet: next time */ } }
+  for (const kind of KINDS) for (const p of onDisk(owner, kind)) if (isOpId(p.o) && !have.has(p.o)) { const sp = specOf(kind, p, p.o, true); if (sp) lost.push(sp) }      // may have gone the direct way
+  if (lost.length) { try { ops.push(...await enqueue(owner, lost, alive(owner))); kick(owner) } catch { /* no account row yet: next time */ } }
   if (spaceOf(owner) === 'closed') return false
   let more = false
   for (const kind of KINDS) {
@@ -183,22 +184,24 @@ export function savePerf(kind: SessionKind, given: PerfEntry, owner: Uid | null 
   const list = [...loadPerfs(kind, owner), entry]
   const local = holds(store(owner, kind, list), entry)
   if (!local) hold(owner, KEY(kind), [...heldFor(owner, KEY(kind)), entry])
-  void keepCopy(owner, kind, entry)
-  void pushPerf(owner, kind, entry).then(sent => { if (heldFor(owner, KEY(kind)).includes(entry)) tellSave(owner, itemOf(kind, entry), sent ? 'cloud' : 'lost') })
+  // in the outbox: the sender sends it. No operation (no IndexedDB, or it refused): once, directly
+  void keepCopy(owner, kind, entry).then(queued => (queued ? true : pushPerf(owner, kind, entry))).then(sent => { if (heldFor(owner, KEY(kind)).includes(entry)) tellSave(owner, itemOf(kind, entry), sent ? 'cloud' : 'lost') })
   return newest(orderPerfs(list), MAX)
 }
 
 /** The score's operation, with its copy, into the outbox. Once it is there the score is safe on this device: it
  *  leaves this tab's memory (and its warning), the copy shows it. */
-async function keepCopy(owner: Uid, kind: SessionKind, entry: PerfEntry): Promise<void> {
+async function keepCopy(owner: Uid, kind: SessionKind, entry: PerfEntry): Promise<boolean> {
   const sp = hasIdb() ? specOf(kind, entry, entry.o!) : null
-  if (!sp) return
-  try { await historyReady(owner); await enqueue(owner, [sp], alive(owner)) } catch { return }      // the marker is enough to rebuild it
-  if (spaceOf(owner) === 'closed') return
+  if (!sp) return false
+  try { await historyReady(owner); await enqueue(owner, [sp], alive(owner)) } catch { return false }      // the marker is enough to rebuild it
+  if (spaceOf(owner) === 'closed') return true
+  kick(owner)
   const k = copyKey(owner, kind)
   copies.set(k, [...(copies.get(k) ?? []).filter(c => c.entry.o !== entry.o), { entry, state: 'ready', target: sp.target, print: sp.print }])
   const held = heldFor<PerfEntry>(owner, KEY(kind))
   if (held.includes(entry)) { hold(owner, KEY(kind), held.filter(p => p !== entry)); settleSave(owner, itemOf(kind, entry)) }
+  return true
 }
 
 /** The cloud has the score `c` reserved (called by the sender, lot 2.2.2). The operation is settled only for that very
@@ -219,6 +222,7 @@ export async function confirmPerf(owner: Uid, c: Claim, tab: string, now = Date.
   copies.set(k, rest)
   return 'done'
 }
+onScoreConfirm((owner, c, tab) => confirmPerf(owner, c, tab))
 
 /** Give proven old scores back (lib/legacyMigration.ts). 'present' only for a score already ON THE DISK (same instant,
  *  same values) — this tab's memory is not a durable copy: such a score is written like the others. 'restored' only once
@@ -233,16 +237,9 @@ export function restorePerfs(owner: Uid, kind: SessionKind, old: PerfEntry[]): R
 }
 
 // ── Cloud mirror ────────────────────────────────────────────────────────────
+/** The last resort: a score that got no operation. Insert-if-absent: another version of that instant is never overwritten. */
 async function pushPerf(uid: Uid, kind: SessionKind, e: PerfEntry): Promise<boolean> {
-  if (!await signedInAs(uid) || spaceOf(uid) === 'closed') return false
-  try {
-    // (user_id, kind, scored_at) is the primary key → replaying a push is harmless.
-    const { error } = await supabase.from('perf_scores').upsert({
-      user_id: uid, kind, scored_at: e.date,
-      score: e.score, grade: e.grade, decisions: e.decisions,
-    }, { onConflict: 'user_id,kind,scored_at' })
-    return !error
-  } catch { return false }
+  return directScore(uid, { kind, date: e.date, score: e.score, grade: e.grade, decisions: e.decisions })
 }
 
 const fromRow = (r: Record<string, unknown>): PerfEntry => ({
