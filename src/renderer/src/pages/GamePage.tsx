@@ -4,6 +4,7 @@ import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame } from 'lucide-react'
+import BrandLogo from '../components/BrandLogo'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
@@ -3660,10 +3661,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               style={{background:'rgba(0,0,0,0.7)'}}>
               <motion.div initial={{scale:0.9,y:20}} animate={{scale:1,y:0}}
                 className="text-center flex flex-col items-center gap-4">
-                <div className="text-6xl opacity-60">♠</div>
-                <h2 className="font-display font-bold text-2xl tracking-[0.3em] uppercase text-white/80">
-                  Your<span className="text-poker-gold">Poker</span>
-                </h2>
+                <BrandLogo kind="stacked" className="w-[150px] h-auto" />
                 <p className="text-white/40 text-sm">{t('game.idleStart')}</p>
                 <button
                   onClick={() => startHand(gs.seats.length > 0 ? gs.seats : createSeats(), gs.seats.length > 0 ? gs.dealerIdx : randomDealer(), 0)}

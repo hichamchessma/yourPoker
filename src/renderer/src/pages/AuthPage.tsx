@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import { Eye, EyeOff, Lock, KeyRound, ArrowLeft, User, MailCheck, RotateCw } from 'lucide-react'
 import SocialButton from '../components/auth/SocialButton'
 import WindowControls from '../components/layout/WindowControls'
+import BrandLogo from '../components/BrandLogo'
 import { beginSignIn, supabase } from '../lib/supabase'
 import { isElectron } from '../lib/platform'
 import { changeRecoveredPassword } from '../lib/passwordRecovery'
@@ -446,8 +447,8 @@ export default function AuthPage(): JSX.Element {
 
             {/* Title */}
             <div className="text-center mb-5 lg:mb-6">
-              <h1 className="font-display text-3xl lg:text-4xl font-bold text-white tracking-widest uppercase leading-tight">
-                Your<span className="text-poker-gold">Poker</span>
+              <h1>
+                <BrandLogo kind="horizontal" className="mx-auto w-[240px] lg:w-[290px] h-auto" />
               </h1>
               <p className="text-poker-teal text-xs tracking-[0.35em] uppercase mt-2 font-semibold">
                 {mode === 'signup' || mode === 'verify' ? t('auth.subtitleSignup')

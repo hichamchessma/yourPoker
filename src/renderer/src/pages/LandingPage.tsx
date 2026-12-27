@@ -2,9 +2,11 @@ import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Sparkles, Check, X, Spade, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame, FastForward, Eye, Megaphone, RotateCcw } from 'lucide-react'
+import { Sparkles, Check, X, ShieldCheck, Play, Timer, Grid3x3, Layers, Flame, FastForward, Eye, Megaphone, RotateCcw } from 'lucide-react'
 import PricingCards, { type Cycle } from '../components/PricingCards'
 import { useAuthStore } from '../store/authStore'
+import { BRAND } from '../lib/brand'
+import BrandLogo from '../components/BrandLogo'
 import { startCheckout } from '../lib/entitlements'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 import LandingFaq from '../components/LandingFaq'
@@ -171,15 +173,7 @@ export default function LandingPage() {
 
       {/* NAV */}
       <header className="relative z-10 flex items-center justify-between px-4 md:px-12 py-4 max-w-6xl mx-auto">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-full bg-poker-gold/20 border border-poker-gold/40 flex items-center justify-center">
-            <Spade size={18} className="text-poker-gold" fill="#c9a227" />
-          </div>
-          <div className="leading-none">
-            <p className="font-display font-bold tracking-widest uppercase text-sm">Your<span className="text-poker-gold">Poker</span></p>
-            <p className="text-poker-gold/70 text-[9px] tracking-[0.3em] uppercase">Elite Coaching</p>
-          </div>
-        </div>
+        <BrandLogo kind="horizontal" className="w-[150px] md:w-[190px] h-auto flex-shrink-0" />
         <div className="flex items-center gap-2">
           <LanguageSwitcher />
           <button onClick={cta} className="px-4 py-2 rounded-lg text-[13px] font-bold border border-white/15 hover:bg-white/10 transition-colors">{t('landing.signIn')}</button>
@@ -286,7 +280,7 @@ export default function LandingPage() {
         <p className="flex items-center justify-center gap-2 text-[11px] text-white/35">
           <ShieldCheck size={13} /> {t('landing.footerDisclaimer')}
         </p>
-        <p className="text-[10px] text-white/25 mt-3">© {new Date().getFullYear()} YourPoker</p>
+        <p className="text-[10px] text-white/25 mt-3">© {new Date().getFullYear()} {BRAND.name}</p>
         <LegalLinks className="mt-1.5 text-[10.5px] text-white/35" />
       </footer>
 

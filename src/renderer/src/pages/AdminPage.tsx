@@ -52,7 +52,7 @@ export default function AdminPage(): JSX.Element | null {
       <div className="max-w-7xl mx-auto px-4 py-5 safe-px">
         <div className="flex flex-wrap items-center gap-3 mb-5">
           <button onClick={() => navigate('/lobby')} className="flex items-center gap-1.5 text-[12px] text-white/50 hover:text-white"><ArrowLeft size={14} /> App</button>
-          <h1 className="text-xl font-black tracking-wide flex items-center gap-2"><ShieldCheck size={20} className="text-[#f0d060]" /> Admin YourPoker</h1>
+          <h1 className="text-xl font-black tracking-wide flex items-center gap-2"><ShieldCheck size={20} className="text-[#f0d060]" /> Admin PokerBrio</h1>
           <span className="text-[11px] text-white/40">{me}</span>
           <div className="ml-auto flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
             {(['users', 'editor'] as const).map(k => (

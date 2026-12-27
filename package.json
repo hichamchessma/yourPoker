@@ -1,7 +1,7 @@
 {
   "name": "yourpoker",
   "version": "1.0.0",
-  "description": "Poker Elite Coach - Desktop App",
+  "description": "PokerBrio — Elite Poker Coaching",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "node scripts/dev.cjs",
@@ -64,7 +64,7 @@
   },
   "build": {
     "appId": "com.yourpoker.app",
-    "productName": "YourPoker",
+    "productName": "PokerBrio",
     "directories": {
       "output": "release"
     },
@@ -79,6 +79,9 @@
     },
     "mac": {
       "target": "dmg",
+      "icon": "src/renderer/public/pwa-512x512.png"
+    },
+    "linux": {
       "icon": "src/renderer/public/pwa-512x512.png"
     }
   }

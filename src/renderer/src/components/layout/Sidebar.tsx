@@ -15,6 +15,7 @@ import {
   ChevronRight
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import BrandLogo from '../BrandLogo'
 import { signOutHere } from '../../lib/leaveAccount'
 import { useLiveSession } from '../../store/liveSessionStore'
 import { useDevice } from '../../lib/useDevice'
@@ -138,24 +139,13 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
 
   const content = (
     <div ref={contentRef} className="relative w-[240px] flex-shrink-0 h-full bg-poker-darker border-r border-poker-border flex flex-col">
-      {/* Logo — the artwork is cropped to its emblem and the wordmark is real text,
-          so "YOURPOKER" stays crisp at any size instead of shrinking inside the image
-          (much smaller on touch so all menu items fit a short landscape height). */}
+      {/* Logo — one line on touch, so all menu items fit a short landscape height. */}
       <div className={isTouch ? 'px-3 pt-2 pb-2 flex items-center gap-2.5' : 'px-5 pt-5 pb-4'}>
         <div className={isTouch ? 'flex items-center gap-2 min-w-0 flex-1' : 'flex flex-col items-center'}>
-          <div className={`rounded-xl overflow-hidden border border-poker-gold/20 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.8)] flex-shrink-0 ${isTouch ? 'w-10 h-10' : 'w-[132px] aspect-[890/540]'}`}>
-            <img src="/assets/yourpoker-logo.webp" alt="" draggable={false}
-              className="w-full h-full object-cover" style={{ objectPosition: isTouch ? '50% 30%' : '50% 0%' }} />
-          </div>
-          <div className={isTouch ? 'min-w-0 leading-none' : 'mt-2.5 text-center leading-none'}>
-            <p className={`font-display font-bold uppercase bg-clip-text text-transparent ${isTouch ? 'text-[15px] tracking-[0.12em]' : 'text-[21px] tracking-[0.16em]'}`}
-              style={{ backgroundImage: 'linear-gradient(180deg,#f5e08a,#c9a227 70%,#a07d10)' }}>
-              YourPoker
-            </p>
-            <p className={`font-display font-semibold uppercase text-poker-gold/60 ${isTouch ? 'text-[8px] tracking-[0.2em] mt-0.5' : 'text-[9.5px] tracking-[0.32em] mt-1'}`}>
-              Elite Coaching
-            </p>
-          </div>
+          <BrandLogo kind={isTouch ? 'horizontal' : 'stacked'} className={isTouch ? 'w-[150px] h-auto' : 'w-[132px] h-auto'} />
+          {!isTouch && (
+            <p className="mt-2 leading-none font-display font-semibold uppercase text-poker-gold/60 text-[9.5px] tracking-[0.32em]">Elite Coaching</p>
+          )}
         </div>
         <div className={isTouch ? 'flex-shrink-0' : 'flex flex-col items-center mt-3 w-full'}>
           <div className={isTouch ? '' : 'flex justify-center'}><LanguageSwitcher /></div>

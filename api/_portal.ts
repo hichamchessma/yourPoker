@@ -2,7 +2,7 @@
 // eligible, where Stripe sends the player back. No I/O → covered by the coach bench (AA).
 // The leading "_" keeps Vercel from exposing this file as an endpoint.
 
-export const DEFAULT_APP_URL = 'https://your-poker.vercel.app'
+export const DEFAULT_APP_URL = 'https://pokerbrio.com'
 export const PORTAL_RETURN_PATH = '/profile'
 
 /** "Authorization: Bearer <token>" → the token, or null. */

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Minus, Plus, RotateCcw, X } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { useLiveSession } from '../store/liveSessionStore'
+import { BRAND } from '../lib/brand'
 import { newGame, resumeGame } from '../lib/gameNav'
 import { useDevice } from '../lib/useDevice'
 import { ResumeSessionModal } from '../components/SessionDialogs'
@@ -519,8 +520,7 @@ export default function TrainingSetupPage(): JSX.Element {
                   {/* Inner ring decoration */}
                   <ellipse cx={CX} cy={CY} rx={90} ry={50} fill="none" stroke="rgba(201,162,39,0.18)" strokeWidth="0.8"/>
                   {/* Center */}
-                  <text x={CX} y={CY-6}  textAnchor="middle" fill="rgba(201,162,39,0.12)" fontSize="32" fontFamily="serif">♠</text>
-                  <text x={CX} y={CY+14} textAnchor="middle" fill="rgba(201,162,39,0.08)" fontSize="9" fontFamily="monospace" letterSpacing="3">YOURPOKER</text>
+                  <image href={BRAND.logo.mark.src} x={CX-24} y={CY-22} width={48} height={44} opacity={0.2} />
 
                   {/* Seats */}
                   {Array.from({ length: numPlayers }, (_, i) => {

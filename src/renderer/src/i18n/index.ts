@@ -1,12 +1,14 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { startLang, type LangCode } from './detect'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // i18n with ON-DEMAND locales. The three bundles weigh ~236 KB together, and a
 // given visitor needs exactly ONE of them — statically importing all three put
 // ~160 KB of dead weight in the critical path of every first paint.
 //
-// So: detect the language, dynamically import only that bundle, and resolve
+// So: pick the language (./detect.ts: saved choice, else English),
+// dynamically import only that bundle, and resolve
 // `i18nReady` once i18next is initialised. main.tsx awaits it BEFORE mounting
 // React, so no component ever renders against an empty resource set.
 //
@@ -17,12 +19,12 @@ import { initReactI18next } from 'react-i18next'
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const LANGS = [
-  { code: 'fr', label: 'Français', flag: '🇫🇷' },
   { code: 'en', label: 'English', flag: '🇬🇧' },
+  { code: 'fr', label: 'Français', flag: '🇫🇷' },
   { code: 'es', label: 'Español', flag: '🇪🇸' },
 ] as const
 
-export type LangCode = (typeof LANGS)[number]['code']
+export type { LangCode }
 
 const LS_KEY = 'yourpoker_lang'
 
@@ -33,20 +35,16 @@ const LOADERS: Record<LangCode, () => Promise<{ default: Record<string, unknown>
   es: () => import('./locales/es.json'),
 }
 
-function isLang(x: string): x is LangCode {
-  return x === 'fr' || x === 'en' || x === 'es'
-}
-
-// Same resolution order the language-detector plugin used: saved choice first,
-// then the browser/OS locale (fr-FR → fr), else English.
+/** Saved at once: a new visitor's English must not turn into the browser's language on the next visit,
+ *  when the app's own keys are there. */
 function detect(): LangCode {
   try {
-    const saved = localStorage.getItem(LS_KEY) ?? ''
-    if (isLang(saved.slice(0, 2))) return saved.slice(0, 2) as LangCode
-  } catch { /* storage blocked (private mode) → fall through */ }
-  const nav = typeof navigator !== 'undefined' ? (navigator.language || '') : ''
-  const code = nav.slice(0, 2).toLowerCase()
-  return isLang(code) ? code : 'en'
+    const returning = Object.keys(localStorage).some(k => /^(yourpoker|yp_|sb-)/.test(k))
+    const saved = localStorage.getItem(LS_KEY)
+    const lang = startLang(saved, typeof navigator !== 'undefined' ? navigator.language || '' : '', returning)
+    if (saved !== lang) try { localStorage.setItem(LS_KEY, lang) } catch { /* full: decided again next time */ }
+    return lang
+  } catch { return 'en' /* storage blocked (private mode) */ }
 }
 
 const loaded = new Set<LangCode>()

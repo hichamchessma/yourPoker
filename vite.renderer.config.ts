@@ -16,11 +16,12 @@ export default defineConfig({
     // keep installs fresh on every deploy (no stale-cache lock-in).
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.png', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.ico', 'favicon.svg', 'favicon.png', 'apple-touch-icon.png'],
       manifest: {
-        name: 'YourPoker — Elite Poker Coaching',
-        short_name: 'YourPoker',
-        description: 'Entraîne-toi au poker avec un coach en direct : cash, tournois MTT, ranges et analyse de mains.',
+        name: 'PokerBrio — Elite Poker Coaching',
+        short_name: 'PokerBrio',
+        description: 'Train your poker with a live coach: cash games, MTT tournaments, ranges and hand analysis.',
+        lang: 'en',
         theme_color: '#0a1120',
         background_color: '#05070e',
         display: 'standalone',
@@ -37,7 +38,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        globPatterns: ['**/*.{js,css,html,webp,png,woff2,ttf}'],
+        globPatterns: ['**/*.{js,css,html,webp,png,svg,woff2,ttf}'],
         // The "Angry Coach" images are large (~3.6 MB) and only needed when the alarm
         // fires → keep them OUT of the install precache; the browser fetches + caches
         // them on demand. Everything else (cards, fonts, bundles) stays offline-ready.

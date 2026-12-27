@@ -9,11 +9,11 @@ coller quelques clés dans Vercel et lancer un SQL. ~20-30 min. Aucune ligne de 
    (Table `subscriptions` + RLS : chaque user ne lit que sa ligne, seul le serveur écrit.)
 
 ## 2) Stripe — le produit et les 2 Payment Links — ~10 min
-1. **Product catalog → + Add product** « YourPoker — MEMBRE PRO » avec **2 prix récurrents** :
+1. **Product catalog → + Add product** « PokerBrio — MEMBRE PRO » avec **2 prix récurrents** :
    - **14,99 €** / mois
    - **89 €** / an
 2. **Payment Links → + New** : un lien pour le prix mensuel, un pour l'annuel.
-   - Onglet *After payment* : redirige vers `https://your-poker.vercel.app/pricing`.
+   - Onglet *After payment* : redirige vers `https://pokerbrio.com/pricing`.
 3. Copie les **2 URLs** (`https://buy.stripe.com/...`).
 
 L'app ajoute elle-même `?client_reference_id=<id du compte>&prefilled_email=<email>` :
@@ -21,7 +21,7 @@ le visiteur doit être **connecté** avant de payer (sinon il est envoyé sur /a
 
 ## 3) Webhook Stripe — ~5 min
 1. **Developers → Webhooks → + Add endpoint**.
-2. **URL** : `https://your-poker.vercel.app/api/stripe-webhook`
+2. **URL** : `https://pokerbrio.com/api/stripe-webhook`
 3. **Events** : `checkout.session.completed`, `customer.subscription.updated`,
    `customer.subscription.deleted`.
 4. Copie le **Signing secret** (`whsec_...`).

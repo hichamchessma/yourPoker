@@ -28,6 +28,9 @@ import { bearerOf, deletionPlan, stripeCancelOk, USER_TABLES } from '../api/_acc
 import { broadwayBlock, splitBroadwayMarkers, comboCat, boardCats, hudVisible, rangeNotation, inRange, rangePct, hudLabel, hudStep, hudHoverStyle } from '../src/renderer/src/lib/rangeHud'
 import { isAdminEmail, isProRow as adminIsPro, hasLiveStripe, extendPro, isEditableTable, pkOf, cleanPatch, cleanInsert } from '../api/_admin'
 import { bearerOf as portalBearerOf, portalEligibility, portalReturnUrl, customerOf, DEFAULT_APP_URL } from '../api/_portal'
+import { existsSync } from 'node:fs'
+import { startLang } from '../src/renderer/src/i18n/detect'
+import { BRAND } from '../src/renderer/src/lib/brand'
 import { providersFor, configuredProviders, needsConsentBanner, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps, QUEUE_CAP, type Queued } from '../src/renderer/src/lib/analyticsCore'
 import { canStartHand, consumeHand, liveHandUse, usageOn, handsLeft, dayKey, mergeUsage, canUseMode, canEditChart, streakOf, FREE_DAILY_HANDS, FREE_PREMIUM_TRIALS, PRICE, type TrainerModule } from '../src/renderer/src/lib/freemium'
 import locFr from '../src/renderer/src/i18n/locales/fr.json'
@@ -1697,6 +1700,14 @@ console.log('AA. Freemium (gratuit vs PRO):')
   t(customerOf({ customer: 'cus_ABC1' }) === 'cus_ABC1' && customerOf({ customer: { id: 'cus_X9' } }) === 'cus_X9' &&
     customerOf({}) === null && customerOf({ customer: 'sub_1' }) === null && customerOf(null) === null,
     'portail Stripe : client lu sur l’abonnement (id ou objet développé), sinon null (stripe_error)')
+  // Brand & default language
+  t(startLang(null, 'fr-FR', false) === 'en' && startLang('', 'es', false) === 'en' && startLang('de', 'de-DE', true) === 'en' &&
+    startLang('fr', 'en-US', false) === 'fr' && startLang('es-ES', 'fr-FR', true) === 'es' && startLang('en', 'fr-FR', true) === 'en' &&
+    startLang(null, 'fr-FR', true) === 'fr' && startLang(null, 'es-MX', true) === 'es' && startLang(null, 'de-DE', true) === 'en',
+    'langue : le choix enregistré gagne toujours ; nouveau visiteur → anglais ; appareil déjà utilisé sans choix → la langue qu’il voyait')
+  t(DEFAULT_APP_URL === 'https://pokerbrio.com' && BRAND.name === 'PokerBrio' && BRAND.email === 'contact@pokerbrio.com' && Object.values(BRAND.logo).every(l => existsSync('src/renderer/public' + l.src)) &&
+    [locFr, locEn, locEs].every(l => !/your ?poker/i.test(JSON.stringify(l))),
+    'marque : PokerBrio (constantes, 3 langues sans ancien nom), logos présents, domaine et adresse officiels')
   // Analytics & consent (lib/analyticsCore.ts)
   // ════ AA-bis. ANALYTICS & CONSENTEMENT : qui reçoit quoi, quand ════
   {

@@ -5,9 +5,11 @@
 // Pure constants: no React, no i18n (the pages translate the surrounding text).
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { BRAND } from './brand'
+
 export const LEGAL = {
   /** Brand / service name shown in the documents. */
-  serviceName: 'YourPoker',
+  serviceName: BRAND.name,
   /** Publisher (éditeur). Status stays generic until the owner fills the real identity. */
   publisherName: '[À COMPLÉTER : nom / raison sociale]',
   publisherStatus: 'Éditeur logiciel indépendant, France',
@@ -16,7 +18,7 @@ export const LEGAL = {
   vatNumber: '[À COMPLÉTER : n° TVA intracommunautaire ou « TVA non applicable, art. 293 B du CGI »]',
   /** Directeur de la publication — by default the publisher himself. */
   publicationDirector: '[À COMPLÉTER : nom du directeur de la publication]',
-  supportEmail: (import.meta.env.VITE_SUPPORT_EMAIL as string | undefined) || '[À COMPLÉTER : e-mail support]',
+  supportEmail: (import.meta.env.VITE_SUPPORT_EMAIL as string | undefined) || BRAND.email,
   /** Expected first answer delay, in business days. */
   responseDays: 3,
   /** Médiateur de la consommation (mandatory for B2C in France, art. L612-1 C. conso). */
@@ -37,7 +39,7 @@ export const LEGAL = {
   /** EU online dispute resolution platform. */
   odrUrl: 'https://ec.europa.eu/consumers/odr',
   /** Date of the current version of every legal document (ISO). */
-  lastUpdated: '2026-12-12',
+  lastUpdated: '2026-12-27',
 } as const
 
 /** The four public documents served by pages/LegalPage.tsx at /legal/<doc>. */
