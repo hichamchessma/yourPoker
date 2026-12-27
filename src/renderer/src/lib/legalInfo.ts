@@ -11,13 +11,13 @@ export const LEGAL = {
   /** Brand / service name shown in the documents. */
   serviceName: BRAND.name,
   /** Publisher (éditeur). Status stays generic until the owner fills the real identity. */
-  publisherName: '[À COMPLÉTER : nom / raison sociale]',
-  publisherStatus: 'Éditeur logiciel indépendant, France',
-  publisherAddress: '[À COMPLÉTER : adresse postale]',
-  siret: '[À COMPLÉTER : SIRET]',
-  vatNumber: '[À COMPLÉTER : n° TVA intracommunautaire ou « TVA non applicable, art. 293 B du CGI »]',
+  publisherName: 'Hicham AMMOR EI',
+  publisherStatus: 'Entrepreneur individuel (EI), France',
+  publisherAddress: '2 rue d\'Alembert, 95100 Argenteuil, France',
+  siret: '989 487 269 00015',
+  vatNumber: 'TVA non applicable, art. 293 B du CGI',
   /** Directeur de la publication — by default the publisher himself. */
-  publicationDirector: '[À COMPLÉTER : nom du directeur de la publication]',
+  publicationDirector: 'Hicham AMMOR',
   supportEmail: (import.meta.env.VITE_SUPPORT_EMAIL as string | undefined) || BRAND.email,
   /** Expected first answer delay, in business days. */
   responseDays: 3,
