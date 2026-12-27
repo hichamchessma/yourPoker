@@ -195,10 +195,10 @@ export default function LandingPage() {
             </h1>
             <p className="hidden lg:block text-lg text-white/75 mt-4 max-w-xl leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.7)]">{t('landing.heroSub')}</p>
             <div className="flex flex-col sm:flex-row items-center lg:items-start gap-2 sm:gap-4 mt-6">
-              <button onClick={toDemo} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide shadow-[0_10px_30px_rgba(240,208,96,0.28)] transition-all hover:brightness-110 hover:scale-[1.02] active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
-                <Play size={16} fill="#0a0a0a" /> {t('landing.ctaDemo')}
+              <button onClick={toDemo} className="w-full sm:w-auto shrink-0 sm:whitespace-nowrap inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide shadow-[0_10px_30px_rgba(240,208,96,0.28)] transition-all hover:brightness-110 hover:scale-[1.02] active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
+                <Play size={16} fill="#0a0a0a" className="shrink-0" /> {t('landing.ctaDemo')}
               </button>
-              <span className="text-[11.5px] text-white/55 sm:self-center drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">{t('landing.ctaDemoNote')}</span>
+              <span className="text-[11.5px] text-white/65 sm:self-center drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">{t('landing.ctaDemoNote')}</span>
             </div>
           </motion.div>
           <motion.div id="demo" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15 }} className="w-full max-w-md mx-auto">
