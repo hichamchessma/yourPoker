@@ -14,87 +14,8 @@ import type { Session } from '@supabase/supabase-js'
 import { demoSummary } from '../lib/demoScore'
 import { authErrorOf, isExistingAccount } from '../lib/authErrors'
 import LegalLinks from '../components/LegalLinks'
+import HeroBackdrop, { HeroSceneDots, useHeroReel } from '../components/HeroBackdrop'
 import { track } from '../lib/analytics'
-
-function PokerChip({ id, color = 'gold', size = 120 }: { id: string; color?: 'gold' | 'teal'; size?: number }) {
-  const g = color === 'gold'
-    ? { outer: '#c9a227', mid: '#8B6810', inner: '#f0d060', dark: '#1a2840', text: '#0a0f1a' }
-    : { outer: '#00d4ff', mid: '#006688', inner: '#66eeff', dark: '#0a1e2e', text: '#003344' }
-
-  const notches = Array.from({ length: 8 }).map((_, i) => {
-    const angle = (i * 45 - 22.5) * (Math.PI / 180)
-    return { x: 50 + 39 * Math.cos(angle), y: 50 + 39 * Math.sin(angle) }
-  })
-
-  return (
-    <svg width={size} height={size} viewBox="0 0 100 100" style={{ filter: `drop-shadow(0 8px 24px ${color === 'gold' ? 'rgba(201,162,39,0.5)' : 'rgba(0,212,255,0.5)'})` }}>
-      <defs>
-        <radialGradient id={`rg-${id}`} cx="38%" cy="32%" r="65%">
-          <stop offset="0%" stopColor={g.inner} />
-          <stop offset="60%" stopColor={g.outer} />
-          <stop offset="100%" stopColor={g.mid} />
-        </radialGradient>
-        <radialGradient id={`rgi-${id}`} cx="38%" cy="32%" r="65%">
-          <stop offset="0%" stopColor={g.inner} stopOpacity="0.8" />
-          <stop offset="100%" stopColor={g.outer} />
-        </radialGradient>
-        <filter id={`blur-${id}`}>
-          <feGaussianBlur stdDeviation="1.5" />
-        </filter>
-      </defs>
-      {/* Drop shadow */}
-      <ellipse cx="52" cy="55" rx="42" ry="12" fill="rgba(0,0,0,0.5)" filter={`url(#blur-${id})`} />
-      {/* Outer rim */}
-      <circle cx="50" cy="50" r="47" fill={`url(#rg-${id})`} />
-      {/* Notch cutouts */}
-      {notches.map((n, i) => (
-        <rect key={i} x={n.x - 5} y={n.y - 3.5} width="10" height="7" rx="1.5"
-          fill={g.dark} transform={`rotate(${i * 45 - 22.5} ${n.x} ${n.y})`} />
-      ))}
-      {/* Inner ring */}
-      <circle cx="50" cy="50" r="32" fill={g.mid} />
-      <circle cx="50" cy="50" r="30" fill={`url(#rgi-${id})`} />
-      {/* Dark center */}
-      <circle cx="50" cy="50" r="22" fill={g.dark} />
-      <circle cx="50" cy="50" r="20" fill={g.dark} stroke={g.outer} strokeWidth="1" />
-      {/* Center spade */}
-      <text x="50" y="57" textAnchor="middle" fill={g.outer} fontSize="18" fontFamily="serif" fontWeight="bold">♠</text>
-      {/* Top shine */}
-      <ellipse cx="38" cy="34" rx="11" ry="7" fill="white" opacity="0.18" transform="rotate(-25 38 34)" />
-    </svg>
-  )
-}
-
-function PlayingCard({ rank, suit, rotation = 0, glowColor = '#c9a227' }: { rank: string; suit: string; rotation?: number; glowColor?: string }) {
-  return (
-    <svg width="72" height="104" viewBox="0 0 72 104" style={{ transform: `rotate(${rotation}deg)`, filter: `drop-shadow(0 6px 20px ${glowColor}66)` }}>
-      <defs>
-        <linearGradient id={`cardGrad-${rank}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#1e3050" />
-          <stop offset="100%" stopColor="#0d1a2e" />
-        </linearGradient>
-      </defs>
-      {/* Shadow */}
-      <rect x="4" y="6" width="66" height="96" rx="7" fill="rgba(0,0,0,0.4)" />
-      {/* Card body */}
-      <rect x="2" y="2" width="68" height="100" rx="7" fill={`url(#cardGrad-${rank})`} />
-      {/* Gold border */}
-      <rect x="2" y="2" width="68" height="100" rx="7" fill="none" stroke="#c9a227" strokeWidth="1.5" />
-      {/* Inner border */}
-      <rect x="6" y="6" width="60" height="92" rx="5" fill="none" stroke="rgba(201,162,39,0.25)" strokeWidth="0.5" />
-      {/* Top-left rank + suit */}
-      <text x="10" y="22" fill="#c9a227" fontSize="15" fontWeight="bold" fontFamily="Georgia, serif">{rank}</text>
-      <text x="10" y="36" fill="#c9a227" fontSize="13" fontFamily="Georgia, serif">{suit}</text>
-      {/* Center large suit */}
-      <text x="36" y="64" textAnchor="middle" fill="#c9a227" fontSize="36" fontFamily="Georgia, serif">{suit}</text>
-      {/* Bottom-right (rotated) */}
-      <text x="62" y="92" textAnchor="middle" fill="#c9a227" fontSize="15" fontWeight="bold" fontFamily="Georgia, serif"
-        transform="rotate(180 62 88)">{rank}</text>
-      {/* Card shine */}
-      <rect x="6" y="6" width="60" height="46" rx="5" fill="white" opacity="0.04" />
-    </svg>
-  )
-}
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset' | 'verify'   // verify = "check your inbox" after a sign-up
 
@@ -102,6 +23,7 @@ export default function AuthPage(): JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const reel = useHeroReel()
   const { setSession, passwordRecovery } = useAuthStore()
   // /auth?mode=signup (every "start free" CTA, the demo report) opens straight on the sign-up form
   const [mode, setMode] = useState<AuthMode>(passwordRecovery ? 'reset' : params.get('mode') === 'signup' ? 'signup' : 'login')
@@ -298,169 +220,91 @@ export default function AuthPage(): JSX.Element {
 
   const demoCard = demo && (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-      className="rounded-2xl border border-[#c9a227]/40 p-4" style={{ background: 'linear-gradient(160deg, rgba(58,48,18,0.97), rgba(8,14,28,0.97))' }}>
+      className="rounded-3xl border border-[#f0d060]/40 bg-[#070b15]/78 backdrop-blur-md p-5 shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
+      style={{ backgroundImage: 'linear-gradient(160deg, rgba(201,162,39,0.16), transparent 65%)' }}>
       <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#f0d060]">{t('auth.demoKicker')}</p>
-      <p className="text-[22px] lg:text-[26px] font-black text-white mt-1 leading-tight">
+      <p className="text-[24px] lg:text-[28px] font-black text-white mt-1 leading-tight">
         {t('auth.demoScore')} <span style={{ color: demo.score >= 85 ? '#4ade80' : demo.score >= 60 ? '#fbbf24' : '#f87171' }}>{demo.score}/100</span>
       </p>
-      {demo.loss > 0.05 && <p className="text-[12px] text-red-200/80 mt-0.5">{t('auth.demoLoss', { bb: demo.loss })}</p>}
-      <p className="text-[12.5px] text-white/70 mt-2 leading-relaxed">{t('auth.demoCta')}</p>
+      {demo.loss > 0.05 && <p className="text-[12.5px] text-red-200/85 mt-1">{t('auth.demoLoss', { bb: demo.loss })}</p>}
+      <p className="text-[13px] text-white/75 mt-2 leading-relaxed">{t('auth.demoCta')}</p>
     </motion.div>
   )
   const pitch = demoCard || (
     <>
-      <motion.h2 initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}
-        className="text-2xl font-black leading-tight text-white">
-        {t('auth.valueTitle1')} <span style={{ background: 'linear-gradient(90deg,#f0d060,#c9a227)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('auth.valueTitle2')}</span>
+      <motion.h2 initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}
+        className="text-4xl xl:text-5xl font-black leading-[1.06] tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)]">
+        {t('auth.valueTitle1')}<br />
+        <span style={{ background: 'linear-gradient(90deg,#f0d060,#f97316)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('auth.valueTitle2')}</span>
       </motion.h2>
-      <div className="mt-4 space-y-2">
+      <div className="mt-6 space-y-2.5">
         {[t('auth.value1'), t('auth.value2'), t('auth.value3')].map((line, i) => (
-          <motion.p key={i} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + i * 0.1 }}
-            className="text-[12px] text-white/55 leading-snug">{line}</motion.p>
+          <motion.div key={i} initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.15 + i * 0.09 }}
+            className="rounded-2xl border border-white/12 bg-[#070b15]/60 backdrop-blur-md px-4 py-3 text-[13.5px] font-medium text-white/85 leading-snug shadow-[0_8px_28px_rgba(0,0,0,0.4)]">
+            {line}
+          </motion.div>
         ))}
       </div>
     </>
   )
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#05070e]">
       {/* No app sidebar on the auth screen — the nav must not show before login. */}
       <div className="flex-1 relative overflow-hidden">
-        {/* ── BACKGROUND ── */}
-        <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 60% 40%, #0d2545 0%, #080e1c 55%, #040810 100%)' }} />
-
-        {/* Casino floor atmosphere */}
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-[-10%] left-[20%] w-[500px] h-[300px] opacity-25"
-            style={{ background: 'radial-gradient(ellipse, #005577 0%, transparent 70%)' }} />
-          <div className="absolute bottom-[-5%] left-[5%] w-[350px] h-[250px] opacity-20"
-            style={{ background: 'radial-gradient(ellipse, #003355 0%, transparent 70%)' }} />
-          <div className="absolute top-[30%] left-[35%] w-[200px] h-[200px] opacity-10"
-            style={{ background: 'radial-gradient(ellipse, #c9a227 0%, transparent 70%)' }} />
-          {/* Subtle bokeh dots */}
-          {[
-            { left: '8%', top: '12%', size: 3, opacity: 0.3 },
-            { left: '22%', top: '78%', size: 4, opacity: 0.2 },
-            { left: '38%', top: '8%', size: 2, opacity: 0.25 },
-            { left: '15%', top: '55%', size: 5, opacity: 0.15 },
-            { left: '30%', top: '88%', size: 3, opacity: 0.2 },
-          ].map((dot, i) => (
-            <div key={i} className="absolute rounded-full bg-poker-teal"
-              style={{ left: dot.left, top: dot.top, width: dot.size * 4, height: dot.size * 4, opacity: dot.opacity, filter: 'blur(2px)' }} />
-          ))}
-        </div>
+        {/* ── SAME CINEMATIC POKER BACKDROP AS LANDING PAGE ── */}
+        <HeroBackdrop index={reel.index} reduced={reel.reduced} deepened={true} />
 
         {mode !== 'reset' && (
           <button type="button" onClick={() => navigate('/welcome')}
-            className="absolute z-40 left-3 sm:left-5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-bold text-white/55 hover:text-white hover:bg-white/10 transition-colors"
-            style={{ top: 'max(12px, env(safe-area-inset-top))' }}>
+            className="absolute z-40 left-4 sm:left-6 flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#070b15]/60 backdrop-blur-md px-3 py-2 text-[12px] font-bold text-white/80 hover:text-white hover:border-[#f0d060]/40 hover:bg-[#070b15]/80 transition-colors shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+            style={{ top: 'max(14px, env(safe-area-inset-top))' }}>
             <ArrowLeft size={15} /> {t('auth.back')}
           </button>
         )}
 
-        {/* ── LEFT VISUAL — value proposition + Chips & Cards (desktop) ── */}
-        <div className="absolute left-0 top-0 bottom-0 w-[46%] hidden lg:flex items-center justify-center pointer-events-none select-none">
-
-          {/* Value proposition — or the visitor's own demo score */}
-          <div className="absolute top-16 left-10 right-10 z-20">{pitch}</div>
-
-
-          {/* Scattered background chips */}
-          <motion.div className="absolute" style={{ left: '6%', top: '12%', opacity: 0.45 }}
-            animate={{ y: [-6, 8, -6], rotate: [-5, 5, -5] }}
-            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}>
-            <PokerChip id="bg1" color="teal" size={55} />
-          </motion.div>
-
-          <motion.div className="absolute" style={{ right: '8%', top: '18%', opacity: 0.35 }}
-            animate={{ y: [8, -6, 8], rotate: [8, -3, 8] }}
-            transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut', delay: 1.5 }}>
-            <PokerChip id="bg2" color="gold" size={45} />
-          </motion.div>
-
-          <motion.div className="absolute" style={{ left: '12%', bottom: '15%', opacity: 0.4 }}
-            animate={{ y: [4, -8, 4], rotate: [0, 10, 0] }}
-            transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut', delay: 3 }}>
-            <PokerChip id="bg3" color="teal" size={40} />
-          </motion.div>
-
-          {/* Main central composition */}
-          <div className="relative flex items-center justify-center" style={{ width: 280, height: 280 }}>
-
-            {/* Card A♠ — right, slightly back */}
-            <motion.div className="absolute z-10"
-              style={{ right: 10, top: 20 }}
-              animate={{ y: [6, -6, 6], rotate: [14, 17, 14] }}
-              transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut', delay: 0.5 }}>
-              <PlayingCard rank="A" suit="♠" rotation={15} glowColor="#00d4ff" />
-            </motion.div>
-
-            {/* Card K♠ — left, slightly back */}
-            <motion.div className="absolute z-10"
-              style={{ left: 10, top: 20 }}
-              animate={{ y: [-6, 6, -6], rotate: [-17, -14, -17] }}
-              transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}>
-              <PlayingCard rank="K" suit="♠" rotation={-15} glowColor="#c9a227" />
-            </motion.div>
-
-            {/* Main gold chip — front center */}
-            <motion.div className="absolute z-20"
-              style={{ top: 50, left: '50%', transform: 'translateX(-50%)' }}
-              animate={{ y: [-12, 12, -12] }}
-              transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}>
-              <PokerChip id="main" color="gold" size={155} />
-            </motion.div>
-
-            {/* Teal chip — lower left, slightly behind */}
-            <motion.div className="absolute z-10"
-              style={{ bottom: 10, left: 20 }}
-              animate={{ y: [10, -8, 10] }}
-              transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}>
-              <PokerChip id="sec" color="teal" size={105} />
-            </motion.div>
-
-            {/* Small gold chip — lower right */}
-            <motion.div className="absolute z-10"
-              style={{ bottom: 25, right: 15, opacity: 0.8 }}
-              animate={{ y: [-8, 10, -8], rotate: [0, 15, 0] }}
-              transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut', delay: 2 }}>
-              <PokerChip id="sm" color="gold" size={70} />
-            </motion.div>
+        {/* ── LEFT VISUAL — editorial brand story over the moving poker scenes (desktop) ── */}
+        <div className="absolute left-0 top-0 bottom-0 w-[47%] hidden lg:flex flex-col justify-center px-12 xl:px-16 z-10 pointer-events-none select-none">
+          <div className="max-w-lg">{pitch}</div>
+          <div className="absolute bottom-7 left-12 xl:left-16 pointer-events-auto">
+            <HeroSceneDots index={reel.index} setIndex={reel.setIndex} reduced={reel.reduced} />
           </div>
         </div>
 
-        {/* ── RIGHT — Title + Form ── */}
-        <div className="absolute right-0 top-0 bottom-0 w-full lg:w-[57%] overflow-y-auto flex flex-col items-center px-4 sm:px-6 pt-16 pb-8 lg:py-6">
+        {/* ── RIGHT — Title + Glass Auth Card ── */}
+        <div className="absolute right-0 top-0 bottom-0 w-full lg:w-[53%] z-10 overflow-y-auto flex flex-col items-center px-4 sm:px-6 pt-16 pb-8 lg:py-6">
           <WindowControls />
           <div className="my-auto w-full flex flex-col items-center">
 
           <motion.div
-            initial={{ opacity: 0, y: 30 }}
+            initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, ease: 'easeOut' }}
+            transition={{ duration: 0.55, ease: 'easeOut' }}
             className="w-full max-w-md"
           >
             {/* phone: the pitch / demo score above the form (desktop: left column) */}
             <div className="lg:hidden mb-5">{demoCard || (
-              <p className="text-center text-[18px] font-black leading-tight text-white">{t('auth.valueTitle1')} <span className="text-[#f0d060]">{t('auth.valueTitle2')}</span></p>
+              <p className="text-center text-[20px] font-black leading-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)]">
+                {t('auth.valueTitle1')} <span style={{ background: 'linear-gradient(90deg,#f0d060,#f97316)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('auth.valueTitle2')}</span>
+              </p>
             )}</div>
 
             {/* Title */}
             <div className="text-center mb-5 lg:mb-6">
               <h1>
-                <BrandLogo kind="horizontal" className="mx-auto w-[240px] lg:w-[290px] h-auto" />
+                <BrandLogo kind="horizontal" className="mx-auto w-[220px] lg:w-[270px] h-auto drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)]" />
               </h1>
-              <p className="text-poker-teal text-xs tracking-[0.35em] uppercase mt-2 font-semibold">
+              <p className="text-[#f0d060]/90 text-[11px] tracking-[0.32em] uppercase mt-2 font-bold drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
                 {mode === 'signup' || mode === 'verify' ? t('auth.subtitleSignup')
                   : mode === 'forgot' ? t('auth.subtitleForgot')
                   : mode === 'reset' ? t('auth.subtitleReset')
                   : t('auth.subtitleLogin')}
               </p>
-              <div className="w-28 h-px bg-gradient-to-r from-transparent via-poker-teal/60 to-transparent mx-auto mt-3" />
+              <div className="w-28 h-px bg-gradient-to-r from-transparent via-[#f0d060]/60 to-transparent mx-auto mt-3" />
             </div>
 
-            {/* Auth card */}
-            <div className="glass-card p-5 sm:p-7">
+            {/* Auth card — frosted obsidian glass with subtle gold rim matching the Landing preview card */}
+            <div className="rounded-3xl border border-[#f0d060]/30 bg-[#070b15]/78 backdrop-blur-xl p-5 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.78),0_0_40px_rgba(240,208,96,0.06)]">
               {(mode === 'signup' || mode === 'login') && (
                 <div className="grid grid-cols-2 gap-1 p-1 mb-5 rounded-xl bg-black/30 border border-white/10" role="tablist">
                   {(['signup', 'login'] as const).map(m => (
@@ -510,7 +354,7 @@ export default function AuthPage(): JSX.Element {
                       onChange={(e) => setIdentifier(e.target.value)}
                       className="input-dark pl-10"
                       autoComplete={mode === 'signup' ? 'email' : 'username'}
-                      placeholder="toi@exemple.com"
+                      placeholder="you@example.com"
                     />
                   </div>
                 </div>
