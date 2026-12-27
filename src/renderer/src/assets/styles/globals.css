@@ -10,6 +10,36 @@
   to { transform: translateX(-50%); }
 }
 
+/* Landing hero cinematic motion (GPU-only transform/opacity; auto-paused by prefers-reduced-motion). */
+@keyframes hero-orb-drift-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50%      { transform: translate3d(6%, 8%, 0) scale(1.12); }
+}
+@keyframes hero-orb-drift-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1.06); }
+  50%      { transform: translate3d(-7%, -6%, 0) scale(0.95); }
+}
+@keyframes hero-mote-rise {
+  0%   { transform: translate3d(0, 24px, 0) scale(0.6); opacity: 0; }
+  18%  { opacity: 0.7; }
+  80%  { opacity: 0.45; }
+  100% { transform: translate3d(var(--drift-x, 18px), -140px, 0) scale(1.1); opacity: 0; }
+}
+@keyframes hero-light-sweep {
+  0%   { transform: translate3d(-120%, 0, 0) skewX(-22deg); opacity: 0; }
+  12%  { opacity: 0.22; }
+  40%  { opacity: 0; }
+  100% { transform: translate3d(220%, 0, 0) skewX(-22deg); opacity: 0; }
+}
+@keyframes hero-progress {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+@keyframes hero-card-float {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50%      { transform: translate3d(0, -7px, 0); }
+}
+
 @layer base {
   * {
     box-sizing: border-box;

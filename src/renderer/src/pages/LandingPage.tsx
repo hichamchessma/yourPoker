@@ -11,6 +11,7 @@ import { startCheckout } from '../lib/entitlements'
 import LanguageSwitcher from '../components/LanguageSwitcher'
 import LandingFaq from '../components/LandingFaq'
 import LegalLinks from '../components/LegalLinks'
+import HeroBackdrop from '../components/HeroBackdrop'
 import { track } from '../lib/analytics'
 
 // The full-screen demo runs the real coach engine → its own chunk, fetched on the first hover / tap.
@@ -104,7 +105,8 @@ function DemoPreview({ onOpen }: { onOpen: () => void }) {
   )
   return (
     <button onClick={onOpen} onMouseEnter={() => void loadDemo()} onTouchStart={() => void loadDemo()} aria-label={t('landing.ctaDemo')}
-      className="group relative w-full rounded-3xl border border-orange-400/30 bg-[#0b0f1c]/80 p-3 sm:p-4 text-left shadow-[0_20px_60px_rgba(0,0,0,0.5)] transition-transform hover:scale-[1.015] active:scale-[0.99]">
+      className="group relative w-full rounded-3xl border border-[#f0d060]/35 bg-[#070b15]/82 backdrop-blur-md p-3 sm:p-4 text-left shadow-[0_24px_80px_rgba(0,0,0,0.7),0_0_40px_rgba(240,208,96,0.08)] transition-transform hover:scale-[1.015] active:scale-[0.99]"
+      style={{ animation: 'hero-card-float 6.5s ease-in-out infinite' }}>
       <div className="flex items-center justify-between mb-2.5">
         <span className="text-[10px] font-black uppercase tracking-[0.18em] text-orange-300">🔥 PRO EXPLOIT · Barrel Mastery</span>
         <span className="text-[10px] font-bold text-white/50">{t('demo.previewFree', { n: 3 })}</span>
@@ -164,44 +166,48 @@ export default function LandingPage() {
   ]
 
   return (
-    <div className="h-screen w-screen overflow-y-auto overflow-x-hidden text-white" style={{ background: 'radial-gradient(120% 80% at 50% -10%, #102341 0%, #0a1120 45%, #05070e 100%)' }}>
-      {/* Ambient glows */}
+    <div className="h-screen w-screen overflow-y-auto overflow-x-hidden text-white bg-[#05070e]">
+      {/* Subtle lower-page ambient glows */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute top-[-10%] left-[15%] w-[600px] h-[400px] opacity-20" style={{ background: 'radial-gradient(ellipse, #00d4ff 0%, transparent 70%)' }} />
         <div className="absolute bottom-[5%] right-[10%] w-[500px] h-[400px] opacity-15" style={{ background: 'radial-gradient(ellipse, #f97316 0%, transparent 70%)' }} />
       </div>
 
-      {/* NAV */}
-      <header className="relative z-10 flex items-center justify-between px-4 md:px-12 py-4 max-w-6xl mx-auto">
-        <BrandLogo kind="horizontal" className="w-[150px] md:w-[190px] h-auto flex-shrink-0" />
-        <div className="flex items-center gap-2">
-          <LanguageSwitcher />
-          <button onClick={cta} className="px-4 py-2 rounded-lg text-[13px] font-bold border border-white/15 hover:bg-white/10 transition-colors">{t('landing.signIn')}</button>
-        </div>
-      </header>
+      {/* FULL-BLEED CINEMATIC HERO (NAV + HERO over slow-moving poker photography) */}
+      <div className="relative w-full overflow-hidden">
+        <HeroBackdrop />
 
-      {/* HERO + the live demo (right on desktop, right under the title on a phone) */}
-      <section className="relative z-10 max-w-6xl mx-auto px-4 md:px-8 pt-6 md:pt-14 pb-14 grid grid-cols-1 lg:grid-cols-[1.1fr_1fr] gap-8 lg:gap-12 items-center">
-        <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }} className="text-center lg:text-left">
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-500/10 border border-orange-400/30 text-[10.5px] md:text-[11px] font-black tracking-wide text-orange-200 mb-5">{t('landing.badge')}</span>
-          <h1 className="text-[30px] md:text-6xl font-black leading-[1.05] tracking-tight">
-            {t('landing.heroTitle1')}<br />
-            <span style={{ background: 'linear-gradient(90deg,#f0d060,#f97316)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('landing.heroTitle2')}</span>
-          </h1>
-          <p className="hidden lg:block text-lg text-white/60 mt-4 max-w-xl leading-relaxed">{t('landing.heroSub')}</p>
-          <div className="flex flex-col sm:flex-row items-center lg:items-start gap-2 sm:gap-4 mt-6">
-            <button onClick={toDemo} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide transition-all hover:brightness-110 hover:scale-[1.02] active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
-              <Play size={16} fill="#0a0a0a" /> {t('landing.ctaDemo')}
-            </button>
-            <span className="text-[11.5px] text-white/40 sm:self-center">{t('landing.ctaDemoNote')}</span>
+        {/* NAV */}
+        <header className="relative z-10 flex items-center justify-between px-4 md:px-12 py-4 max-w-6xl mx-auto">
+          <BrandLogo kind="horizontal" className="w-[150px] md:w-[190px] h-auto flex-shrink-0" />
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            <button onClick={cta} className="px-4 py-2 rounded-lg text-[13px] font-bold border border-white/20 bg-black/30 backdrop-blur-sm hover:bg-white/10 transition-colors">{t('landing.signIn')}</button>
           </div>
-        </motion.div>
-        <motion.div id="demo" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15 }} className="w-full max-w-md mx-auto">
-          <DemoPreview onOpen={toDemo} />
-        </motion.div>
-        {/* phone: the demo comes right under the title, the pitch after it */}
-        <p className="lg:hidden text-[14.5px] text-white/60 text-center leading-relaxed -mt-2">{t('landing.heroSub')}</p>
-      </section>
+        </header>
+
+        {/* HERO + the live demo (right on desktop, right under the title on a phone) */}
+        <section className="relative z-10 max-w-6xl mx-auto px-4 md:px-8 pt-6 md:pt-14 pb-16 md:pb-20 grid grid-cols-1 lg:grid-cols-[1.1fr_1fr] gap-8 lg:gap-12 items-center">
+          <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }} className="text-center lg:text-left">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-500/15 backdrop-blur-sm border border-orange-400/35 text-[10.5px] md:text-[11px] font-black tracking-wide text-orange-200 mb-5">{t('landing.badge')}</span>
+            <h1 className="text-[30px] md:text-6xl font-black leading-[1.05] tracking-tight drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
+              {t('landing.heroTitle1')}<br />
+              <span style={{ background: 'linear-gradient(90deg,#f0d060,#f97316)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{t('landing.heroTitle2')}</span>
+            </h1>
+            <p className="hidden lg:block text-lg text-white/75 mt-4 max-w-xl leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.7)]">{t('landing.heroSub')}</p>
+            <div className="flex flex-col sm:flex-row items-center lg:items-start gap-2 sm:gap-4 mt-6">
+              <button onClick={toDemo} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-[13px] font-black uppercase tracking-wide shadow-[0_10px_30px_rgba(240,208,96,0.28)] transition-all hover:brightness-110 hover:scale-[1.02] active:scale-95" style={{ background: GOLD, color: '#0a0a0a' }}>
+                <Play size={16} fill="#0a0a0a" /> {t('landing.ctaDemo')}
+              </button>
+              <span className="text-[11.5px] text-white/55 sm:self-center drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">{t('landing.ctaDemoNote')}</span>
+            </div>
+          </motion.div>
+          <motion.div id="demo" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15 }} className="w-full max-w-md mx-auto">
+            <DemoPreview onOpen={toDemo} />
+          </motion.div>
+          {/* phone: the demo comes right under the title, the pitch after it */}
+          <p className="lg:hidden text-[14.5px] text-white/70 text-center leading-relaxed -mt-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">{t('landing.heroSub')}</p>
+        </section>
+      </div>
 
       {/* BEFORE / AFTER */}
       <section className="relative z-10 max-w-5xl mx-auto px-4 md:px-6 pb-16">
