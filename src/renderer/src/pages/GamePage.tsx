@@ -1,4 +1,4 @@
-﻿import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -622,9 +622,20 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   const [sitOut, setSitOut] = useState(false)
   const [rebuyAmt, setRebuyAmt] = useState(stackBB * bbAmt)
   // Pre-action ("check box") queued while waiting for the hero's turn.
-  const [preAction, setPreActionState] = useState<'none' | 'fold' | 'checkfold' | 'checkcall'>('none')
-  const preActionRef = useRef<'none' | 'fold' | 'checkfold' | 'checkcall'>('none')
-  function setPreAction(v: 'none' | 'fold' | 'checkfold' | 'checkcall') { preActionRef.current = v; setPreActionState(v) }
+  // Keep 'check' and 'call' separate and lock the exact currentBet seen when clicked so a
+  // later bet/raise/all-in NEVER silently turns a queued Check (or small Call) into a big auto-call.
+  const [preAction, setPreActionState] = useState<'none' | 'fold' | 'checkfold' | 'check' | 'call'>('none')
+  const preActionRef = useRef<'none' | 'fold' | 'checkfold' | 'check' | 'call'>('none')
+  const preBetRef = useRef<number | null>(null)
+  function setPreAction(v: 'none' | 'fold' | 'checkfold' | 'check' | 'call', lockedBet: number | null = null) {
+    preActionRef.current = v
+    preBetRef.current = v === 'check' || v === 'call' ? lockedBet : null
+    setPreActionState(v)
+  }
+  function togglePreAction(v: 'fold' | 'checkfold' | 'check' | 'call') {
+    if (preActionRef.current === v) { setPreAction('none'); return }
+    setPreAction(v, v === 'check' || v === 'call' ? gsRef.current.currentBet : null)
+  }
   // ── Range Vision: estimated ranges, tracked live per seat — ALWAYS ON now.
   // Hover any in-hand player → their range. Hover your own profile → range +
   // full coach advice (no buttons to click; it's a hover-card kept open while
@@ -912,10 +923,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const cx = 50, cy = compactTable ? 47 : 49
     const x = cx + rx * Math.cos(angle)
     let y = cy + ry * Math.sin(angle)
-    // Lift the hero (offset 0, bottom-centre) just a touch so the stack clears the
-    // floating action bar — but keep it close to aligned with the other seats (the bar
-    // sits at the very bottom edge, so a small lift is enough).
-    if (offset === 0) y -= compactTable ? 11 : 6
+    // Lift the hero (offset 0, bottom-centre) above the floating action bar.
+    // Combined with the table container's bottom clearance, this keeps name/stack/BB visible on short laptop viewports.
+    if (offset === 0) y -= compactTable ? 11 : 7
     // Short phone felt: the top seats sit up on the rim, right under their cards.
     if (compactTable && y < 20) y -= 2
     return { left: `${x}%`, top: `${y}%`, transform: 'translate(-50%,-50%)' }
@@ -3252,10 +3262,20 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noHelp, isHeroTurn, gs.paused, gs.handNum, gs.currentBet, manualMode])
 
+  // If the live bet changes after queuing Check or Call $X (e.g. someone bets, raises or shoves),
+  // clear the pre-action immediately so the player is NEVER forced into an unintended auto-call.
+  useEffect(() => {
+    const pa = preActionRef.current
+    if ((pa === 'check' || pa === 'call') && preBetRef.current !== null && gs.currentBet !== preBetRef.current) {
+      setPreAction('none')
+    }
+  }, [gs.currentBet])
+
   // Apply a queued pre-action ("check box") the instant it's the hero's turn.
   useEffect(() => {
     if (!isHeroTurn || preActionRef.current === 'none') return
     const pa = preActionRef.current
+    const lockedBet = preBetRef.current
     setPreAction('none')
     const cur = gsRef.current
     const h = cur.seats.find(s => s.isHero)
@@ -3263,7 +3283,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const toCall = cur.currentBet - h.bet
     if (pa === 'fold') heroAction('FOLD')
     else if (pa === 'checkfold') heroAction(toCall <= 0 ? 'CHECK' : 'FOLD')
-    else { if (toCall <= 0) heroAction('CHECK'); else heroAction('CALL', Math.min(toCall, h.stack)) }
+    else if (pa === 'check') { if (toCall <= 0) heroAction('CHECK') }
+    else if (pa === 'call') { if (lockedBet !== null && cur.currentBet === lockedBet && toCall > 0) heroAction('CALL', Math.min(toCall, h.stack)) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHeroTurn])
 
@@ -3680,7 +3701,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : compactTable && tournament ? { paddingTop: HUD_STRIP_H + 2 } : undefined}
+            : { paddingBottom: compactTable ? 58 : 76, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : 8 }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -4155,9 +4176,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     {([
                       ['fold', 'Auto-Fold', 'border-red-500 bg-red-600/30 text-red-100', 'border-red-700/45 bg-red-900/20 text-red-300/90'],
                       ['checkfold', 'Check/Fold', 'border-amber-400 bg-amber-600/30 text-amber-100', 'border-amber-700/45 bg-amber-900/20 text-amber-300/90'],
-                      ['checkcall', preCanCheck ? 'Check' : `Call ${money(preCallAmt)}`, 'border-emerald-400 bg-emerald-600/30 text-emerald-100', 'border-emerald-700/45 bg-emerald-900/20 text-emerald-300/90'],
+                      [preCanCheck ? 'check' : 'call', preCanCheck ? 'Check' : `Call ${money(preCallAmt)}`, 'border-emerald-400 bg-emerald-600/30 text-emerald-100', 'border-emerald-700/45 bg-emerald-900/20 text-emerald-300/90'],
                     ] as const).map(([v, label, on, off]) => (
-                      <button key={v} onClick={() => setPreAction(preAction === v ? 'none' : v)}
+                      <button key={v} onClick={() => togglePreAction(v)}
                         className={`min-h-[48px] flex items-center justify-center gap-1.5 px-1 rounded-xl border text-[12px] font-bold uppercase tracking-wide whitespace-nowrap transition-all ${preAction === v ? on : off}`}>
                         <span className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center text-[10px] ${preAction === v ? 'bg-white/25 border-white/60' : 'border-current opacity-60'}`}>{preAction === v ? '✓' : ''}</span>
                         <span className="truncate">{label}</span>
@@ -4172,18 +4193,18 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                       <div className="w-2 h-2 rounded-full bg-[#00d4ff] animate-ping opacity-60"/>
                       <p className="text-[9px] text-white/35 uppercase tracking-widest whitespace-nowrap">{t('sess.waitingPreselect')}</p>
                     </div>
-                    <button onClick={() => setPreAction(preAction==='fold'?'none':'fold')}
+                    <button onClick={() => togglePreAction('fold')}
                       className={`min-h-[44px] flex items-center justify-center gap-1.5 ${compactTable ? 'px-4 text-[13px]' : 'px-6 text-sm'} py-2.5 rounded-xl border font-bold uppercase tracking-widest transition-all
                         ${preAction==='fold' ? 'border-red-500 bg-red-600/30 text-red-200 shadow-[0_0_16px_rgba(220,40,40,0.35)]' : 'border-red-700/40 bg-red-900/15 text-red-400/80 hover:bg-red-900/30'}`}>
                       <span className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] ${preAction==='fold'?'bg-red-500 border-red-400 text-white':'border-red-500/50'}`}>{preAction==='fold'?'✓':''}</span>
                       Fold
                     </button>
-                    <button onClick={() => setPreAction(preAction==='checkcall'?'none':'checkcall')}
+                    <button onClick={() => togglePreAction(preCanCheck ? 'check' : 'call')}
                       className={`min-h-[44px] flex items-center justify-center gap-1.5 ${compactTable ? 'px-4 text-[13px]' : 'px-6 text-sm'} py-2.5 rounded-xl border font-bold uppercase tracking-widest transition-all
-                        ${preAction==='checkcall'
+                        ${preAction === (preCanCheck ? 'check' : 'call')
                           ? (preCanCheck ? 'border-sky-400 bg-sky-600/30 text-sky-100 shadow-[0_0_16px_rgba(40,140,220,0.35)]' : 'border-emerald-400 bg-emerald-600/30 text-emerald-100 shadow-[0_0_16px_rgba(40,200,120,0.35)]')
                           : (preCanCheck ? 'border-sky-700/40 bg-sky-900/15 text-sky-400/80 hover:bg-sky-900/30' : 'border-emerald-700/40 bg-emerald-900/15 text-emerald-400/80 hover:bg-emerald-900/30')}`}>
-                      <span className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] ${preAction==='checkcall'?(preCanCheck?'bg-sky-400 border-sky-300 text-white':'bg-emerald-400 border-emerald-300 text-white'):(preCanCheck?'border-sky-500/50':'border-emerald-500/50')}`}>{preAction==='checkcall'?'✓':''}</span>
+                      <span className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] ${preAction === (preCanCheck ? 'check' : 'call')?(preCanCheck?'bg-sky-400 border-sky-300 text-white':'bg-emerald-400 border-emerald-300 text-white'):(preCanCheck?'border-sky-500/50':'border-emerald-500/50')}`}>{preAction === (preCanCheck ? 'check' : 'call')?'✓':''}</span>
                       {preCanCheck ? 'Check' : `Call ${money(preCallAmt)}`}
                     </button>
                   </div>
@@ -4433,14 +4454,15 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         {coachOpen && hero && coachMin && (
           <motion.button key="coach-pill" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
             onClick={() => setCoachMinimized(false)}
-            className={`fixed z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full ${compactTable ? 'left-[54px]' : 'left-[80px]'} border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a]`} style={{ top: coachTop + 2 }}>
+            className={`absolute z-[70] flex items-center gap-1.5 px-3 min-h-[36px] rounded-full ${compactTable ? 'left-[54px]' : 'left-[80px]'} border border-[#a78bfa]/50 bg-[#1a1240]/90 text-[#d8ccff] text-[11px] font-bold uppercase tracking-widest shadow-lg shadow-black/50 hover:bg-[#241a5a]`} style={{ top: coachTop + 2 }}>
             🧠 {t('coach.expand')} <ChevronRight size={13}/>
           </motion.button>
         )}
         {coachOpen && hero && spot && !coachMin && (
+          // Anchored inside the table view (absolute, not fixed) so it never covers the sidebar.
           // Click-through row under the top bar: the coach sits on the left edge and the
           // range card on the right edge, clear of the board, the pot and the header.
-          <div key="coach-cards" className={`fixed inset-x-0 z-[70] pointer-events-none ${compactTable ? 'px-[54px]' : 'px-[80px]'}`} style={{ top: coachTop }}
+          <div key="coach-cards" className={`absolute inset-x-0 z-[70] pointer-events-none ${compactTable ? 'px-[54px]' : 'px-[80px]'}`} style={{ top: coachTop }}
             onMouseEnter={() => { if (coachTimerRef.current) clearTimeout(coachTimerRef.current); heroPanelHoverRef.current = true; setHeroPanelHover(true) }}
             onMouseLeave={() => { heroPanelHoverRef.current = false; setHeroPanelHover(false) }}>
               <RangeAssistant

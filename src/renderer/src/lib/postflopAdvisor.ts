@@ -1125,13 +1125,20 @@ export function getPostflopAdvice(input: {
   // Honest hand label: a "pair" that is ONLY the board's pair (your hole cards add
   // nothing) is really just your high card + the shared board pair — never call it
   // "Paire" as if it were yours. A two-pair leaning on a board pair is shown as top pair.
+  // For a real one-pair hand, name the pair class AND its rank (e.g. "2e paire (Roi)")
+  // instead of a vague bare "Paire".
   const heroHi = rankLabel(Math.max(RV[hole[0].rank], RV[hole[1].rank]))
+  const pairRankVal = cat === 1 && !boardOnlyPair
+    ? (hole[0].rank === hole[1].rank ? RV[hole[0].rank]
+      : RV[hole.find(c => board.some(b => b.rank === c.rank))?.rank ?? hole[0].rank])
+    : 0
   const madeHand = boardOnlyPair ? tt('hand.madeBoardOnly', { hi: heroHi })
     : boardLeanTwoPair ? tt('hand.madeBoardLean', { pair: pairLabel(effPair) })
+    : cat === 1 && effPair !== 'none' && pairRankVal > 0 ? `${pairLabel(effPair)} (${rankLabel(pairRankVal)})`
     : name
   // ── "In a pro's head" — weave the same facts into a flowing first-person monologue ──
   const story = buildPostflopStory({
-    action, sizingText, eq, potOdds, toCall, madeHand, draws, strongDraw,
+    action, sizingText, eq, potOdds, toCall, madeHand, madeCat: cat, draws, strongDraw,
     isStrongValue, isOnePair, outsN,
     inPosition, opponents: Math.max(1, opponents), spr, aggression, capped: cappedActive, donkLead: !!input.donkLead, proPlan,
     villainLoose: looseRead,
@@ -1188,7 +1195,7 @@ export function buildPreflopStory(f: {
 //    self-developing monologue that lands on the conclusion. Deterministic, offline. ──
 function buildPostflopStory(f: {
   action: AdviceAction; sizingText: string; eq: number; potOdds: number; toCall: number
-  madeHand: string; draws: string[]; strongDraw: boolean; isStrongValue: boolean; isOnePair: boolean
+  madeHand: string; madeCat: number; draws: string[]; strongDraw: boolean; isStrongValue: boolean; isOnePair: boolean
   outsN: number; inPosition: boolean; opponents: number; spr: number; aggression: number
   capped: boolean; donkLead: boolean; proPlan?: ProPlan; villainLoose?: boolean
 }): string[] {
@@ -1219,7 +1226,13 @@ function buildPostflopStory(f: {
       : (f.action === 'BET' || f.action === 'RAISE') && f.isStrongValue ? tt('story.lValue')
       : f.action === 'CALL' && f.isOnePair ? tt('story.lBluffCatch', { eq: Math.round(f.eq * 100), odds: pct(f.potOdds) })
       : f.action === 'CALL' ? tt('story.lCall', { eq: Math.round(f.eq * 100), odds: pct(f.potOdds) })
-      : f.action === 'CHECK' ? tt('story.lCheck')
+      : f.action === 'CHECK' ? tt(
+          f.isStrongValue ? 'story.lCheckTrap'
+          : f.strongDraw ? 'story.lCheckDraw'
+          : f.isOnePair && f.inPosition ? 'story.lCheckPotControl'
+          : f.madeCat === 0 && !f.strongDraw ? 'story.lCheckWeak'
+          : 'story.lCheck'
+        )
       : f.action === 'FOLD' ? tt(f.eq >= f.potOdds ? 'story.lFoldRealize' : 'story.lFold', { eq: Math.round(f.eq * 100), odds: pct(f.potOdds), why: realWhy })
       : tt('story.lBetThin'),
   )

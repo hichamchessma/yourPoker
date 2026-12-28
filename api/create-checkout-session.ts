@@ -49,7 +49,12 @@ export default async function handler(req: any, res: any) {
           headers: { ...auth, 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': key },
           body: new URLSearchParams(form).toString(),
         })
-        return s.ok ? ((await s.json()) as any) : null
+        if (!s.ok) {
+          const err = await s.json().catch(() => null) as any
+          console.error('[checkout] stripe refused', s.status, err?.error?.type, err?.error?.code, err?.error?.message)
+          return null
+        }
+        return (await s.json()) as any
       },
     },
   )

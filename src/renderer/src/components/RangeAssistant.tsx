@@ -11,6 +11,7 @@ import { useIsPro } from '../lib/entitlements'
 import { Lock, Zap, ChevronDown, ChevronUp, ChevronsLeft } from 'lucide-react'
 import RangeHeatmap from './RangeHeatmap'
 import EquityReasoningBlock, { MiniCard, groupOuts } from './EquityReasoning'
+import { GlossaryText } from './GlossaryText'
 import { money, bbLabel } from '../lib/money'
 import type { RangeView } from '../lib/rangeEstimator'
 
@@ -381,12 +382,15 @@ export default function RangeAssistant({
 
               {/* Reasons */}
               <div className="space-y-2 mb-4">
-                {advice.reasons.map((r, i) => (
-                  <div key={i} className="flex items-start gap-2">
-                    <span className="text-[#c9a227] mt-0.5 text-[12px]">▸</span>
-                    <p className="text-[13px] text-white/80 leading-relaxed">{r}</p>
-                  </div>
-                ))}
+                {(() => {
+                  const seen = new Set<string>()
+                  return advice.reasons.map((r, i) => (
+                    <div key={i} className="flex items-start gap-2">
+                      <span className="text-[#c9a227] mt-0.5 text-[12px]">▸</span>
+                      <p className="text-[13px] text-white/80 leading-relaxed"><GlossaryText text={r} seen={seen} /></p>
+                    </div>
+                  ))
+                })()}
               </div>
 
               {/* Guided Q&A */}
@@ -473,7 +477,7 @@ export default function RangeAssistant({
     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
       className="flex justify-between gap-3 items-start w-full">
       {/* LEFT — the coach, floating outside any panel */}
-      <motion.div className="w-[360px] max-w-[30vw] min-w-[280px]"
+      <motion.div className="w-[330px] max-w-[31%] min-w-[240px]"
         initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.35 }}>
         {/* framer owns the outer transform (x), so the phone shrink sits on this inner box */}
         <div className="pointer-events-auto flex flex-col items-start gap-2"
@@ -492,9 +496,9 @@ export default function RangeAssistant({
       </motion.div>
       {/* RIGHT — the range card, smaller, appears just after */}
       {advice && (isPreflop ? !!rangeMap : !!representedView) && (
-        <motion.div className="w-[270px] shrink-0"
+        <motion.div className="w-[250px] max-w-[25%] min-w-[210px] shrink-0"
           initial={{ opacity: 0, x: 14, scale: 0.96 }} animate={{ opacity: 1, x: 0, scale: 1 }} transition={{ duration: 0.35, delay: 0.3 }}>
-          <div className="pointer-events-auto rounded-2xl border border-[#c9a227]/30 p-3 shadow-2xl"
+          <div className="pointer-events-auto rounded-2xl border border-[#c9a227]/30 p-2.5 shadow-2xl"
             style={{ background: '#070d1a', ...(fitScale !== 1 ? { transform: `scale(${fitScale})`, transformOrigin: 'top right' } : {}) }}>
           <p className="text-[9px] text-white/40 uppercase tracking-widest mb-2 text-center">
             {isPreflop
@@ -506,7 +510,7 @@ export default function RangeAssistant({
             ? <RangeGrid rangeMap={rangeMap} heroKey={heroKey} legend={preLegend} isReshove={isReshove} fiveBet={fiveBet} compact />
             : representedView && (
               <RangeHeatmap view={representedView} move={representedMeta?.move ?? '—'} effect={representedMeta?.effect ?? ''}
-                name={t('coach.youRepresented')} heroKey={heroKey} width={246} />
+                name={t('coach.youRepresented')} heroKey={heroKey} width={226} />
             )}
           <button onClick={() => setDetailsOpen(true)}
             className="w-full mt-3 py-2 rounded-xl border border-[#c9a227]/40 bg-[#c9a227]/10 text-[#f0c060] text-[10px] font-black uppercase tracking-[0.18em] hover:bg-[#c9a227]/20 transition-all flex items-center justify-center gap-1.5">
@@ -645,13 +649,16 @@ function StoryHero({ action, color, hand, sizing, amount, story, sig, exploit, p
             </span>
             {(hand || sizing) && <span className="text-[11px] text-white/65 font-mono">{[hand, sizing].filter(Boolean).join(' · ')}</span>}
           </motion.div>
-          {/* …then the explanation */}
-          {story.map((beat, i) => (
-            <motion.p key={i} variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
-              className="text-[12px] text-white/85 leading-relaxed">
-              {beat}
-            </motion.p>
-          ))}
+          {/* …then the explanation (poker jargon gets subtle hover/tap glossary tooltips) */}
+          {(() => {
+            const seen = new Set<string>()
+            return story.map((beat, i) => (
+              <motion.p key={i} variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
+                className="text-[12px] text-white/85 leading-relaxed">
+                <GlossaryText text={beat} seen={seen} />
+              </motion.p>
+            ))
+          })()}
         </motion.div>
       </div>
     </div>
