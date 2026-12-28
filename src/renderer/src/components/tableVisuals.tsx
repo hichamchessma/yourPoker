@@ -81,9 +81,22 @@ const SUIT_MAP: Record<string, string> = { '♠': 's', '♥': 'h', '♦': 'd', '
 export function cardSrc(rank: string, suit: string): string {
   return `/assets/cards/card_${RANK_MAP[rank] ?? rank.toLowerCase()}${SUIT_MAP[suit] ?? 's'}.png`
 }
+let cardsPreloaded = false
+/** Preload all 52 card PNGs once in the background so flop/turn/river never flash or stall on decode. */
+export function preloadCardImages(): void {
+  if (cardsPreloaded || typeof Image === 'undefined') return
+  cardsPreloaded = true
+  for (const r of Object.keys(RANK_MAP)) {
+    for (const s of Object.keys(SUIT_MAP)) {
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = cardSrc(r, s)
+    }
+  }
+}
 export function PlayingCard({ rank, suit, w = 58, h = 82 }: { rank: string; suit: string; w?: number; h?: number }) {
   return (
-    <img src={cardSrc(rank, suit)} alt={`${rank}${suit}`} width={w} height={h} draggable={false}
+    <img src={cardSrc(rank, suit)} alt={`${rank}${suit}`} width={w} height={h} draggable={false} decoding="async"
       style={{
         display: 'block', borderRadius: Math.round(w * 0.10),
         boxShadow: '0 8px 22px rgba(0,0,0,0.72), 0 2px 6px rgba(0,0,0,0.4)',

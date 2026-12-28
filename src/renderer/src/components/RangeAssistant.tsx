@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
 import {
@@ -108,6 +108,21 @@ export default function RangeAssistant({
   const formatLabel = activePlayers <= 2 ? t('coach.headsUp') : t('coach.activePlayers', { n: activePlayers })
 
   const boardSig = board.map(c => c.rank + c.suit).join('')
+  // In-game (`embedded`), yield one paint frame whenever a new postflop board lands so
+  // the browser starts animating the flop/turn/river cards BEFORE running the Monte Carlo sim.
+  const [settledBoardSig, setSettledBoardSig] = useState(boardSig)
+  useEffect(() => {
+    if (!embedded || board.length < 3 || boardSig === settledBoardSig) {
+      if (boardSig !== settledBoardSig) setSettledBoardSig(boardSig)
+      return
+    }
+    let inner: ReturnType<typeof setTimeout> | null = null
+    const raf = requestAnimationFrame(() => {
+      inner = setTimeout(() => setSettledBoardSig(boardSig), 0)
+    })
+    return () => { cancelAnimationFrame(raf); if (inner !== null) clearTimeout(inner) }
+  }, [embedded, board.length, boardSig, settledBoardSig])
+  const waitBoardFrame = embedded && !isPreflop && board.length >= 3 && boardSig !== settledBoardSig
   // The exact amount of the recommended move, in the table currency and in BB.
   const amountOf = (sz: CoachSize): string => {
     const both = (n: number) => `${money(n)} (${bbLabel(n, spot.bb)})`
@@ -197,6 +212,7 @@ export default function RangeAssistant({
       }
     }
     if (board.length < 3) return null
+    if (waitBoardFrame) return null
     const a = coachPostflopAdvice(spot, [card1, card2])
     const pSize = coachPostflopSize(spot, a)
     return { amountText: amountOf(pSize), actionText: pSize.move === 'allin' ? 'ALL-IN' : a.action, color: ADVICE_COLOR[a.action], sizingText: a.sizingText, equity: a.equity, potOdds: a.potOdds, madeHand: a.madeHand, draws: a.draws, strongDraw: a.strongDraw, reasons: a.reasons, confidence: a.confidence, facePlan: a.facePlan, proPlan: a.proPlan, story: a.story, outs: a.outs,
@@ -206,7 +222,7 @@ export default function RangeAssistant({
     // i18n.language: the reasons/sizing/madeHand are built with t() INSIDE this memo,
     // so they must rebuild when the language changes (otherwise the coach panel stays
     // frozen in the previous language while the chrome around it switches).
-  }, [i18n.language, heroKey, spotSig, icmPressure])
+  }, [i18n.language, heroKey, spotSig, icmPressure, waitBoardFrame])
 
   // "How a pro reasons about the price" — POSTFLOP only. Pre-flop the decision is a
   // RANGE call (domination / realizability), not a pot-odds one: a hand can clear the
@@ -219,10 +235,15 @@ export default function RangeAssistant({
       })
     : null
 
-  const [answer, setAnswer] = useState<string | null>(null)
-  // Two-stage reveal: on open the coach "steps out" with the story + range only; the
-  // DETAILS button expands the full analysis (equity, reasons, plan…) WITHOUT the story.
+  // Keep the previous card briefly dimmed while yielding one paint frame for the board animation
+  // (avoids flashing "waiting for flop" on turn/river transitions).
+  const lastAdviceRef = useRef<UnifiedAdvice | null>(null)
+  if (advice) lastAdviceRef.current = advice
+  const displayAdvice = advice ?? (waitBoardFrame ? lastAdviceRef.current : null)
+  // Two-stage reveal: on open the coach "steps out" with the story + range only;
+  // the DETAILS button expands the full analysis (equity, reasons, plan…) WITHOUT the story.
   // Reset to the intro whenever the spot changes so every hand opens on the coach.
+  const [answer, setAnswer] = useState<string | null>(null)
   const [detailsLocal, setDetailsLocal] = useState(false)
   const detailsOpen = details ?? detailsLocal
   const setDetailsOpen = (v: boolean) => { if (onDetailsChange) onDetailsChange(v); else setDetailsLocal(v) }
@@ -488,9 +509,11 @@ export default function RangeAssistant({
             <ChevronsLeft size={13} /> {t('coach.collapse')}
           </button>
         )}
-        {advice?.story?.length
-          ? <StoryHero action={advice.actionText} color={advice.color} hand={heroKey} sizing={advice.sizingText}
-              amount={advice.amountText} story={advice.story} exploit={advice.exploit} pro={advice.pro} sig={isPreflop ? (heroKey ?? 'pf') : boardSig} />
+        {displayAdvice?.story?.length
+          ? <div className={waitBoardFrame ? 'opacity-65 transition-opacity' : 'transition-opacity'}>
+              <StoryHero action={displayAdvice.actionText} color={displayAdvice.color} hand={heroKey} sizing={displayAdvice.sizingText}
+                amount={displayAdvice.amountText} story={displayAdvice.story} exploit={displayAdvice.exploit} pro={displayAdvice.pro} sig={isPreflop ? (heroKey ?? 'pf') : settledBoardSig} />
+            </div>
           : <p className="text-white/50 text-sm py-10 text-center rounded-2xl border border-white/10" style={{ background: '#070d1a' }}>{t('coach.waitFlop')}</p>}
         </div>
       </motion.div>

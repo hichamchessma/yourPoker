@@ -7,7 +7,7 @@ import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, 
 import BrandLogo from '../components/BrandLogo'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
-import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, type RoomVariant } from '../components/tableVisuals'
+import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG, Room, preloadCardImages, type RoomVariant } from '../components/tableVisuals'
 import RangeAssistant from '../components/RangeAssistant'
 import RangeEvolution, { type RangeStep } from '../components/RangeEvolution'
 import { handKeyFromCards } from '../lib/preflopRanges'
@@ -2990,9 +2990,19 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   const oppGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cancelOppGrace = (): void => { if (oppGraceRef.current) { clearTimeout(oppGraceRef.current); oppGraceRef.current = null } }
   useEffect(() => cancelOppGrace, [])
-  // Hero's represented (perceived) range — shown postflop in the coach panel.
-  const heroRepView = (coachOpen && hero && gs.community.filter(Boolean).length >= 3 && rangeRef.current[hero.idx])
-    ? rangeView(rangeRef.current[hero.idx]) : null
+  // Preload all 52 card PNGs once on mount so flop/turn/river never stall on image fetch/decode.
+  useEffect(() => { preloadCardImages() }, [])
+
+  // Hero's represented (perceived) range — memoized so unrelated renders don't recompute it.
+  const boardCountNow = gs.community.filter(Boolean).length
+  const actionCountNow = currentHandActionsRef.current.length
+  const heroSeatIdx = hero?.idx ?? -1
+  const heroRepView = useMemo(
+    () => (coachOpen && heroSeatIdx >= 0 && boardCountNow >= 3 && rangeRef.current[heroSeatIdx])
+      ? rangeView(rangeRef.current[heroSeatIdx]) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [coachOpen, heroSeatIdx, gs.handNum, boardCountNow, actionCountNow, gs.currentBet],
+  )
   const heroRepMeta = hero ? (rangeMetaRef.current[hero.idx] ?? { move: '—', effect: t('xtra.startRange') }) : null
   const preCanCheck = !!hero && gs.currentBet <= hero.bet          // no bet to call → check
   const preCallAmt = hero ? Math.min(gs.currentBet - hero.bet, hero.stack) : 0
@@ -3056,18 +3066,25 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
 
   // Reset the raise amount to a sensible default each time it becomes the hero's turn.
   useEffect(() => {
-    if (isHeroTurn) {
-      const def = isOpenBet
-        ? Math.max(bbAmt, Math.round(gs.pot * 0.5 / bbAmt) * bbAmt)
-        : gs.currentBet + Math.round((gs.pot) * 0.5 / bbAmt) * bbAmt
-      let amt = Math.max(Math.min(minRaiseTo, heroMaxTo), Math.min(def, heroMaxTo))
-      // Assists on: prefill the coach's exact recommended size — ready to send, never sent.
-      if (!noHelp) {
+    if (!isHeroTurn) return
+    const def = isOpenBet
+      ? Math.max(bbAmt, Math.round(gs.pot * 0.5 / bbAmt) * bbAmt)
+      : gs.currentBet + Math.round((gs.pot) * 0.5 / bbAmt) * bbAmt
+    const baseAmt = Math.max(Math.min(minRaiseTo, heroMaxTo), Math.min(def, heroMaxTo))
+    setHeroBetAmt(baseAmt)
+    // Assists on: prefill the coach's exact recommended size on the next frame so the
+    // Monte Carlo postflop equity calculation never freezes the card-deal animation.
+    if (noHelp) return
+    let inner: ReturnType<typeof setTimeout> | null = null
+    const raf = requestAnimationFrame(() => {
+      inner = setTimeout(() => {
         const mv = computeCoachMove()
-        if (mv && (mv.action === 'RAISE' || mv.action === 'BET' || mv.action === 'ALL-IN')) amt = Math.min(heroMaxTo, mv.amount)
-      }
-      setHeroBetAmt(amt)
-    }
+        if (mv && (mv.action === 'RAISE' || mv.action === 'BET' || mv.action === 'ALL-IN')) {
+          setHeroBetAmt(Math.min(heroMaxTo, mv.amount))
+        }
+      }, 0)
+    })
+    return () => { cancelAnimationFrame(raf); if (inner !== null) clearTimeout(inner) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHeroTurn, gs.handNum, gs.currentBet])
 
@@ -3723,23 +3740,24 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               </div>
             </div>
 
-            {/* Community cards */}
+            {/* Community cards — fixed-size slots prevent flex jump when a card replaces "?".
+                Flop staggers at 0 / 130 / 260 ms to match playDeal(3, 0.13); turn & river land immediately. */}
             {gs.phase !== 'idle' && gs.phase !== 'dealing' && (
               <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)'}}>
                 <div className={`flex items-end ${compactTable || portraitTable ? 'gap-1' : 'gap-2'}`}>
                   {gs.community.map((card, i) => (
-                    <AnimatePresence key={i}>
+                    <div key={i} className="relative shrink-0" style={{ width: boardW, height: boardH }}>
                       {card ? (
-                        <motion.div key={`${card.rank}${card.suit}`}
-                          initial={{y:-40,opacity:0,scale:0.5,rotateY:90}}
-                          animate={{y:0,opacity:1,scale:1,rotateY:0}}
-                          transition={{type:'spring',stiffness:300,damping:25,delay:i*0.08}}>
+                        <motion.div key={`${gs.handNum}-${i}-${card.rank}${card.suit}`}
+                          initial={{ y: -28, opacity: 0, scale: 0.72, rotateY: 75 }}
+                          animate={{ y: 0, opacity: 1, scale: 1, rotateY: 0 }}
+                          transition={{ type: 'spring', stiffness: 320, damping: 26, delay: i < 3 ? i * 0.13 : 0 }}>
                           <PlayingCard rank={card.rank} suit={card.suit} w={boardW} h={boardH}/>
                         </motion.div>
                       ) : (
-                        <EmptySlot key={`empty-${i}`} w={boardW} h={boardH}/>
+                        <EmptySlot w={boardW} h={boardH}/>
                       )}
-                    </AnimatePresence>
+                    </div>
                   ))}
                 </div>
               </div>
