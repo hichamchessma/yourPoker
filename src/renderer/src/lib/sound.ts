@@ -11,7 +11,7 @@
 import { useSoundStore } from '../store/soundStore'
 
 export type SoundName =
-  | 'deal' | 'flip' | 'check' | 'call' | 'bet' | 'raise' | 'fold'
+  | 'deal' | 'flip' | 'shuffle' | 'burn' | 'check' | 'call' | 'bet' | 'raise' | 'fold'
   | 'allin' | 'chips' | 'win' | 'lose' | 'click' | 'turn'
   // all-in cinematic: fire ignition, a card slapped face-up, the turn "BOM", the river "BOOOM"
   | 'ignite' | 'slap' | 'bom' | 'booom'
@@ -151,6 +151,19 @@ const SYNTH: Record<SoundName, (c: AudioContext, t0: number) => void> = {
   flip: (c, t0) => {
     noise(c, t0, 0.05, 'bandpass', 2600, 0.28, 1.6, 1400)
     partial(c, t0, 540, 0.05, 0.1, 'triangle')
+  },
+  // quick casino riffle shuffle (~0.42s)
+  shuffle: (c, t0) => {
+    for (let i = 0; i < 12; i++) {
+      const t = t0 + i * 0.026 + Math.random() * 0.008
+      noise(c, t, 0.014, 'bandpass', 2400 + i * 110, 0.09, 1.4)
+    }
+    noise(c, t0 + 0.34, 0.06, 'lowpass', 900, 0.14, 0.9) // clean square-up tap
+  },
+  // soft muted felt slide when a card is burned beside the shoe
+  burn: (c, t0) => {
+    noise(c, t0, 0.09, 'bandpass', 1450, 0.11, 0.9, 620)
+    partial(c, t0 + 0.05, 190, 0.03, 0.06, 'sine')
   },
   // two soft knocks on the table
   check: (c, t0) => { thud(c, t0); thud(c, t0 + 0.11, 0.9) },
