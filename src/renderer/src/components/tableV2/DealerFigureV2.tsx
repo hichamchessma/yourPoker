@@ -147,6 +147,7 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
   const dur = Math.max(0.18, gestureSec)
 
   // Right-hand GPU keyframes per dealer action
+  // Flop mimics the classic pro dealer: pull pack to slot 0 → flip together → ribbon-spread left→right → return.
   const rightAnim =
     gesture === 'shuffle'
       ? { x: [0, -14, -8, 0], y: [0, 8, 4, 0], rotate: [0, -18, 8, 0] }
@@ -155,11 +156,25 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
       : gesture === 'dealHole'
       ? { x: [0, -24, 16, 0], y: [0, 26, 22, 0], rotate: [0, -14, 10, 0] }
       : gesture === 'dealFlop'
-      ? { x: [0, -48, 0, 48, 0], y: [0, 56, 62, 56, 0], rotate: [0, -16, 0, 14, 0] }
+      ? (topSeatCentered
+          ? {
+              x: [0, -160, -160, -30, 0],
+              y: [0, 68, 62, 68, 0],
+              rotate: [0, -18, -8, 12, 0],
+            }
+          : {
+              x: [0, -92, -92, 42, 0],
+              y: [0, 68, 60, 68, 0],
+              rotate: [0, -18, -6, 14, 0],
+            })
       : gesture === 'dealTurn'
-      ? { x: [0, 24, 34, 0], y: [0, 54, 62, 0], rotate: [0, 8, 14, 0] }
+      ? (topSeatCentered
+          ? { x: [0, -48, -36, 0], y: [0, 62, 68, 0], rotate: [0, -6, 8, 0] }
+          : { x: [0, 24, 34, 0], y: [0, 58, 66, 0], rotate: [0, 8, 14, 0] })
       : gesture === 'dealRiver'
-      ? { x: [0, 50, 62, 0], y: [0, 54, 62, 0], rotate: [0, 14, 18, 0] }
+      ? (topSeatCentered
+          ? { x: [0, -6, 6, 0], y: [0, 62, 68, 0], rotate: [0, 8, 14, 0] }
+          : { x: [0, 50, 62, 0], y: [0, 58, 66, 0], rotate: [0, 14, 18, 0] })
       : { x: 0, y: [0, 1.5, 0], rotate: 0 }
 
   const leftAnim =
@@ -203,6 +218,8 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
         transition={
           gesture === 'idle'
             ? { duration: 4.4, repeat: Infinity, ease: 'easeInOut' }
+            : gesture === 'dealFlop'
+            ? { duration: dur, times: [0, 0.28, 0.48, 0.84, 1], ease: [0.25, 0.85, 0.3, 1] }
             : { duration: dur, ease: [0.25, 0.85, 0.3, 1] }
         }
       >

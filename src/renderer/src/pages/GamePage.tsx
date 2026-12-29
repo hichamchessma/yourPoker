@@ -1842,18 +1842,25 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       community[4] = deck.pop() ?? null
     }
 
-    // 🔊 board cards landing on the felt (V2 plays burn + dealer hand gesture before the flip sequence)
+    // 🔊 board cards landing on the felt (V2 plays burn + pro flop pack→flip→spread gesture)
     const v2Timing = getDealTiming(dealerSpeedRef.current)
     const doBurnV2 = casinoV2 && burnEnabledRef.current && !fastFwdRef.current && v2Timing.burnMs > 0
     const boardGesture: DealerGesture = phase === 'flop' ? 'dealFlop' : phase === 'turn' ? 'dealTurn' : 'dealRiver'
-    const boardGestureSec = ((phase === 'flop' ? v2Timing.boardStaggerMs * 2 : 0) + v2Timing.boardSlideMs + v2Timing.boardFlipMs) / 1000
+    const flopTotalMs = Math.round(v2Timing.boardSlideMs * 2.2 + v2Timing.boardFlipMs * 0.92)
+    const boardGestureSec = (phase === 'flop' ? flopTotalMs + 160 : v2Timing.boardSlideMs + v2Timing.boardFlipMs) / 1000
     if (doBurnV2) {
       playSound('burn')
       triggerDealer('burn', v2Timing.burnMs / 1000)
-      const dealDelay = Math.max(80, Math.round(v2Timing.burnMs * 0.85))
+      const dealDelay = Math.max(80, Math.round(v2Timing.burnMs * 0.72))
       scheduleFlow(flowGenRef.current, dealDelay, () => {
         triggerDealer(boardGesture, boardGestureSec)
-        playDeal(phase === 'flop' ? 3 : 1, phase === 'flop' ? v2Timing.boardStaggerMs / 1000 : 0.13)
+        if (phase === 'flop') {
+          playSound('deal') // pull gathered pack
+          const spreadAt = Math.round(v2Timing.boardSlideMs * 1.05 + v2Timing.boardFlipMs * 0.92)
+          scheduleFlow(flowGenRef.current, spreadAt, () => playDeal(2, 0.09)) // crisp ribbon-spread slide
+        } else {
+          playDeal(1, 0.13)
+        }
       })
     } else {
       if (casinoV2 && !fastFwdRef.current && v2Timing.boardSlideMs > 0) triggerDealer(boardGesture, boardGestureSec)
@@ -1867,9 +1874,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       seats: state.seats.map(s => ({ ...s, actedLevel: -1 })) }
     setGs(newState)
     gsRef.current = newState
-    // Let the board land (plus V2 burn/flip choreography), then open betting on this street.
+    // Let the board land (plus V2 burn/pack/flip/spread choreography), then open betting on this street.
     const landWait = fastFwdRef.current ? 70
-      : casinoV2 ? Math.max(750, (doBurnV2 ? v2Timing.burnMs : 0) + (phase === 'flop' ? v2Timing.boardStaggerMs * 2 : 0) + v2Timing.boardSlideMs + v2Timing.boardFlipMs + 80)
+      : casinoV2 ? Math.max(750, (doBurnV2 ? Math.round(v2Timing.burnMs * 0.72) : 0) + (phase === 'flop' ? flopTotalMs + 220 : v2Timing.boardSlideMs + v2Timing.boardFlipMs + 80))
       : 750
     scheduleFlow(flowGenRef.current, landWait, () => {
       const first = firstActivePostflop(newState.seats, newState.dealerIdx)
@@ -3948,11 +3955,12 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                             handNum={gs.handNum}
                             w={boardW}
                             h={boardH}
+                            slotGap={compactTable || portraitTable ? 4 : 8}
                             tableWidth={tableBox.w}
                             tableHeight={tableBox.h}
                             portrait={portraitTable}
                             topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
-                            delaySec={(burnEnabled && v2TimingNow.burnMs > 0 ? v2TimingNow.burnMs * 0.45 / 1000 : 0) + (i < 3 ? i * (v2TimingNow.boardStaggerMs / 1000) : 0)}
+                            delaySec={burnEnabled && v2TimingNow.burnMs > 0 ? (v2TimingNow.burnMs * 0.72) / 1000 : 0}
                             slideSec={fastFwdRef.current ? 0 : v2TimingNow.boardSlideMs / 1000}
                             flipSec={fastFwdRef.current ? 0 : v2TimingNow.boardFlipMs / 1000}
                             onFlip={() => { if (!fastFwdRef.current) playSound('flip') }}
