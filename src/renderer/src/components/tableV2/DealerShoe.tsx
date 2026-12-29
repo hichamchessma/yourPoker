@@ -16,11 +16,13 @@ interface DealerShoeProps {
   /** Card size scaled to table compactness. */
   compact: boolean
   portrait: boolean
+  /** True on even-seat tables (e.g. 6-max) where a player sits dead-center at top. */
+  topSeatCentered?: boolean
 }
 
-export function DealerShoe({ shuffleNonce, shuffleSec, burnCount, compact, portrait }: DealerShoeProps) {
-  const shoePos = getShoePosPct(portrait)
-  const burnPos = getBurnPosPct(portrait)
+export function DealerShoe({ shuffleNonce, shuffleSec, burnCount, compact, portrait, topSeatCentered = false }: DealerShoeProps) {
+  const shoePos = getShoePosPct(portrait, topSeatCentered)
+  const burnPos = getBurnPosPct(portrait, topSeatCentered)
   const cw = compact ? 18 : portrait ? 22 : 28
   const ch = Math.round(cw * 1.4)
   const deckLayers = 4

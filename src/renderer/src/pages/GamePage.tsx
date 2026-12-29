@@ -37,13 +37,13 @@ import { saveSession, deleteSession, type SessionKind } from '../lib/historyStor
 import type { Suit, Phase, Card, HistoryAction, HandHistoryRecord, SessionEval } from '../lib/handTypes'
 import { computeStepState, reconstructRanges, evaluateSessionAsync } from '../lib/handCritique'
 import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, coachPreflopSize, coachPostflopSize } from '../lib/spotContext'
-import { POT_POS, betOffset, stackOffsetForSeat } from '../lib/tableGeometry'
+import { POT_POS, betOffset } from '../lib/tableGeometry'
 import { isCasinoTableV2, getDealerSpeed, setDealerSpeed, isBurnCardEnabled, setBurnCardEnabled, type DealerSpeed } from '../lib/tableV2Flag'
 import { getTableDenominations } from '../lib/chipsV2'
 import { getDealTiming, burnCountForBoard } from '../lib/dealerQueue'
 import { TableSVGV2, RoomV2 } from '../components/tableV2/CasinoTableV2'
 import { DealerShoe } from '../components/tableV2/DealerShoe'
-import { DealerFigureV2, type DealerGesture } from '../components/tableV2/DealerFigureV2'
+import { DealerFigureV2, DealerBustV2, type DealerGesture } from '../components/tableV2/DealerFigureV2'
 import { BoardCardV2 } from '../components/tableV2/BoardCardV2'
 import { ChipStackV2 } from '../components/tableV2/ChipStackV2'
 import { PotClusterV2, type VisualPot } from '../components/tableV2/PotClusterV2'
@@ -302,7 +302,7 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter, hud }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter, hud, stackChips, stackSide }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
@@ -318,6 +318,9 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
   onEnter?:()=>void
   /** Live Range HUD bubble, anchored on this panel (towards the table centre). */
   hud?:React.ReactNode
+  /** Casino Table V2 visual chip stack anchored strictly outside this panel's edge. */
+  stackChips?:React.ReactNode
+  stackSide?:'left'|'right'
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -481,6 +484,20 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
             className="absolute inset-0 rounded-2xl pointer-events-none" style={{background:'rgba(0,0,0,0.28)'}}/>
         )}
       </div>
+      {/* Casino Table V2: player's chip pile anchored strictly outside the panel border — zero overlap guaranteed. */}
+      {stackChips && (
+        <div
+          className="absolute pointer-events-none select-none"
+          style={{
+            bottom: 6,
+            ...(stackSide === 'left' ? { right: 'calc(100% + 10px)' } : { left: 'calc(100% + 10px)' }),
+            zIndex: 4,
+            opacity: seat.isFolded ? 0.42 : 0.96,
+          }}
+        >
+          {stackChips}
+        </div>
+      )}
     </div>
   )
 }
@@ -3866,7 +3883,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 88 : 8 }}
+            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 96 : 8 }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3875,7 +3892,11 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             heroPanelHoverRef.current = false; setHeroPanelHover(false)
             oppPanelHoverRef.current = false; setOppPanelHover(false)
           }}>
-          <div ref={innerTableRef} className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700}}>
+          {/* Dealer bust anchored directly to `tableRef` so head + bow tie are ALWAYS clearly visible above the rail */}
+          {casinoV2 && gs.phase !== 'idle' && (
+            <DealerBustV2 visible={!compactTable && !portraitTable} />
+          )}
+          <div ref={innerTableRef} className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700,zIndex:2}}>
 
             {/* Table SVG (zIndex: 2 so the dealer bust rests cleanly behind the upper rail) */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none"
@@ -3888,7 +3909,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               </div>
             </div>
 
-            {/* Luxury 3-layer Dealer (bust behind rail, white-gloved hands in front) + Shoe & Burn pile */}
+            {/* Dealer gloved hands + Shoe & Burn pile (shifted beside top-center seat on even tables like 6-max) */}
             {casinoV2 && gs.phase !== 'idle' && (
               <>
                 <DealerFigureV2
@@ -3897,6 +3918,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                   gestureSec={dealerGesture.sec}
                   compact={compactTable}
                   portrait={portraitTable}
+                  topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
                 />
                 <DealerShoe
                   shuffleNonce={shuffleNonce}
@@ -3904,6 +3926,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                   burnCount={burnCountForBoard(boardCountNow, burnEnabled)}
                   compact={compactTable}
                   portrait={portraitTable}
+                  topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
                 />
               </>
             )}
@@ -3928,6 +3951,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                             tableWidth={tableBox.w}
                             tableHeight={tableBox.h}
                             portrait={portraitTable}
+                            topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
                             delaySec={(burnEnabled && v2TimingNow.burnMs > 0 ? v2TimingNow.burnMs * 0.45 / 1000 : 0) + (i < 3 ? i * (v2TimingNow.boardStaggerMs / 1000) : 0)}
                             slideSec={fastFwdRef.current ? 0 : v2TimingNow.boardSlideMs / 1000}
                             flipSec={fastFwdRef.current ? 0 : v2TimingNow.boardFlipMs / 1000}
@@ -3996,6 +4020,10 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                   profile={seatReads?.[seat.idx]}
                   hud={hudBubble(seat.idx, pos, compactTable ? 0.66 : portraitTable ? (seat.isHero ? 0.94 : 0.6) : 1)}
                   onEnter={rangeHud && !noHelp ? () => { if (hudPop[seat.idx] && !hudPop[seat.idx].out) return; const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
+                  stackSide={parseFloat(pos.left) > 55 || seat.isHero ? 'left' : 'right'}
+                  stackChips={casinoV2 && !compactTable && !portraitTable && gs.phase !== 'idle' && !seat.isEliminated && seat.stack > 0
+                    ? <ChipStackV2 amount={seat.stack} denominations={tableDenoms} sz={18} maxCols={3} maxPerCol={8} colGap={1} />
+                    : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
                     : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
@@ -4125,29 +4153,6 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     {money(seat.bet)}
                   </span>
                 </motion.div>
-                </div>
-              )
-            })}
-
-            {/* Visual player stack chip piles (Casino Table V2, desktop/non-compact) */}
-            {casinoV2 && !compactTable && !portraitTable && gs.phase !== 'idle' && gs.seats.map(seat => {
-              if (seat.isEliminated || seat.stack <= 0) return null
-              const pos = getSeatPosPct(seat.idx, gs.seats.length)
-              const px = parseFloat(pos.left), py = parseFloat(pos.top)
-              const sOff = stackOffsetForSeat(px, py)
-              return (
-                <div
-                  key={`stk-${seat.idx}`}
-                  className="absolute pointer-events-none select-none"
-                  style={{
-                    left: `${px + sOff.x}%`,
-                    top: `${py + sOff.y}%`,
-                    transform: 'translate(-50%, -50%)',
-                    zIndex: 14,
-                    opacity: seat.isFolded ? 0.4 : 0.94,
-                  }}
-                >
-                  <ChipStackV2 amount={seat.stack} denominations={tableDenoms} sz={18} maxCols={3} maxPerCol={8} colGap={1} />
                 </div>
               )
             })}

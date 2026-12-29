@@ -8,13 +8,15 @@ import { speedMultiplier, type DealerSpeed } from './tableV2Flag'
 export type DealerPhase = 'idle' | 'shuffling' | 'dealingHole' | 'burning' | 'dealingBoard'
 
 /** Percentage coordinates of the dealer shoe and its adjacent burn pile inside the table box. */
-export function getShoePosPct(portrait: boolean): { x: number; y: number } {
-  return portrait ? { x: 50, y: 17 } : { x: 50, y: 11 }
+export function getShoePosPct(portrait: boolean, topSeatCentered = false): { x: number; y: number } {
+  if (portrait) return { x: 50, y: 17 }
+  return topSeatCentered ? { x: 64.5, y: 12.5 } : { x: 50, y: 11 }
 }
 
 /** Burn-card pile sits visibly to the left of the shoe so players watch each card get burned. */
-export function getBurnPosPct(portrait: boolean): { x: number; y: number } {
-  return portrait ? { x: 35, y: 18 } : { x: 41.5, y: 13 }
+export function getBurnPosPct(portrait: boolean, topSeatCentered = false): { x: number; y: number } {
+  if (portrait) return { x: 35, y: 18 }
+  return topSeatCentered ? { x: 58.2, y: 13.5 } : { x: 41.5, y: 13 }
 }
 
 export interface DealTiming {

@@ -18,6 +18,8 @@ interface BoardCardV2Props {
   tableWidth: number
   tableHeight: number
   portrait: boolean
+  /** True on even-seat tables (e.g. 6-max) where a player sits dead-center at top. */
+  topSeatCentered?: boolean
   /** Start delay in seconds (flop stagger / burn wait). */
   delaySec: number
   slideSec: number
@@ -35,6 +37,7 @@ export function BoardCardV2({
   tableWidth,
   tableHeight,
   portrait,
+  topSeatCentered = false,
   delaySec,
   slideSec,
   flipSec,
@@ -52,7 +55,7 @@ export function BoardCardV2({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handNum, slotIndex, rank, suit])
 
-  const shoe = getShoePosPct(portrait)
+  const shoe = getShoePosPct(portrait, topSeatCentered)
   const slot = getBoardSlotPct(slotIndex, portrait)
   const startX = tableWidth > 0 ? ((shoe.x - slot.x) / 100) * tableWidth : 0
   const startY = tableHeight > 0 ? ((shoe.y - slot.y) / 100) * tableHeight : -80

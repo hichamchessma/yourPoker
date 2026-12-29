@@ -27,6 +27,8 @@ interface DealerFigureV2Props {
   gestureSec: number
   compact: boolean
   portrait: boolean
+  /** True on even-seat tables (e.g. 6-max) where a player sits dead-center at top. */
+  topSeatCentered?: boolean
 }
 
 /** Crisp 3D-shaded white dealer glove (matching the tuxedo cuff & gold cufflink). */
@@ -83,15 +85,53 @@ function GlovedHand({ side, sz }: { side: 'left' | 'right'; sz: number }) {
   )
 }
 
+/** Layer 1 only: full bust rendered in `tableRef` so it ALWAYS sits clearly above the upper rail. */
+export const DealerBustV2 = memo(function DealerBustV2({ visible }: { visible: boolean }) {
+  if (!visible) return null
+  return (
+    <div
+      className="absolute pointer-events-none select-none"
+      style={{
+        left: '50%',
+        top: 0,
+        transform: 'translate(-50%, 0)',
+        zIndex: 1, // lower chest tucks naturally behind TableSVGV2 upper rail
+      }}
+    >
+      <div
+        className="absolute inset-x-0 bottom-2 h-24 rounded-full blur-2xl"
+        style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.32), transparent 72%)' }}
+      />
+      <motion.img
+        src="/assets/dealer-bust.png"
+        alt=""
+        draggable={false}
+        decoding="async"
+        initial={{ opacity: 0.98, scaleY: 1, y: 0 }}
+        animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
+        transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
+        style={{
+          width: 92,
+          height: 'auto',
+          display: 'block',
+          transformOrigin: 'bottom center',
+          filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 14px rgba(212,175,55,0.22))',
+          willChange: 'transform',
+        }}
+      />
+    </div>
+  )
+})
+
 export const DealerFigureV2 = memo(function DealerFigureV2({
   gesture,
   gestureNonce,
   gestureSec,
   compact,
   portrait,
+  topSeatCentered = false,
 }: DealerFigureV2Props) {
-  const shoe = getShoePosPct(portrait)
-  const hideBust = compact || portrait
+  const shoe = getShoePosPct(portrait, topSeatCentered)
   const handSz = compact ? 22 : portrait ? 26 : 36
   const dur = Math.max(0.18, gestureSec)
 
@@ -118,42 +158,6 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
 
   return (
     <>
-      {/* ── Layer 1: Dealer Bust / Shoulders (tucked BEHIND upper table rail, desktop only) ── */}
-      {!hideBust && (
-        <div
-          className="absolute pointer-events-none select-none"
-          style={{
-            left: '50%',
-            top: -86,
-            transform: 'translate(-50%, 0)',
-            zIndex: 1, // lower chest sits cleanly behind TableSVGV2 rail (zIndex: 2)
-          }}
-        >
-          {/* Soft champagne spotlight aura behind shoulders for seamless blend */}
-          <div
-            className="absolute inset-x-0 bottom-4 h-24 rounded-full blur-2xl"
-            style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.28), transparent 72%)' }}
-          />
-          <motion.img
-            src="/assets/dealer-bust.png"
-            alt=""
-            draggable={false}
-            decoding="async"
-            initial={{ opacity: 0.98, scaleY: 1, y: 0 }}
-            animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
-            transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
-            style={{
-              width: 96,
-              height: 'auto',
-              display: 'block',
-              transformOrigin: 'bottom center',
-              filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 14px rgba(212,175,55,0.22))',
-              willChange: 'transform',
-            }}
-          />
-        </div>
-      )}
-
       {/* ── Layer 2: Left white-gloved hand (stabilizes near shoe) ── */}
       <motion.div
         key={`dl-${gesture === 'shuffle' ? gestureNonce : 'idle'}`}
