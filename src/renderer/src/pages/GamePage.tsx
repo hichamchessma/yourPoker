@@ -38,6 +38,16 @@ import type { Suit, Phase, Card, HistoryAction, HandHistoryRecord, SessionEval }
 import { computeStepState, reconstructRanges, evaluateSessionAsync } from '../lib/handCritique'
 import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, coachPreflopSize, coachPostflopSize } from '../lib/spotContext'
 import { POT_POS, betOffset } from '../lib/tableGeometry'
+import { isCasinoTableV2, getDealerSpeed, setDealerSpeed, isBurnCardEnabled, setBurnCardEnabled, type DealerSpeed } from '../lib/tableV2Flag'
+import { getTableDenominations } from '../lib/chipsV2'
+import { getDealTiming, burnCountForBoard } from '../lib/dealerQueue'
+import { TableSVGV2, RoomV2 } from '../components/tableV2/CasinoTableV2'
+import { DealerShoe } from '../components/tableV2/DealerShoe'
+import { DealerFigureV2, DealerBustV2, type DealerGesture } from '../components/tableV2/DealerFigureV2'
+import { BoardCardV2 } from '../components/tableV2/BoardCardV2'
+import { ChipStackV2 } from '../components/tableV2/ChipStackV2'
+import { PotClusterV2, type VisualPot } from '../components/tableV2/PotClusterV2'
+import { ChipFlightLayerV2 } from '../components/tableV2/ChipFlightLayerV2'
 import HandHistoryModal from '../components/HandHistoryModal'
 import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
 import { useFxStore } from '../store/fxStore'
@@ -118,7 +128,7 @@ interface ScenarioCfg {
 }
 interface ChipFlight {
   id: number; fromX: number; fromY: number; toX: number; toY: number
-  amount: number; kind: 'collect' | 'payout'
+  amount: number; kind: 'action' | 'collect' | 'payout'
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -292,7 +302,7 @@ function actionLabel(label: string): string {
   return m ? `${m[1]} ${money(Number(m[2]))}` : label
 }
 
-function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter, hud }: {
+function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, turnSeconds=25, turnNonce, turnPaused, hideTimer, onHover, onHoverCards, onTapCards, avatarSize=42, compact=false, bbUnit=0, hideLevel=false, tagColor, tagTitle, onTag, fire, profile, onEnter, hud, stackChips, stackSide }: {
   seat:Seat; style:React.CSSProperties; isWinner:boolean; isShowdown:boolean; onRebuy?:()=>void; onAddChips?:()=>void; turnSeconds?:number; turnNonce?:string; turnPaused?:boolean; hideTimer?:boolean; onHover?:(entering:boolean, e?:React.MouseEvent)=>void; onHoverCards?:(entering:boolean, e?:React.MouseEvent)=>void; onTapCards?:(e:React.MouseEvent)=>void; avatarSize?:number; compact?:boolean
   /** Big blind to also read stacks in BB ("$147 · 49 BB"); 0 hides it. */
   bbUnit?:number
@@ -308,6 +318,9 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
   onEnter?:()=>void
   /** Live Range HUD bubble, anchored on this panel (towards the table centre). */
   hud?:React.ReactNode
+  /** Casino Table V2 visual chip stack anchored strictly outside this panel's edge. */
+  stackChips?:React.ReactNode
+  stackSide?:'left'|'right'
 }) {
   const { t } = useTranslation()
   const shownLevel = hideLevel ? 2 : seat.level
@@ -471,6 +484,20 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
             className="absolute inset-0 rounded-2xl pointer-events-none" style={{background:'rgba(0,0,0,0.28)'}}/>
         )}
       </div>
+      {/* Casino Table V2: player's chip pile anchored strictly outside the panel border — zero overlap guaranteed. */}
+      {stackChips && (
+        <div
+          className="absolute pointer-events-none select-none"
+          style={{
+            bottom: 6,
+            ...(stackSide === 'left' ? { right: 'calc(100% + 10px)' } : { left: 'calc(100% + 10px)' }),
+            zIndex: 4,
+            opacity: seat.isFolded ? 0.42 : 0.96,
+          }}
+        >
+          {stackChips}
+        </div>
+      )}
     </div>
   )
 }
@@ -582,6 +609,41 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     paused: false, autoRunning: false,
   }))
   const [chipFlights, setChipFlights] = useState<ChipFlight[]>([])
+  // ── Casino Table V2 (feature-flagged: ENABLE_CASINO_TABLE_V2 / ?table=v1|v2) ──
+  const casinoV2 = useMemo(() => isCasinoTableV2(), [])
+  const [dealerSpeed, setDealerSpeedState] = useState<DealerSpeed>(() => getDealerSpeed())
+  const dealerSpeedRef = useRef<DealerSpeed>(dealerSpeed)
+  const cycleDealerSpeed = () => {
+    const next: DealerSpeed = dealerSpeedRef.current === 'normal' ? 'fast' : dealerSpeedRef.current === 'fast' ? 'instant' : 'normal'
+    dealerSpeedRef.current = next; setDealerSpeedState(next); setDealerSpeed(next)
+  }
+  const [burnEnabled, setBurnEnabledState] = useState<boolean>(() => isBurnCardEnabled())
+  const burnEnabledRef = useRef(burnEnabled)
+  const toggleBurn = () => {
+    const next = !burnEnabledRef.current
+    burnEnabledRef.current = next; setBurnEnabledState(next); setBurnCardEnabled(next)
+  }
+  const [shuffleNonce, setShuffleNonce] = useState(0)
+  const [dealerGesture, setDealerGesture] = useState<{ kind: DealerGesture; nonce: number; sec: number }>({ kind: 'idle', nonce: 0, sec: 0.45 })
+  const triggerDealer = (kind: DealerGesture, sec: number) => {
+    if (!casinoV2) return
+    setDealerGesture(prev => ({ kind, nonce: prev.nonce + 1, sec }))
+  }
+  const innerTableRef = useRef<HTMLDivElement>(null)
+  const [tableBox, setTableBox] = useState({ w: 0, h: 0 })
+  useEffect(() => {
+    if (!casinoV2) return
+    const el = innerTableRef.current
+    if (!el) return
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      setTableBox(prev => (prev.w === r.width && prev.h === r.height ? prev : { w: r.width, h: r.height }))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [casinoV2])
   const [heroBetAmt, setHeroBetAmt] = useState(bbAmt * 2)
   // Custom raise amount visible by default on desktop (⌨ toggles it); folded on a short
   // phone screen, where the sizing chips take its place in the bar.
@@ -996,6 +1058,18 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     )
   }
 
+  // Fire a short GPU chip flight from a player's seat toward their bet zone on action.
+  function fireActionChips(seatIdx: number, amount: number, total: number) {
+    if (!casinoV2 || amount <= 0 || fastFwdRef.current) return
+    const pos = getSeatPosPct(seatIdx, total)
+    const fromX = parseFloat(pos.left), fromY = parseFloat(pos.top)
+    const off = chipOffset(fromX, fromY)
+    const id = chipIdRef.current++
+    const flight: ChipFlight = { id, fromX, fromY, toX: fromX + off.x, toY: fromY + off.y, amount, kind: 'action' }
+    setChipFlights(f => [...f, flight])
+    setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), 350)
+  }
+
   // Collect a player's committed bet stack and slide it into the central pot.
   // The stack starts beside the seat (same spot the live bet stack is drawn)
   // and travels to the pot, where it merges into the displayed pot chips.
@@ -1012,7 +1086,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         toX: potPos.x, toY: potPos.y, amount, kind: 'collect',
       }
       setChipFlights(f => [...f, flight])
-      setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), 750)
+      setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), casinoV2 ? 530 : 750)
     }, startDelay)
   }
 
@@ -1545,6 +1619,11 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // Range Vision: narrow this player's estimated range (uses pre-action context).
     trackRange(seatIdx, action, currentGs, actualAmount)
 
+    // Casino V2: animate chips flying from the player's stack to their bet zone.
+    if (casinoV2 && r.committed > 0 && (action === 'BET' || action === 'CALL' || action === 'RAISE' || seat.isAllIn)) {
+      fireActionChips(seatIdx, r.committed, seats.length)
+    }
+
     // Record the action
     const phase = currentGs.phase
     recordAction({
@@ -1763,8 +1842,23 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       community[4] = deck.pop() ?? null
     }
 
-    // 🔊 board cards landing on the felt
-    playDeal(phase === 'flop' ? 3 : 1, 0.13)
+    // 🔊 board cards landing on the felt (V2 plays burn + dealer hand gesture before the flip sequence)
+    const v2Timing = getDealTiming(dealerSpeedRef.current)
+    const doBurnV2 = casinoV2 && burnEnabledRef.current && !fastFwdRef.current && v2Timing.burnMs > 0
+    const boardGesture: DealerGesture = phase === 'flop' ? 'dealFlop' : phase === 'turn' ? 'dealTurn' : 'dealRiver'
+    const boardGestureSec = ((phase === 'flop' ? v2Timing.boardStaggerMs * 2 : 0) + v2Timing.boardSlideMs + v2Timing.boardFlipMs) / 1000
+    if (doBurnV2) {
+      playSound('burn')
+      triggerDealer('burn', v2Timing.burnMs / 1000)
+      const dealDelay = Math.max(80, Math.round(v2Timing.burnMs * 0.85))
+      scheduleFlow(flowGenRef.current, dealDelay, () => {
+        triggerDealer(boardGesture, boardGestureSec)
+        playDeal(phase === 'flop' ? 3 : 1, phase === 'flop' ? v2Timing.boardStaggerMs / 1000 : 0.13)
+      })
+    } else {
+      if (casinoV2 && !fastFwdRef.current && v2Timing.boardSlideMs > 0) triggerDealer(boardGesture, boardGestureSec)
+      playDeal(phase === 'flop' ? 3 : 1, 0.13)
+    }
 
     // Record phase event
     recordAction({ phase, seatIdx: -1, name: '', isHero: false, actionType: PHASE_LABEL[phase], amount: 0 }, state.pot)
@@ -1773,8 +1867,11 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       seats: state.seats.map(s => ({ ...s, actedLevel: -1 })) }
     setGs(newState)
     gsRef.current = newState
-    // Let the board land, then open a fresh betting round on this street.
-    scheduleFlow(flowGenRef.current, fastFwdRef.current ? 70 : 750, () => {
+    // Let the board land (plus V2 burn/flip choreography), then open betting on this street.
+    const landWait = fastFwdRef.current ? 70
+      : casinoV2 ? Math.max(750, (doBurnV2 ? v2Timing.burnMs : 0) + (phase === 'flop' ? v2Timing.boardStaggerMs * 2 : 0) + v2Timing.boardSlideMs + v2Timing.boardFlipMs + 80)
+      : 750
+    scheduleFlow(flowGenRef.current, landWait, () => {
       const first = firstActivePostflop(newState.seats, newState.dealerIdx)
       startStreet(newState, first)
     })
@@ -2600,26 +2697,56 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       return
     }
 
-    // Normal mode: pitch the cards one by one for the dealing animation.
-    const STEP = 80
-    playDeal(assigns.length, STEP / 1000) // 🔊 staggered card pitches, in sync with the visual
-    assigns.forEach((a, i) => {
-      const t = life.later(() => {
-        const cur = gsRef.current
-        const seats = cur.seats.map(s => {
-          if (s.idx !== a.seatIdx) return s
+    // Normal mode: V2 adds a crisp riffle shuffle before pitching hole cards from the shoe.
+    const v2Timing = getDealTiming(dealerSpeedRef.current)
+    const doShuffle = casinoV2 && v2Timing.shuffleMs > 0
+    const STEP = casinoV2 ? Math.max(0, v2Timing.holeStepMs) : 80
+    const startDeal = () => {
+      if (STEP > 0) {
+        playDeal(assigns.length, STEP / 1000)
+        triggerDealer('dealHole', Math.max(0.45, (assigns.length * STEP) / 1000))
+      } else playSound('deal')
+      if (STEP === 0) {
+        const dealt = dealingSeats.map(s => {
+          const mine = assigns.filter(a => a.seatIdx === s.idx)
+          if (!mine.length) return s
           const hc = [...s.holeCards] as [Card|null, Card|null]
-          hc[a.cardIdx] = a.card
+          mine.forEach(a => { hc[a.cardIdx] = a.card })
           return { ...s, holeCards: hc }
         })
-        const ns = { ...cur, seats }
-        setGs(ns); gsRef.current = ns
-      }, i * STEP)
-      dealTimeoutsRef.current.push(t)
-    })
+        const ds: GState = { ...dealingState, seats: dealt }
+        setGs(ds); gsRef.current = ds
+        const finishT = life.later(openPreflop, 80)
+        dealTimeoutsRef.current.push(finishT)
+        return
+      }
+      assigns.forEach((a, i) => {
+        const t = life.later(() => {
+          const cur = gsRef.current
+          const seats = cur.seats.map(s => {
+            if (s.idx !== a.seatIdx) return s
+            const hc = [...s.holeCards] as [Card|null, Card|null]
+            hc[a.cardIdx] = a.card
+            return { ...s, holeCards: hc }
+          })
+          const ns = { ...cur, seats }
+          setGs(ns); gsRef.current = ns
+        }, i * STEP)
+        dealTimeoutsRef.current.push(t)
+      })
+      const finishT = life.later(openPreflop, assigns.length * STEP + 220)
+      dealTimeoutsRef.current.push(finishT)
+    }
 
-    const finishT = life.later(openPreflop, assigns.length * STEP + 220)
-    dealTimeoutsRef.current.push(finishT)
+    if (doShuffle) {
+      setShuffleNonce(n => n + 1)
+      triggerDealer('shuffle', v2Timing.shuffleMs / 1000)
+      playSound('shuffle')
+      const shT = life.later(startDeal, v2Timing.shuffleMs)
+      dealTimeoutsRef.current.push(shT)
+    } else {
+      startDeal()
+    }
   }
 
   function stopGame() {
@@ -3063,6 +3190,28 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   // Pot shown in the center = everything committed minus the live bets that are
   // still sitting in front of players (those are drawn as separate stacks).
   const collectedPot = gs.pot - gs.seats.reduce((a, s) => a + s.bet, 0)
+  // Dynamic chip denominations & live side-pot piles for Casino Table V2.
+  const maxRefStack = gs.seats.reduce((m, s) => Math.max(m, s.stack + s.bet), gs.pot)
+  const tableDenoms = useMemo(() => getTableDenominations(bbAmt, maxRefStack), [bbAmt, maxRefStack])
+  const v2TimingNow = useMemo(() => getDealTiming(dealerSpeed), [dealerSpeed])
+  // Only display distinct side pots when a live (non-folded) player is actually ALL-IN
+  // AND there are multiple pots — never split ordinary SB/BB or open-street bets into fake side pots.
+  const visualPots: VisualPot[] = useMemo(() => {
+    if (!casinoV2 || gs.pot <= 0) return []
+    const hasLiveAllIn = gs.seats.some(s => !s.isFolded && !s.isEliminated && s.isAllIn)
+    if (!hasLiveAllIn) {
+      return collectedPot > 0 ? [{ label: 'Pot', amount: collectedPot }] : []
+    }
+    // Check if the betting round is effectively capped by all-in stacks (not just live mid-street raises)
+    const activeNonAllIn = gs.seats.filter(s => !s.isFolded && !s.isEliminated && !s.isAllIn)
+    const allInResolved = activeNonAllIn.every(s => s.bet === 0) || activeNonAllIn.length <= 1
+    if (!allInResolved) {
+      return collectedPot > 0 ? [{ label: 'Pot', amount: collectedPot }] : []
+    }
+    const sp = computeSidePots(gs.seats)
+    if (sp.length <= 1) return collectedPot > 0 ? [{ label: 'Pot', amount: collectedPot }] : []
+    return sp.map((p, i) => ({ label: i === 0 ? 'Main' : `Side ${i}`, amount: p.amount }))
+  }, [casinoV2, gs.pot, gs.seats, collectedPot])
 
   // Reset the raise amount to a sensible default each time it becomes the hero's turn.
   useEffect(() => {
@@ -3461,6 +3610,22 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
           </button>
         )}
 
+        {/* Dealer speed & burn controls (Casino Table V2) */}
+        {casinoV2 && !portraitTable && (
+          <div className="app-drag-none flex items-center gap-1">
+            <button onClick={cycleDealerSpeed}
+              title="Vitesse de distribution (Normale / Rapide / Instantanée)"
+              className="px-2 py-1 rounded-lg border border-[#d4af37]/30 bg-[#0b1220]/80 text-[10px] font-bold uppercase tracking-wider text-[#f5e19a] hover:border-[#d4af37]/60 transition-colors whitespace-nowrap">
+              {dealerSpeed === 'normal' ? '1×' : dealerSpeed === 'fast' ? '2×' : '⚡'}
+            </button>
+            <button onClick={toggleBurn}
+              title={burnEnabled ? 'Burn card : ON' : 'Burn card : OFF'}
+              className={`px-2 py-1 rounded-lg border text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${burnEnabled ? 'border-[#d4af37]/45 bg-[#d4af37]/15 text-[#f5e19a]' : 'border-white/10 bg-white/5 text-white/40'}`}>
+              Burn
+            </button>
+          </div>
+        )}
+
         {/* Language + sound */}
         <LanguageSwitcher className="app-drag-none" />
         <SoundToggle className="app-drag-none" />
@@ -3481,7 +3646,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       {/* ── TABLE AREA ── */}
       <div className="flex-1 relative overflow-hidden min-h-0"
         onClick={isTouch ? () => { setHoverSeat(null); cancelOppGrace(); setToolsOpen(false) } : undefined}>
-        <Room variant={roomVariant}/>
+        {casinoV2 ? <RoomV2 variant={roomVariant}/> : <Room variant={roomVariant}/>}
 
         {/* ── SIDE DOCKS ── the table's tools, on the outer edges (clear of the seats and
             of the coach cards): coach & reading tools on the left, flow controls on the
@@ -3718,7 +3883,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : { paddingBottom: compactTable ? 58 : 76, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : 8 }}
+            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 96 : 8 }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3727,33 +3892,79 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             heroPanelHoverRef.current = false; setHeroPanelHover(false)
             oppPanelHoverRef.current = false; setOppPanelHover(false)
           }}>
-          <div className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700}}>
+          {/* Dealer bust anchored directly to `tableRef` so head + bow tie are ALWAYS clearly visible above the rail */}
+          {casinoV2 && gs.phase !== 'idle' && (
+            <DealerBustV2 visible={!compactTable && !portraitTable} />
+          )}
+          <div ref={innerTableRef} className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700,zIndex:2}}>
 
-            {/* Table SVG */}
+            {/* Table SVG (zIndex: 2 so the dealer bust rests cleanly behind the upper rail) */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none"
-              style={portraitTable ? undefined : {padding:'18px 28px'}}>
+              style={{ zIndex: 2, ...(portraitTable ? {} : { padding: '18px 28px' }) }}>
               <div style={portraitTable
                 // Portrait: the same oval stood on its end — its width is the box's HEIGHT.
                 ? { width: 'min(calc((100dvh - 150px) * 0.94), 158vw)', flexShrink: 0, transform: 'rotate(90deg)' }
                 : {width:'100%',maxWidth:1120}}>
-                <TableSVG variant={roomVariant}/>
+                {casinoV2 ? <TableSVGV2 variant={roomVariant}/> : <TableSVG variant={roomVariant}/>}
               </div>
             </div>
 
-            {/* Community cards — fixed-size slots prevent flex jump when a card replaces "?".
-                Flop staggers at 0 / 130 / 260 ms to match playDeal(3, 0.13); turn & river land immediately. */}
+            {/* Dealer gloved hands + Shoe & Burn pile (shifted beside top-center seat on even tables like 6-max) */}
+            {casinoV2 && gs.phase !== 'idle' && (
+              <>
+                <DealerFigureV2
+                  gesture={dealerGesture.kind}
+                  gestureNonce={dealerGesture.nonce}
+                  gestureSec={dealerGesture.sec}
+                  compact={compactTable}
+                  portrait={portraitTable}
+                  topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
+                />
+                <DealerShoe
+                  shuffleNonce={shuffleNonce}
+                  shuffleSec={v2TimingNow.shuffleMs / 1000}
+                  burnCount={burnCountForBoard(boardCountNow, burnEnabled)}
+                  compact={compactTable}
+                  portrait={portraitTable}
+                  topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
+                />
+              </>
+            )}
+
+            {/* Community cards — zIndex: 6 so cards sit cleanly ABOVE TableSVGV2 (zIndex: 2).
+                V2 slides cards from the dealer shoe and performs a crisp two-sided 3D Y-flip. */}
             {gs.phase !== 'idle' && gs.phase !== 'dealing' && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)'}}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)', zIndex: 6}}>
                 <div className={`flex items-end ${compactTable || portraitTable ? 'gap-1' : 'gap-2'}`}>
                   {gs.community.map((card, i) => (
                     <div key={i} className="relative shrink-0" style={{ width: boardW, height: boardH }}>
                       {card ? (
-                        <motion.div key={`${gs.handNum}-${i}-${card.rank}${card.suit}`}
-                          initial={{ y: -28, opacity: 0, scale: 0.72, rotateY: 75 }}
-                          animate={{ y: 0, opacity: 1, scale: 1, rotateY: 0 }}
-                          transition={{ type: 'spring', stiffness: 320, damping: 26, delay: i < 3 ? i * 0.13 : 0 }}>
-                          <PlayingCard rank={card.rank} suit={card.suit} w={boardW} h={boardH}/>
-                        </motion.div>
+                        casinoV2 ? (
+                          <BoardCardV2
+                            key={`${gs.handNum}-${i}-${card.rank}${card.suit}`}
+                            rank={card.rank}
+                            suit={card.suit}
+                            slotIndex={i}
+                            handNum={gs.handNum}
+                            w={boardW}
+                            h={boardH}
+                            tableWidth={tableBox.w}
+                            tableHeight={tableBox.h}
+                            portrait={portraitTable}
+                            topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
+                            delaySec={(burnEnabled && v2TimingNow.burnMs > 0 ? v2TimingNow.burnMs * 0.45 / 1000 : 0) + (i < 3 ? i * (v2TimingNow.boardStaggerMs / 1000) : 0)}
+                            slideSec={fastFwdRef.current ? 0 : v2TimingNow.boardSlideMs / 1000}
+                            flipSec={fastFwdRef.current ? 0 : v2TimingNow.boardFlipMs / 1000}
+                            onFlip={() => { if (!fastFwdRef.current) playSound('flip') }}
+                          />
+                        ) : (
+                          <motion.div key={`${gs.handNum}-${i}-${card.rank}${card.suit}`}
+                            initial={{ y: -28, opacity: 0, scale: 0.72, rotateY: 75 }}
+                            animate={{ y: 0, opacity: 1, scale: 1, rotateY: 0 }}
+                            transition={{ type: 'spring', stiffness: 320, damping: 26, delay: i < 3 ? i * 0.13 : 0 }}>
+                            <PlayingCard rank={card.rank} suit={card.suit} w={boardW} h={boardH}/>
+                          </motion.div>
+                        )
                       ) : (
                         <EmptySlot w={boardW} h={boardH}/>
                       )}
@@ -3763,21 +3974,31 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               </div>
             )}
 
-            {/* Pot display — always shows the TOTAL pot (incl. live bets). The
-                central chip pile represents what's already collected; live bets
-                still sit in front of players until the street ends. */}
+            {/* Pot display — zIndex: 7 so pot & side pots sit cleanly ABOVE TableSVGV2 (zIndex: 2). */}
             {gs.phase !== 'idle' && gs.pot > 0 && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top:`${potPos.y}%`,transform:'translate(-50%,-50%)'}}>
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/70 border border-[#c9a227]/30 backdrop-blur-sm"
-                  style={compactTable ? { transform: 'scale(0.56)' } : portraitTable ? { transform: 'scale(0.78)' } : undefined}>
-                  {collectedPot > 0 && <ChipStack amount={collectedPot} sz={compactTable?10:20} maxVisible={6}/>}
-                  <div className="flex flex-col leading-none">
-                    <span className="text-[10px] text-white/45 uppercase tracking-widest">Pot total</span>
-                    <span className="text-[13px] font-bold text-[#c9a227] font-mono whitespace-nowrap">
-                      {money(gs.pot)}{showBB && <span className="text-[11px] font-semibold text-white/55"> · {bbLabel(gs.pot, bbAmt)}</span>}
-                    </span>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top:`${potPos.y}%`,transform:'translate(-50%,-50%)', zIndex: 7}}>
+                {casinoV2 ? (
+                  <PotClusterV2
+                    totalPot={gs.pot}
+                    pots={visualPots}
+                    bbAmt={bbAmt}
+                    showBB={showBB}
+                    denominations={tableDenoms}
+                    compact={compactTable}
+                    portrait={portraitTable}
+                  />
+                ) : (
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/70 border border-[#c9a227]/30 backdrop-blur-sm"
+                    style={compactTable ? { transform: 'scale(0.56)' } : portraitTable ? { transform: 'scale(0.78)' } : undefined}>
+                    {collectedPot > 0 && <ChipStack amount={collectedPot} sz={compactTable?10:20} maxVisible={6}/>}
+                    <div className="flex flex-col leading-none">
+                      <span className="text-[10px] text-white/45 uppercase tracking-widest">Pot total</span>
+                      <span className="text-[13px] font-bold text-[#c9a227] font-mono whitespace-nowrap">
+                        {money(gs.pot)}{showBB && <span className="text-[11px] font-semibold text-white/55"> · {bbLabel(gs.pot, bbAmt)}</span>}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -3799,6 +4020,10 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                   profile={seatReads?.[seat.idx]}
                   hud={hudBubble(seat.idx, pos, compactTable ? 0.66 : portraitTable ? (seat.isHero ? 0.94 : 0.6) : 1)}
                   onEnter={rangeHud && !noHelp ? () => { if (hudPop[seat.idx] && !hudPop[seat.idx].out) return; const st = hudHoverStyle(hudLinesRef.current[seat.idx], seat.isFolded); if (st) popHud(seat.idx, st) } : undefined}
+                  stackSide={parseFloat(pos.left) > 55 || seat.isHero ? 'left' : 'right'}
+                  stackChips={casinoV2 && !compactTable && !portraitTable && gs.phase !== 'idle' && !seat.isEliminated && seat.stack > 0
+                    ? <ChipStackV2 amount={seat.stack} denominations={tableDenoms} sz={18} maxCols={3} maxPerCol={8} colGap={1} />
+                    : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
                     : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
@@ -3914,10 +4139,15 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     zIndex: seat.isHero ? 26 : 22,
                   }}>
                 <motion.div className="flex flex-col items-center gap-1"
-                  initial={{opacity:0,scale:0.7,y:6}} animate={{opacity:1,scale:1,y:0}}
-                  transition={{type:'spring',stiffness:340,damping:22}}>
-                  <ChipStack amount={seat.bet} sz={compactTable?9:17} maxVisible={5}/>
-                  {/* Gold pill — dark text on a gold gradient pops on the felt and reads at a glance */}
+                  initial={{ opacity: 0, scale: 0.78, y: 4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={casinoV2 && !fastFwdRef.current
+                    ? { type: 'spring', stiffness: 360, damping: 24, delay: 0.24 }
+                    : { type: 'spring', stiffness: 340, damping: 22 }}>
+                  {casinoV2
+                    ? <ChipStackV2 amount={seat.bet} denominations={tableDenoms} sz={compactTable?12:22} maxCols={3} maxPerCol={compactTable?6:9} colGap={1} showDenom={!compactTable}/>
+                    : <ChipStack amount={seat.bet} sz={compactTable?9:17} maxVisible={5}/>}
+                  {/* Champagne-gold pill — dark text pops on the midnight felt and reads at a glance */}
                   <span className={`font-mono font-black tracking-tight text-[#1a1206] rounded-full whitespace-nowrap ${compactTable?'text-[8px] px-1.5 py-px':'text-[11px] px-2 py-0.5'}`}
                     style={{ background:'linear-gradient(135deg,#f7e58a 0%,#e8c84a 45%,#c9a227 100%)', border:'1px solid rgba(255,244,190,0.7)', boxShadow:'0 2px 9px rgba(0,0,0,0.6), 0 0 14px rgba(201,162,39,0.45)' }}>
                     {money(seat.bet)}
@@ -3927,8 +4157,16 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               )
             })}
 
-            {/* Chip flights — stacks sliding to the pot (collect) or to a winner (payout) */}
-            {chipFlights.map(flight => (
+            {/* Chip flights — V2 uses pure GPU translate3d layer; V1 keeps legacy FlyingStack */}
+            {casinoV2 ? (
+              <ChipFlightLayerV2
+                flights={chipFlights}
+                tableWidth={tableBox.w}
+                tableHeight={tableBox.h}
+                denominations={tableDenoms}
+                compact={compactTable}
+              />
+            ) : chipFlights.map(flight => (
               <motion.div key={flight.id}
                 className="absolute pointer-events-none"
                 style={{zIndex:50}}
