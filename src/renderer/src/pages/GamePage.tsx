@@ -40,7 +40,7 @@ import { buildSpotContext, liveSnapshot, coachPreflopMap, coachPostflopAdvice, c
 import { POT_POS, betOffset } from '../lib/tableGeometry'
 import { isCasinoTableV2, getDealerSpeed, setDealerSpeed, isBurnCardEnabled, setBurnCardEnabled, type DealerSpeed } from '../lib/tableV2Flag'
 import { getTableDenominations } from '../lib/chipsV2'
-import { getDealTiming, burnCountForBoard } from '../lib/dealerQueue'
+import { getDealTiming, burnCountForBoard, getShoePosPct } from '../lib/dealerQueue'
 import { TableSVGV2, RoomV2 } from '../components/tableV2/CasinoTableV2'
 import { DealerShoe } from '../components/tableV2/DealerShoe'
 import { DealerFigureV2, DealerBustV2, type DealerGesture } from '../components/tableV2/DealerFigureV2'
@@ -48,6 +48,7 @@ import { BoardCardV2 } from '../components/tableV2/BoardCardV2'
 import { ChipStackV2 } from '../components/tableV2/ChipStackV2'
 import { PotClusterV2, type VisualPot } from '../components/tableV2/PotClusterV2'
 import { ChipFlightLayerV2 } from '../components/tableV2/ChipFlightLayerV2'
+import { HoleCardFlightLayerV2, type HoleCardFlightV2 } from '../components/tableV2/HoleCardFlightLayerV2'
 import HandHistoryModal from '../components/HandHistoryModal'
 import AllInShowdownOverlay, { type CinePlayer } from '../components/AllInShowdownOverlay'
 import { useFxStore } from '../store/fxStore'
@@ -625,6 +626,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   }
   const [shuffleNonce, setShuffleNonce] = useState(0)
   const [dealerGesture, setDealerGesture] = useState<{ kind: DealerGesture; nonce: number; sec: number }>({ kind: 'idle', nonce: 0, sec: 0.45 })
+  const [dealerAim, setDealerAim] = useState<{ x: number; nonce: number }>({ x: 0, nonce: 0 })
+  const [holeFlights, setHoleFlights] = useState<HoleCardFlightV2[]>([])
+  const holeFlightIdRef = useRef(0)
   const triggerDealer = (kind: DealerGesture, sec: number) => {
     if (!casinoV2) return
     setDealerGesture(prev => ({ kind, nonce: prev.nonce + 1, sec }))
@@ -2704,16 +2708,15 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       return
     }
 
-    // Normal mode: V2 adds a crisp riffle shuffle before pitching hole cards from the shoe.
+    // Normal mode: V2 adds a crisp riffle shuffle, then the dealer turns toward EACH seat
+    // and visibly pitches 2 rounds of face-down cards clockwise from the shoe.
     const v2Timing = getDealTiming(dealerSpeedRef.current)
     const doShuffle = casinoV2 && v2Timing.shuffleMs > 0
-    const STEP = casinoV2 ? Math.max(0, v2Timing.holeStepMs) : 80
+    const STEP = casinoV2 ? (v2Timing.holeStepMs > 0 ? Math.max(95, Math.round(v2Timing.holeStepMs * 1.45)) : 0) : 80
+    const pitchDurMs = casinoV2 && STEP > 0 ? Math.max(170, Math.round(v2Timing.holeFlightMs * 0.85)) : 0
     const startDeal = () => {
-      if (STEP > 0) {
-        playDeal(assigns.length, STEP / 1000)
-        triggerDealer('dealHole', Math.max(0.45, (assigns.length * STEP) / 1000))
-      } else playSound('deal')
       if (STEP === 0) {
+        playSound('deal')
         const dealt = dealingSeats.map(s => {
           const mine = assigns.filter(a => a.seatIdx === s.idx)
           if (!mine.length) return s
@@ -2727,21 +2730,67 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         dealTimeoutsRef.current.push(finishT)
         return
       }
+      if (!casinoV2) playDeal(assigns.length, STEP / 1000)
+      else triggerDealer('dealHole', 0.16)
+
+      const shoe = getShoePosPct(portraitTable, !portraitTable && numSeats % 2 === 0)
       assigns.forEach((a, i) => {
         const t = life.later(() => {
-          const cur = gsRef.current
-          const seats = cur.seats.map(s => {
-            if (s.idx !== a.seatIdx) return s
-            const hc = [...s.holeCards] as [Card|null, Card|null]
-            hc[a.cardIdx] = a.card
-            return { ...s, holeCards: hc }
-          })
-          const ns = { ...cur, seats }
-          setGs(ns); gsRef.current = ns
+          if (casinoV2) {
+            playSound('deal')
+            const seatPos = getSeatPosPct(a.seatIdx, numSeats)
+            const toX = parseFloat(seatPos.left) + (a.cardIdx === 0 ? -1.4 : 1.4)
+            const toY = parseFloat(seatPos.top) - (a.seatIdx === selectedSeat ? 10 : 5)
+            const aimX = Math.max(-1, Math.min(1, (toX - shoe.x) / 38))
+            setDealerAim(prev => ({ x: aimX, nonce: prev.nonce + 1 }))
+            const fid = ++holeFlightIdRef.current
+            const flight: HoleCardFlightV2 = {
+              id: fid,
+              fromX: shoe.x,
+              fromY: shoe.y,
+              toX,
+              toY,
+              durationSec: pitchDurMs / 1000,
+              tilt: a.cardIdx === 0 ? -5 : 5,
+            }
+            setHoleFlights(f => [...f, flight])
+            const remT = life.later(() => setHoleFlights(f => f.filter(c => c.id !== fid)), pitchDurMs + 20)
+            dealTimeoutsRef.current.push(remT)
+            // Land the real hole card cleanly as the flying card fades out.
+            const landT = life.later(() => {
+              const cur = gsRef.current
+              const seats = cur.seats.map(s => {
+                if (s.idx !== a.seatIdx) return s
+                const hc = [...s.holeCards] as [Card|null, Card|null]
+                hc[a.cardIdx] = a.card
+                return { ...s, holeCards: hc }
+              })
+              const ns = { ...cur, seats }
+              setGs(ns); gsRef.current = ns
+            }, Math.round(pitchDurMs * 0.72))
+            dealTimeoutsRef.current.push(landT)
+          } else {
+            const cur = gsRef.current
+            const seats = cur.seats.map(s => {
+              if (s.idx !== a.seatIdx) return s
+              const hc = [...s.holeCards] as [Card|null, Card|null]
+              hc[a.cardIdx] = a.card
+              return { ...s, holeCards: hc }
+            })
+            const ns = { ...cur, seats }
+            setGs(ns); gsRef.current = ns
+          }
         }, i * STEP)
         dealTimeoutsRef.current.push(t)
       })
-      const finishT = life.later(openPreflop, assigns.length * STEP + 220)
+      if (casinoV2) {
+        const settleT = life.later(() => {
+          setDealerAim(prev => ({ x: 0, nonce: prev.nonce }))
+          triggerDealer('idle', 0.4)
+        }, assigns.length * STEP + pitchDurMs)
+        dealTimeoutsRef.current.push(settleT)
+      }
+      const finishT = life.later(openPreflop, assigns.length * STEP + (casinoV2 ? pitchDurMs + 120 : 220))
       dealTimeoutsRef.current.push(finishT)
     }
 
@@ -3918,6 +3967,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                 <DealerBustV2
                   visible={!compactTable && !portraitTable}
                   topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
+                  aimX={dealerAim.x}
                 />
                 <DealerFigureV2
                   gesture={dealerGesture.kind}
@@ -3926,6 +3976,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                   compact={compactTable}
                   portrait={portraitTable}
                   topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
+                  aimX={dealerAim.x}
+                  pitchNonce={dealerAim.nonce}
                 />
                 <DealerShoe
                   shuffleNonce={shuffleNonce}
@@ -4164,6 +4216,17 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                 </div>
               )
             })}
+
+            {/* Hole-card pitch flights (2 clockwise rounds from dealer shoe to each seat) */}
+            {casinoV2 && (
+              <HoleCardFlightLayerV2
+                flights={holeFlights}
+                tableWidth={tableBox.w}
+                tableHeight={tableBox.h}
+                compact={compactTable}
+                portrait={portraitTable}
+              />
+            )}
 
             {/* Chip flights — V2 uses pure GPU translate3d layer; V1 keeps legacy FlyingStack */}
             {casinoV2 ? (

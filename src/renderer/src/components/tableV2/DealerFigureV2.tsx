@@ -29,6 +29,10 @@ interface DealerFigureV2Props {
   portrait: boolean
   /** True on even-seat tables (e.g. 6-max) where a player sits dead-center at top. */
   topSeatCentered?: boolean
+  /** Normalized horizontal aim (-1 left .. +1 right) while pitching hole cards clockwise. */
+  aimX?: number
+  /** Incremented on each pitched hole card so the right hand flicks cleanly per player. */
+  pitchNonce?: number
 }
 
 /** Crisp 3D-shaded white dealer glove (matching the tuxedo cuff & gold cufflink). */
@@ -88,9 +92,12 @@ function GlovedHand({ side, sz }: { side: 'left' | 'right'; sz: number }) {
 export const DealerBustV2 = memo(function DealerBustV2({
   visible,
   topSeatCentered = false,
+  aimX = 0,
 }: {
   visible: boolean
   topSeatCentered?: boolean
+  /** Normalized horizontal gaze/turn (-1 left .. +1 right) as the dealer pitches to each seat. */
+  aimX?: number
 }) {
   if (!visible) return null
   const shoe = getShoePosPct(false, topSeatCentered)
@@ -104,6 +111,7 @@ export const DealerBustV2 = memo(function DealerBustV2({
         // shoulders AND gloved hands read as ONE seamless character (never severed behind the rail).
         top: `${shoe.y}%`,
         transform: `translate(-50%, ${topSeatCentered ? '-98%' : '-94%'})`,
+        perspective: 420,
         zIndex: 9,
       }}
     >
@@ -111,25 +119,35 @@ export const DealerBustV2 = memo(function DealerBustV2({
         className="absolute inset-x-0 bottom-3 h-20 rounded-full blur-2xl"
         style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.28), transparent 72%)' }}
       />
-      <motion.img
-        src="/assets/dealer-bust.png"
-        alt=""
-        draggable={false}
-        decoding="async"
-        initial={{ opacity: 0.98, scaleY: 1, y: 0 }}
-        animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
-        transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
-        style={{
-          width: w,
-          height: 'auto',
-          display: 'block',
-          transformOrigin: 'bottom center',
-          maskImage: 'linear-gradient(to bottom, #000 84%, transparent 100%)',
-          WebkitMaskImage: 'linear-gradient(to bottom, #000 84%, transparent 100%)',
-          filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 12px rgba(212,175,55,0.22))',
-          willChange: 'transform',
+      <motion.div
+        animate={{
+          x: aimX * 5,
+          rotate: aimX * 5.5,
+          rotateY: aimX * 20,
         }}
-      />
+        transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+        style={{ transformOrigin: 'bottom center', willChange: 'transform' }}
+      >
+        <motion.img
+          src="/assets/dealer-bust.png"
+          alt=""
+          draggable={false}
+          decoding="async"
+          initial={{ opacity: 0.98, scaleY: 1, y: 0 }}
+          animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
+          transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
+          style={{
+            width: w,
+            height: 'auto',
+            display: 'block',
+            transformOrigin: 'bottom center',
+            maskImage: 'linear-gradient(to bottom, #000 84%, transparent 100%)',
+            WebkitMaskImage: 'linear-gradient(to bottom, #000 84%, transparent 100%)',
+            filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 12px rgba(212,175,55,0.22))',
+            willChange: 'transform',
+          }}
+        />
+      </motion.div>
     </div>
   )
 })
@@ -141,6 +159,8 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
   compact,
   portrait,
   topSeatCentered = false,
+  aimX = 0,
+  pitchNonce = 0,
 }: DealerFigureV2Props) {
   const shoe = getShoePosPct(portrait, topSeatCentered)
   const handSz = compact ? 22 : portrait ? 26 : 36
@@ -154,7 +174,12 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
       : gesture === 'burn'
       ? { x: [0, -18, -58, 0], y: [0, 12, 16, 0], rotate: [0, -8, -22, 0] }
       : gesture === 'dealHole'
-      ? { x: [0, -24, 16, 0], y: [0, 26, 22, 0], rotate: [0, -14, 10, 0] }
+      ? {
+          // Flick straight toward the player receiving the current card
+          x: [0, aimX * 38, aimX * 8, 0],
+          y: [0, 26, 10, 0],
+          rotate: [0, aimX * 26, aimX * 6, 0],
+        }
       : gesture === 'dealFlop'
       ? (topSeatCentered
           ? {
@@ -206,7 +231,7 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
 
       {/* ── Layer 3: Articulated right white-gloved hand (deals, burns, flips) ── */}
       <motion.div
-        key={`dr-${gesture}-${gestureNonce}`}
+        key={`dr-${gesture}-${gesture === 'dealHole' ? pitchNonce : gestureNonce}`}
         className="absolute pointer-events-none select-none"
         style={{
           left: `calc(${shoe.x}% + ${compact ? 2 : portrait ? 4 : 6}px)`,
@@ -218,6 +243,8 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
         transition={
           gesture === 'idle'
             ? { duration: 4.4, repeat: Infinity, ease: 'easeInOut' }
+            : gesture === 'dealHole'
+            ? { duration: 0.16, ease: [0.22, 1, 0.36, 1] }
             : gesture === 'dealFlop'
             ? { duration: dur, times: [0, 0.28, 0.48, 0.84, 1], ease: [0.25, 0.85, 0.3, 1] }
             : { duration: dur, ease: [0.25, 0.85, 0.3, 1] }
