@@ -18,7 +18,8 @@ import { checkoutReturn, RETURN_POLL } from './checkoutReturn'
 // and the most recently asked one wins.
 const KEY = 'pro'
 interface ProCache { isPro: boolean; at: number }
-const cachedPro = (): boolean => readUser<ProCache>(currentUid(), KEY)?.isPro === true
+const isDevAdmin = (uid: string | null | undefined): boolean => !!import.meta.env?.DEV && uid === 'admin-local'
+const cachedPro = (): boolean => isDevAdmin(currentUid()) || readUser<ProCache>(currentUid(), KEY)?.isPro === true
 
 interface EntitlementsState {
   isPro: boolean
