@@ -85,22 +85,31 @@ function GlovedHand({ side, sz }: { side: 'left' | 'right'; sz: number }) {
   )
 }
 
-/** Layer 1 only: full bust rendered in `tableRef` so it ALWAYS sits clearly above the upper rail. */
-export const DealerBustV2 = memo(function DealerBustV2({ visible }: { visible: boolean }) {
+export const DealerBustV2 = memo(function DealerBustV2({
+  visible,
+  topSeatCentered = false,
+}: {
+  visible: boolean
+  topSeatCentered?: boolean
+}) {
   if (!visible) return null
+  const shoe = getShoePosPct(false, topSeatCentered)
+  const w = topSeatCentered ? 72 : 84
   return (
     <div
       className="absolute pointer-events-none select-none"
       style={{
-        left: '50%',
-        top: 0,
-        transform: 'translate(-50%, 0)',
-        zIndex: 1, // lower chest tucks naturally behind TableSVGV2 upper rail
+        left: `${shoe.x}%`,
+        // Anchor directly above the shoe tray so the head, champagne-gold bow tie, tuxedo
+        // shoulders AND gloved hands read as ONE seamless character (never severed behind the rail).
+        top: `${shoe.y}%`,
+        transform: `translate(-50%, ${topSeatCentered ? '-98%' : '-94%'})`,
+        zIndex: 9,
       }}
     >
       <div
-        className="absolute inset-x-0 bottom-2 h-24 rounded-full blur-2xl"
-        style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.32), transparent 72%)' }}
+        className="absolute inset-x-0 bottom-3 h-20 rounded-full blur-2xl"
+        style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.28), transparent 72%)' }}
       />
       <motion.img
         src="/assets/dealer-bust.png"
@@ -111,11 +120,13 @@ export const DealerBustV2 = memo(function DealerBustV2({ visible }: { visible: b
         animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
         transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
         style={{
-          width: 92,
+          width: w,
           height: 'auto',
           display: 'block',
           transformOrigin: 'bottom center',
-          filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 14px rgba(212,175,55,0.22))',
+          maskImage: 'linear-gradient(to bottom, #000 84%, transparent 100%)',
+          WebkitMaskImage: 'linear-gradient(to bottom, #000 84%, transparent 100%)',
+          filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 12px rgba(212,175,55,0.22))',
           willChange: 'transform',
         }}
       />

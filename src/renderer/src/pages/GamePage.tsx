@@ -3883,7 +3883,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 96 : 8 }}
+            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 72 : 8 }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3892,10 +3892,6 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             heroPanelHoverRef.current = false; setHeroPanelHover(false)
             oppPanelHoverRef.current = false; setOppPanelHover(false)
           }}>
-          {/* Dealer bust anchored directly to `tableRef` so head + bow tie are ALWAYS clearly visible above the rail */}
-          {casinoV2 && gs.phase !== 'idle' && (
-            <DealerBustV2 visible={!compactTable && !portraitTable} />
-          )}
           <div ref={innerTableRef} className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700,zIndex:2}}>
 
             {/* Table SVG (zIndex: 2 so the dealer bust rests cleanly behind the upper rail) */}
@@ -3909,9 +3905,13 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               </div>
             </div>
 
-            {/* Dealer gloved hands + Shoe & Burn pile (shifted beside top-center seat on even tables like 6-max) */}
+            {/* Complete Dealer (full tuxedo bust + gloved hands + shoe + burn pile) moving TOGETHER on 6-max & 9-max */}
             {casinoV2 && gs.phase !== 'idle' && (
               <>
+                <DealerBustV2
+                  visible={!compactTable && !portraitTable}
+                  topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
+                />
                 <DealerFigureV2
                   gesture={dealerGesture.kind}
                   gestureNonce={dealerGesture.nonce}
