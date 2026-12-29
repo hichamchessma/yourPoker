@@ -25,15 +25,12 @@ export function betOffset(leftPct: number, topPct: number): { x: number; y: numb
  */
 export function stackOffsetForSeat(leftPct: number, topPct: number): { x: number; y: number } {
   const isHero = topPct > 62 && Math.abs(leftPct - 50) < 16
-  if (isHero) return { x: -10.5, y: -1.5 }
-  if (topPct < 30) {
-    // Top seats (BTN / SB / HJ / CO): tuck onto the inner felt corner away from the rail & dealer badge.
-    return { x: leftPct < 50 ? -7.8 : 7.8, y: 6.2 }
-  }
-  if (topPct > 64) {
-    // Bottom flank seats (UTG+1 / MP+1 / BB): sit inside the bottom felt arc.
-    return { x: leftPct < 50 ? 11.2 : -11.2, y: 0.8 }
-  }
-  // Mid flank seats (MP / CO / UTG / BB): place strictly inside the felt, clear of badges & rail.
-  return { x: leftPct < 50 ? 11.2 : -11.2, y: 1.8 }
+  // Hero: cleanly to the left of the name/stack panel, right inside the felt arc.
+  if (isHero) return { x: -11.8, y: -0.2 }
+  // Top seats (MP+1 / HJ / BTN / SB): directly below each badge inside the empty felt (away from outer rail & dealer token).
+  if (topPct < 30) return { x: leftPct < 50 ? 2.5 : -2.5, y: 8.6 }
+  // Bottom flank seats (UTG / SB / UTG+1): inside the bottom felt arc right beside each badge.
+  if (topPct > 64) return { x: leftPct < 50 ? 11.4 : -11.4, y: -1.4 }
+  // Mid flank seats (MP / CO / UTG+1 / BTN): clearly inside the gold betting line beside each badge.
+  return { x: leftPct < 50 ? 11.8 : -11.8, y: 1.6 }
 }

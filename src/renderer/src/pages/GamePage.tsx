@@ -3866,7 +3866,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : { paddingBottom: compactTable ? 58 : 76, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 52 : 8 }}
+            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 88 : 8 }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -4117,7 +4117,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     ? { type: 'spring', stiffness: 360, damping: 24, delay: 0.24 }
                     : { type: 'spring', stiffness: 340, damping: 22 }}>
                   {casinoV2
-                    ? <ChipStackV2 amount={seat.bet} denominations={tableDenoms} sz={compactTable?10:17} maxCols={2} maxPerCol={compactTable?5:7}/>
+                    ? <ChipStackV2 amount={seat.bet} denominations={tableDenoms} sz={compactTable?12:22} maxCols={3} maxPerCol={compactTable?6:9} colGap={1} showDenom={!compactTable}/>
                     : <ChipStack amount={seat.bet} sz={compactTable?9:17} maxVisible={5}/>}
                   {/* Champagne-gold pill — dark text pops on the midnight felt and reads at a glance */}
                   <span className={`font-mono font-black tracking-tight text-[#1a1206] rounded-full whitespace-nowrap ${compactTable?'text-[8px] px-1.5 py-px':'text-[11px] px-2 py-0.5'}`}
@@ -4147,7 +4147,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     opacity: seat.isFolded ? 0.4 : 0.94,
                   }}
                 >
-                  <ChipStackV2 amount={seat.stack} denominations={tableDenoms} sz={13} maxCols={2} maxPerCol={6} colGap={-3} />
+                  <ChipStackV2 amount={seat.stack} denominations={tableDenoms} sz={18} maxCols={3} maxPerCol={8} colGap={1} />
                 </div>
               )
             })}

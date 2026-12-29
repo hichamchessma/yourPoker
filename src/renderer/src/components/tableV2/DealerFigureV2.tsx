@@ -124,22 +124,22 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
           className="absolute pointer-events-none select-none"
           style={{
             left: '50%',
-            top: -54,
+            top: -86,
             transform: 'translate(-50%, 0)',
-            zIndex: 1, // behind TableSVGV2 rail (table SVG wrapper sits above at z-index 2)
+            zIndex: 1, // lower chest sits cleanly behind TableSVGV2 rail (zIndex: 2)
           }}
         >
           {/* Soft champagne spotlight aura behind shoulders for seamless blend */}
           <div
-            className="absolute inset-x-0 bottom-0 h-20 rounded-full blur-2xl"
-            style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.22), transparent 72%)' }}
+            className="absolute inset-x-0 bottom-4 h-24 rounded-full blur-2xl"
+            style={{ background: 'radial-gradient(ellipse at center, rgba(212,175,55,0.28), transparent 72%)' }}
           />
           <motion.img
             src="/assets/dealer-bust.png"
             alt=""
             draggable={false}
             decoding="async"
-            initial={{ opacity: 0.96, scaleY: 1, y: 0 }}
+            initial={{ opacity: 0.98, scaleY: 1, y: 0 }}
             animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
             transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
             style={{
@@ -147,7 +147,7 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
               height: 'auto',
               display: 'block',
               transformOrigin: 'bottom center',
-              filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.8)) drop-shadow(0 0 12px rgba(212,175,55,0.16))',
+              filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.85)) drop-shadow(0 0 14px rgba(212,175,55,0.22))',
               willChange: 'transform',
             }}
           />

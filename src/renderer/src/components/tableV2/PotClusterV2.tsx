@@ -34,7 +34,7 @@ export const PotClusterV2 = memo(function PotClusterV2({
   portrait,
 }: PotClusterV2Props) {
   if (totalPot <= 0) return null
-  const sz = compact ? 12 : portrait ? 15 : 18
+  const sz = compact ? 14 : portrait ? 18 : 24
   const showMultiple = pots.length > 1
 
   return (
@@ -76,8 +76,10 @@ export const PotClusterV2 = memo(function PotClusterV2({
                 amount={p.amount}
                 denominations={denominations}
                 sz={sz}
-                maxCols={showMultiple ? 2 : 3}
-                maxPerCol={compact ? 5 : 8}
+                maxCols={showMultiple ? 3 : 4}
+                maxPerCol={compact ? 6 : 10}
+                colGap={2}
+                showDenom={!compact}
               />
               {showMultiple && (
                 <span
