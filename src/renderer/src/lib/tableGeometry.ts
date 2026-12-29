@@ -25,15 +25,15 @@ export function betOffset(leftPct: number, topPct: number): { x: number; y: numb
  */
 export function stackOffsetForSeat(leftPct: number, topPct: number): { x: number; y: number } {
   const isHero = topPct > 62 && Math.abs(leftPct - 50) < 16
-  if (isHero) return { x: -12.5, y: 0.5 }
+  if (isHero) return { x: -10.5, y: -1.5 }
   if (topPct < 30) {
-    // Top flank seats (HJ / CO): sit cleanly outside-downward on the felt, clear of badges & shoe.
-    return { x: leftPct < 50 ? -9.5 : 9.5, y: 4.5 }
+    // Top seats (BTN / SB / HJ / CO): tuck onto the inner felt corner away from the rail & dealer badge.
+    return { x: leftPct < 50 ? -7.8 : 7.8, y: 6.2 }
   }
   if (topPct > 64) {
-    // Bottom flank seats (UTG+1 / BB): tuck just inside the bottom felt arc.
-    return { x: leftPct < 50 ? 10.5 : -10.5, y: 0.5 }
+    // Bottom flank seats (UTG+1 / MP+1 / BB): sit inside the bottom felt arc.
+    return { x: leftPct < 50 ? 11.2 : -11.2, y: 0.8 }
   }
-  // Mid flank seats (MP+1 / MP / BTN / SB): place cleanly below the panel toward the felt, clear of DEALER token.
-  return { x: leftPct < 50 ? 5.5 : -5.5, y: 9.2 }
+  // Mid flank seats (MP / CO / UTG / BB): place strictly inside the felt, clear of badges & rail.
+  return { x: leftPct < 50 ? 11.2 : -11.2, y: 1.8 }
 }

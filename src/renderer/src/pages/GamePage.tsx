@@ -1050,7 +1050,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const id = chipIdRef.current++
     const flight: ChipFlight = { id, fromX, fromY, toX: fromX + off.x, toY: fromY + off.y, amount, kind: 'action' }
     setChipFlights(f => [...f, flight])
-    setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), 450)
+    setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), 350)
   }
 
   // Collect a player's committed bet stack and slide it into the central pot.
@@ -1069,7 +1069,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         toX: potPos.x, toY: potPos.y, amount, kind: 'collect',
       }
       setChipFlights(f => [...f, flight])
-      setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), 750)
+      setTimeout(() => setChipFlights(f => f.filter(c => c.id !== id)), casinoV2 ? 530 : 750)
     }, startDelay)
   }
 
@@ -3866,7 +3866,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : { paddingBottom: compactTable ? 58 : 76, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : 8 }}
+            : { paddingBottom: compactTable ? 58 : 76, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 52 : 8 }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3908,10 +3908,10 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               </>
             )}
 
-            {/* Community cards — fixed-size slots prevent flex jump when a card replaces "?".
+            {/* Community cards — zIndex: 6 so cards sit cleanly ABOVE TableSVGV2 (zIndex: 2).
                 V2 slides cards from the dealer shoe and performs a crisp two-sided 3D Y-flip. */}
             {gs.phase !== 'idle' && gs.phase !== 'dealing' && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)'}}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)', zIndex: 6}}>
                 <div className={`flex items-end ${compactTable || portraitTable ? 'gap-1' : 'gap-2'}`}>
                   {gs.community.map((card, i) => (
                     <div key={i} className="relative shrink-0" style={{ width: boardW, height: boardH }}>
@@ -3950,9 +3950,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
               </div>
             )}
 
-            {/* Pot display — V2 renders proportional main + side-pot chip clusters. */}
+            {/* Pot display — zIndex: 7 so pot & side pots sit cleanly ABOVE TableSVGV2 (zIndex: 2). */}
             {gs.phase !== 'idle' && gs.pot > 0 && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top:`${potPos.y}%`,transform:'translate(-50%,-50%)'}}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top:`${potPos.y}%`,transform:'translate(-50%,-50%)', zIndex: 7}}>
                 {casinoV2 ? (
                   <PotClusterV2
                     totalPot={gs.pot}
@@ -4111,8 +4111,11 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     zIndex: seat.isHero ? 26 : 22,
                   }}>
                 <motion.div className="flex flex-col items-center gap-1"
-                  initial={{opacity:0,scale:0.7,y:6}} animate={{opacity:1,scale:1,y:0}}
-                  transition={{type:'spring',stiffness:340,damping:22}}>
+                  initial={{ opacity: 0, scale: 0.78, y: 4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={casinoV2 && !fastFwdRef.current
+                    ? { type: 'spring', stiffness: 360, damping: 24, delay: 0.24 }
+                    : { type: 'spring', stiffness: 340, damping: 22 }}>
                   {casinoV2
                     ? <ChipStackV2 amount={seat.bet} denominations={tableDenoms} sz={compactTable?10:17} maxCols={2} maxPerCol={compactTable?5:7}/>
                     : <ChipStack amount={seat.bet} sz={compactTable?9:17} maxVisible={5}/>}

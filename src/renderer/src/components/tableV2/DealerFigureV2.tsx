@@ -124,7 +124,7 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
           className="absolute pointer-events-none select-none"
           style={{
             left: '50%',
-            top: '-3%',
+            top: -54,
             transform: 'translate(-50%, 0)',
             zIndex: 1, // behind TableSVGV2 rail (table SVG wrapper sits above at z-index 2)
           }}
@@ -143,7 +143,7 @@ export const DealerFigureV2 = memo(function DealerFigureV2({
             animate={{ scaleY: [1, 1.016, 1], y: [0, -1.6, 0] }}
             transition={{ duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
             style={{
-              width: 88,
+              width: 96,
               height: 'auto',
               display: 'block',
               transformOrigin: 'bottom center',

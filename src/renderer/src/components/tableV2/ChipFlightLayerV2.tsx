@@ -57,7 +57,7 @@ export const ChipFlightLayerV2 = memo(function ChipFlightLayerV2({
               y: fy,
               translateX: '-50%',
               translateY: '-50%',
-              scale: f.kind === 'action' ? 0.9 : 0.95,
+              scale: f.kind === 'action' ? 0.92 : 0.96,
               opacity: 0.96,
             }}
             animate={{
@@ -66,11 +66,12 @@ export const ChipFlightLayerV2 = memo(function ChipFlightLayerV2({
               translateX: '-50%',
               translateY: '-50%',
               scale: 1,
-              opacity: f.kind === 'collect' ? 0.88 : 1,
+              opacity: [0.96, 1, 0],
             }}
             transition={{
               duration: dur,
               ease: f.kind === 'payout' ? [0.22, 1, 0.36, 1] : [0.25, 0.8, 0.25, 1],
+              opacity: { duration: dur, times: [0, 0.72, 1], ease: 'linear' },
             }}
           >
             <ChipStackV2
