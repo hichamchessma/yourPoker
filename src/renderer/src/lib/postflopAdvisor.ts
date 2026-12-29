@@ -108,16 +108,97 @@ function eval5(c: Card[]): number {
   Object.keys(cnt).map(Number).sort((a, b) => cnt[b] - cnt[a] || b - a).forEach(r => { for (let i = 0; i < cnt[r]; i++) tb.push(r) })
   return rank * 15 ** 5 + (tb[0] ?? 0) * 15 ** 4 + (tb[1] ?? 0) * 15 ** 3 + (tb[2] ?? 0) * 15 ** 2 + (tb[3] ?? 0) * 15 + (tb[4] ?? 0)
 }
+const P5 = 759375, P4 = 50625, P3 = 3375, P2 = 225, P1 = 15 // 15**5 .. 15**1
+const S_IDX: Record<string, number> = { '♠': 0, '♥': 1, '♦': 2, '♣': 3 }
+const _rc = new Int8Array(15)
+const _sc = new Int8Array(4)
+const _sm = new Int32Array(4)
+
+function straightHigh(mask: number): number {
+  for (let hi = 14; hi >= 5; hi--) {
+    const pat = hi === 5 ? 0b100000000111100 : (0b11111 << (hi - 4))
+    if ((mask & pat) === pat) return hi
+  }
+  return 0
+}
+
+/** Exact, zero-allocation 5–7 card evaluator matching eval5()'s base-15 score format bit-for-bit. */
 function best7(cards: Card[]): number {
-  if (cards.length <= 5) return eval5(padTo5(cards))
-  let best = 0
   const n = cards.length
-  for (let a = 0; a < n - 4; a++) for (let b = a + 1; b < n - 3; b++) for (let c = b + 1; c < n - 2; c++)
-    for (let d = c + 1; d < n - 1; d++) for (let e = d + 1; e < n; e++) {
-      const s = eval5([cards[a], cards[b], cards[c], cards[d], cards[e]])
-      if (s > best) best = s
+  if (n < 5) return eval5(padTo5(cards))
+  _rc.fill(0); _sc.fill(0); _sm.fill(0)
+  let rankMask = 0
+  for (let i = 0; i < n; i++) {
+    const c = cards[i]
+    const r = RV[c.rank]
+    const s = S_IDX[c.suit]
+    _rc[r]++
+    _sc[s]++
+    const bit = 1 << r
+    rankMask |= bit
+    _sm[s] |= bit
+  }
+
+  let flushSuit = -1
+  for (let s = 0; s < 4; s++) if (_sc[s] >= 5) { flushSuit = s; break }
+  if (flushSuit >= 0) {
+    const sfHi = straightHigh(_sm[flushSuit])
+    if (sfHi > 0) return 8 * P5 + sfHi
+  }
+
+  let quad = 0, trip1 = 0, trip2 = 0, pair1 = 0, pair2 = 0
+  for (let r = 14; r >= 2; r--) {
+    const k = _rc[r]
+    if (k === 4 && !quad) quad = r
+    else if (k === 3) { if (!trip1) trip1 = r; else if (!trip2) trip2 = r }
+    else if (k === 2) { if (!pair1) pair1 = r; else if (!pair2) pair2 = r }
+  }
+
+  if (quad) {
+    let k0 = 0
+    for (let r = 14; r >= 2; r--) if (r !== quad && _rc[r] > 0) { k0 = r; break }
+    return 7 * P5 + quad * P4 + quad * P3 + quad * P2 + quad * P1 + k0
+  }
+  if (trip1 && (trip2 || pair1)) {
+    const p = trip2 > pair1 ? trip2 : pair1
+    return 6 * P5 + trip1 * P4 + trip1 * P3 + trip1 * P2 + p * P1 + p
+  }
+  if (flushSuit >= 0) {
+    const fm = _sm[flushSuit]
+    let score = 5 * P5, mult = P4, left = 5
+    for (let r = 14; r >= 2 && left > 0; r--) {
+      if (fm & (1 << r)) { score += r * mult; mult /= 15; left-- }
     }
-  return best
+    return score
+  }
+  const sHi = straightHigh(rankMask)
+  if (sHi > 0) return 4 * P5 + sHi
+  if (trip1) {
+    let k0 = 0, k1 = 0
+    for (let r = 14; r >= 2; r--) {
+      if (r === trip1 || _rc[r] === 0) continue
+      if (!k0) k0 = r; else { k1 = r; break }
+    }
+    return 3 * P5 + trip1 * P4 + trip1 * P3 + trip1 * P2 + k0 * P1 + k1
+  }
+  if (pair1 && pair2) {
+    let k0 = 0
+    for (let r = 14; r >= 2; r--) if (r !== pair1 && r !== pair2 && _rc[r] > 0) { k0 = r; break }
+    return 2 * P5 + pair1 * P4 + pair1 * P3 + pair2 * P2 + pair2 * P1 + k0
+  }
+  if (pair1) {
+    let score = P5 + pair1 * P4 + pair1 * P3, mult = P2, left = 3
+    for (let r = 14; r >= 2 && left > 0; r--) {
+      if (r === pair1 || _rc[r] === 0) continue
+      score += r * mult; mult /= 15; left--
+    }
+    return score
+  }
+  let score = 0, mult = P4, left = 5
+  for (let r = 14; r >= 2 && left > 0; r--) {
+    if (_rc[r] > 0) { score += r * mult; mult /= 15; left-- }
+  }
+  return score
 }
 function padTo5(cards: Card[]): Card[] {
   const out = [...cards]
@@ -405,43 +486,82 @@ function rangeEquityRun(hole: Card[], board: Card[], opponents: number, aggressi
   const nAgg = aggressors === undefined ? opponents : Math.max(0, Math.min(opponents, aggressors))
   const callerA = a * 0.4 // a continuing (calling) range: slightly above random, NOT polarized to value
 
-  const keepProb = (oppHole: Card[], aggr: number, slot: number): number => {
-    let w = 1
-    if (aggr > 0 && board.length >= 3) {
-      // Blend a uniform range with the bet-frequency-shaped (polarized-to-value) range.
-      // The blend ramps to 100% by the time we've seen ~2 barrels, so a barreled range
-      // is fully shaped (weak hands carry little weight) rather than half-uniform air.
-      const blend = Math.min(1, aggr / 0.45)
-      w *= (1 - blend) * 1 + blend * betFrequency(oppHole, board, aggr, donkLead, facingRaise, delayed && slot < nAgg)
-    }
-    // Preflop: THIS opponent's own range when known (the 3-/4-bet level then only weighs
-    // on the player who actually raised), else the pot-type template for everyone.
-    const own = pre?.w[slot]
-    if (own) w *= own[comboKey(oppHole[0], oppHole[1])] ?? 0
-    else if (tier === '3bet' || tier === '4bet') w *= preflopWeight(oppHole[0], oppHole[1], tier)
-    return w
-  }
-
   // Importance sampling: with narrow ranges multiway (a tight UTG opener + two callers) only a
   // handful of the uniform draws carry weight and the equity swung 20 % ⇄ 54 % on 3 hands of
   // range. Keep drawing (same seeded stream → spots that already had enough are UNCHANGED)
   // until the effective sample size (Σw)²/Σw² is decent, up to 8× the budget.
+  // Check preflop range weights BEFORE any 7-card eval and skip zero-weight draws immediately
+  // (exact same RNG stream and bit-for-bit identical math, massively faster on tight ranges).
+  const need = needBoard + opponents * 2
+  const pool = deck.slice()
+  const heroCards = new Array<Card>(7)
+  const oppCards = new Array<Card>(7)
+  const oppHoleBuf: [Card, Card] = [hole[0], hole[1]]
+  for (let i = 0; i < board.length; i++) { heroCards[i + 2] = board[i]; oppCards[i + 2] = board[i] }
+  heroCards[0] = hole[0]; heroCards[1] = hole[1]
+  const boardLen = board.length
+  const preW = pre?.w
   let winW = 0, totW = 0, totW2 = 0
+  const deckLen = deck.length
   for (let it = 0; it < iters || (it < iters * ESS_MAX_MULT && totW * totW < ESS_MIN * totW2); it++) {
-    const need = needBoard + opponents * 2
-    const pool = deck.slice()
+    // Restore canonical deck order so the seeded RNG stream matches deck.slice() bit-for-bit (zero alloc).
+    for (let i = 0; i < deckLen; i++) pool[i] = deck[i]
     for (let i = 0; i < need; i++) {
-      const j = i + Math.floor(rnd() * (pool.length - i))
-      ;[pool[i], pool[j]] = [pool[j], pool[i]]
+      const j = i + Math.floor(rnd() * (deckLen - i))
+      const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp
     }
-    const fullBoard = board.concat(pool.slice(0, needBoard))
-    const heroScore = best7(hole.concat(fullBoard))
-    let p = needBoard, w = 1, beaten = false, tie = 1
+    // Fast preflop rejection pass (zero hand evaluation when any opponent holds a 0-weight combo).
+    let w = 1, p = needBoard
+    if (preW) {
+      for (let o = 0; o < opponents; o++) {
+        const own = preW[o]
+        if (own) {
+          const pw = own[comboKey(pool[p], pool[p + 1])] ?? 0
+          if (pw === 0) { w = 0; break }
+          w *= pw
+        }
+        p += 2
+      }
+    } else if (tier === '3bet' || tier === '4bet') {
+      for (let o = 0; o < opponents; o++) {
+        oppHoleBuf[0] = pool[p]; oppHoleBuf[1] = pool[p + 1]; p += 2
+        const pw = preflopWeight(oppHoleBuf[0], oppHoleBuf[1], tier)
+        if (pw === 0) { w = 0; break }
+        w *= pw
+      }
+    }
+    if (w === 0) continue
+
+    // Postflop bet-frequency weights (still before heroScore so zero-weight skips it too).
+    if (boardLen >= 3) {
+      p = needBoard
+      for (let o = 0; o < opponents; o++) {
+        const aggr = o < nAgg ? a : callerA
+        if (aggr > 0) {
+          oppHoleBuf[0] = pool[p]; oppHoleBuf[1] = pool[p + 1]
+          const blend = Math.min(1, aggr / 0.45)
+          const pw = (1 - blend) + blend * betFrequency(oppHoleBuf, board, aggr, donkLead, facingRaise, delayed && o < nAgg)
+          if (pw === 0) { w = 0; break }
+          w *= pw
+        }
+        p += 2
+      }
+      if (w === 0) continue
+    }
+
+    for (let i = 0; i < needBoard; i++) {
+      const c = pool[i]
+      heroCards[i + boardLen + 2] = c
+      oppCards[i + boardLen + 2] = c
+    }
+
+    const heroScore = best7(heroCards)
+    p = needBoard
+    let beaten = false, tie = 1
     for (let o = 0; o < opponents; o++) {
-      const oh = [pool[p], pool[p + 1]]; p += 2
-      w *= keepProb(oh, o < nAgg ? a : callerA, o) // first nAgg slots = aggressors, rest = callers
-      const sc = best7(oh.concat(fullBoard))
-      if (sc > heroScore) beaten = true
+      oppCards[0] = pool[p]; oppCards[1] = pool[p + 1]; p += 2
+      const sc = best7(oppCards)
+      if (sc > heroScore) { beaten = true; break }
       else if (sc === heroScore) tie++
     }
     totW += w; totW2 += w * w
