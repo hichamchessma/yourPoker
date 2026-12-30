@@ -635,19 +635,27 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   }
   const innerTableRef = useRef<HTMLDivElement>(null)
   const [tableBox, setTableBox] = useState({ w: 0, h: 0 })
+  const [tableOuterBox, setTableOuterBox] = useState({ w: 0, h: 0 })
   useEffect(() => {
-    if (!casinoV2) return
-    const el = innerTableRef.current
-    if (!el) return
+    const outer = tableRef.current
+    const inner = innerTableRef.current
+    if (!outer && !inner) return
     const measure = () => {
-      const r = el.getBoundingClientRect()
-      setTableBox(prev => (prev.w === r.width && prev.h === r.height ? prev : { w: r.width, h: r.height }))
+      if (outer) {
+        const roRect = outer.getBoundingClientRect()
+        setTableOuterBox(prev => (prev.w === roRect.width && prev.h === roRect.height ? prev : { w: roRect.width, h: roRect.height }))
+      }
+      if (inner) {
+        const riRect = inner.getBoundingClientRect()
+        setTableBox(prev => (prev.w === riRect.width && prev.h === riRect.height ? prev : { w: riRect.width, h: riRect.height }))
+      }
     }
     measure()
     const ro = new ResizeObserver(measure)
-    ro.observe(el)
+    if (outer) ro.observe(outer)
+    if (inner) ro.observe(inner)
     return () => ro.disconnect()
-  }, [casinoV2])
+  }, [])
   const [heroBetAmt, setHeroBetAmt] = useState(bbAmt * 2)
   // Custom raise amount visible by default on desktop (⌨ toggles it); folded on a short
   // phone screen, where the sizing chips take its place in the bar.
@@ -749,11 +757,24 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     playerTagsRef.current = n
     return n
   })
-  // Narrow desktop (e.g. sidebar open on a laptop): shrink seats/board slightly so top seats never cover the flop.
-  const narrowDesktop = !portraitTable && !compactTable && tableBox.w > 0 && tableBox.w < 1040
+  // True responsive desktop scaling: design the table ONCE on a canonical 1240×700 canvas and
+  // proportionally scale with a single GPU transform so EVERY seat, badge, stack, card, dealer
+  // and board slot keeps identical proportions at any resolution (with sidebar open or closed).
+  const DESKTOP_W = 1240
+  const DESKTOP_H = 700
+  const useScaledCanvas = !portraitTable && !compactTable && tableOuterBox.w > 0 && tableOuterBox.h > 0
+  const padTopPx = casinoV2 ? 72 : 12
+  const padBotPx = 70
+  const padSidePx = 108 // clears left/right docks cleanly even with the sidebar open
+  const tableScale = useScaledCanvas
+    ? Math.max(0.45, Math.min(1, (tableOuterBox.w - padSidePx) / DESKTOP_W, (tableOuterBox.h - padTopPx - padBotPx) / DESKTOP_H))
+    : 1
+  // Flight/board coordinate space matches the unscaled inner canvas when scaled.
+  const logicalTableW = useScaledCanvas ? DESKTOP_W : tableBox.w
+  const logicalTableH = useScaledCanvas ? DESKTOP_H : tableBox.h
   // Board cards: one line that fits between the side seats on a portrait phone.
-  const boardW = portraitTable ? 37 : compactTable ? 40 : narrowDesktop ? 52 : 62
-  const boardH = portraitTable ? 52 : compactTable ? 56 : narrowDesktop ? 74 : 88
+  const boardW = portraitTable ? 37 : compactTable ? 40 : 62
+  const boardH = portraitTable ? 52 : compactTable ? 56 : 88
   const chipOffset = (l: number, tp: number): { x: number; y: number; py?: number } => portraitTable ? portraitBetOffset(l, tp) : betOffset(l, tp)
   const potPos = portraitTable ? PORTRAIT_POT : POT_POS
   // Phones (portrait AND landscape): the side docks fold into a popover under the top bar
@@ -3941,7 +3962,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             the ✕, or Échap. Only clear a non-film hover (hero coach handles itself). */}
         <div ref={tableRef} className="absolute inset-0 flex items-center justify-center p-2"
           style={portraitTable ? { paddingBottom: 'calc(84px + env(safe-area-inset-bottom))', paddingTop: tournament ? HUD_STRIP_H * 2 + 4 : 4 }
-            : { paddingBottom: compactTable ? 58 : 70, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : casinoV2 && !compactTable ? 72 : 8 }}
+            : { paddingBottom: compactTable ? 58 : padBotPx, paddingTop: compactTable && tournament ? HUD_STRIP_H + 2 : padTopPx }}
           onClick={() => {
             // Click on the felt (not a seat's cards — those stopPropagation) closes any
             // open range / coach card. Explicit dismiss; nothing auto-closes on hover now.
@@ -3950,7 +3971,10 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             heroPanelHoverRef.current = false; setHeroPanelHover(false)
             oppPanelHoverRef.current = false; setOppPanelHover(false)
           }}>
-          <div ref={innerTableRef} className={`relative w-full h-full ${tableShake ? 'table-shake' : ''}`} style={{maxWidth:1240,maxHeight:700,zIndex:2}}>
+          <div ref={innerTableRef} className={`relative ${useScaledCanvas ? 'shrink-0' : 'w-full h-full'} ${tableShake ? 'table-shake' : ''}`}
+            style={useScaledCanvas
+              ? { width: DESKTOP_W, height: DESKTOP_H, transform: `scale(${tableScale})`, transformOrigin: 'center center', zIndex: 2 }
+              : { maxWidth: DESKTOP_W, maxHeight: DESKTOP_H, zIndex: 2 }}>
 
             {/* Table SVG (zIndex: 2 so the dealer bust rests cleanly behind the upper rail) */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none"
@@ -3995,7 +4019,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             {/* Community cards — zIndex: 6 so cards sit cleanly ABOVE TableSVGV2 (zIndex: 2).
                 V2 slides cards from the dealer shoe and performs a crisp two-sided 3D Y-flip. */}
             {gs.phase !== 'idle' && gs.phase !== 'dealing' && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : narrowDesktop ? '39%' : '34%',transform:'translate(-50%,-50%)', zIndex: 6}}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)', zIndex: 6}}>
                 <div className={`flex items-end ${compactTable || portraitTable ? 'gap-1' : 'gap-2'}`}>
                   {gs.community.map((card, i) => (
                     <div key={i} className="relative shrink-0" style={{ width: boardW, height: boardH }}>
@@ -4010,8 +4034,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                             w={boardW}
                             h={boardH}
                             slotGap={compactTable || portraitTable ? 4 : 8}
-                            tableWidth={tableBox.w}
-                            tableHeight={tableBox.h}
+                            tableWidth={logicalTableW}
+                            tableHeight={logicalTableH}
                             portrait={portraitTable}
                             topSeatCentered={!portraitTable && gs.seats.length % 2 === 0}
                             delaySec={burnEnabled && v2TimingNow.burnMs > 0 ? (v2TimingNow.burnMs * 0.72) / 1000 : 0}
@@ -4088,8 +4112,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
-                    : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})`
-                    : narrowDesktop ? `${pos.transform} scale(0.82)` : pos.transform }}
+                    : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
                   isWinner={isWinner}
                   isShowdown={isShowdown}
                   turnSeconds={decisionTimer}
@@ -4224,8 +4247,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             {casinoV2 && (
               <HoleCardFlightLayerV2
                 flights={holeFlights}
-                tableWidth={tableBox.w}
-                tableHeight={tableBox.h}
+                tableWidth={logicalTableW}
+                tableHeight={logicalTableH}
                 compact={compactTable}
                 portrait={portraitTable}
               />
@@ -4235,8 +4258,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             {casinoV2 ? (
               <ChipFlightLayerV2
                 flights={chipFlights}
-                tableWidth={tableBox.w}
-                tableHeight={tableBox.h}
+                tableWidth={logicalTableW}
+                tableHeight={logicalTableH}
                 denominations={tableDenoms}
                 compact={compactTable}
               />
@@ -4276,7 +4299,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
           {/* Action buttons — compact & centred (not full-width) so the felt shows through.
               `relative` anchors the floating raise-preset column; pointer-events re-enabled
               here (the gradient wrapper is click-through). */}
-          <div className={`relative pointer-events-auto flex items-center justify-center max-w-[100vw] overflow-x-hidden ${portraitTable ? 'px-3 gap-2 pt-1 pb-2' : compactTable ? 'flex-wrap px-2 gap-1.5 py-1' : 'px-4 gap-2.5 py-2'}`}>
+          <div className={`relative pointer-events-auto flex items-center justify-center max-w-full ${portraitTable ? 'px-3 gap-2 pt-1 pb-2' : compactTable ? 'flex-wrap px-2 gap-1.5 py-1' : 'flex-wrap px-3 gap-1.5 sm:gap-2.5 py-2'}`}>
             {heroAllInLive ? (
               <div className="flex-1 flex items-center justify-center gap-2">
                 <div className="w-2 h-2 rounded-full bg-purple-400 animate-pulse"/>
