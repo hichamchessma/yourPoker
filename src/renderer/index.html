@@ -1,31 +1,120 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>PokerBrio — Elite Poker Coaching</title>
-    <meta name="description" content="PokerBrio — your real-time AI poker coach, trainer, simulation lab and hand replay. Train, simulate and master poker your way. Coaching, not real-money gambling." />
+    <title>PokerBrio — Coach Poker IA en Temps Réel, Ranges GTO &amp; Entraînement</title>
+    <meta name="description" content="Progresse au poker avec PokerBrio : coach IA en temps réel, ranges préflop GTO &amp; Exploit, cotes du pot, équité, Hand Trainer, cash game, tournois MTT et replay de mains. Formation poker — pas de jeu d'argent réel." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="https://pokerbrio.com/" />
+    <link rel="alternate" hreflang="fr" href="https://pokerbrio.com/" />
+    <link rel="alternate" hreflang="en" href="https://pokerbrio.com/" />
+    <link rel="alternate" hreflang="es" href="https://pokerbrio.com/" />
+    <link rel="alternate" hreflang="x-default" href="https://pokerbrio.com/" />
 
-    <!-- Link previews (TikTok bio, Instagram, Reddit, Discord, X). Scrapers do NOT run
+    <!-- Link previews (Google, TikTok bio, Instagram, Reddit, Discord, X). Scrapers do NOT run
          JS, so everything they need has to live in this static shell. -->
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:locale:alternate" content="es_ES" />
     <meta property="og:site_name" content="PokerBrio" />
-    <meta property="og:title" content="PokerBrio — your real-time poker coach" />
-    <meta property="og:description" content="Play, and a coach explains every decision: equity vs pot odds, your opponent's range narrowing hand by hand, and the line a pro would announce. Training, not real-money gambling." />
+    <meta property="og:title" content="PokerBrio — Coach Poker IA en Temps Réel &amp; Ranges GTO" />
+    <meta property="og:description" content="Joue et comprends chaque décision : équité vs cote du pot, range adverse affinée street par street, plan GTO et mode Pro Exploit. Entraînement poker, pas d'argent réel." />
     <meta property="og:url" content="https://pokerbrio.com/" />
-    <meta property="og:image" content="https://pokerbrio.com/og-image.png" />
+    <meta property="og:image" content="https://pokerbrio.com/og-image-fr.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:alt" content="PokerBrio — poker coaching app" />
+    <meta property="og:image:alt" content="PokerBrio — application de coaching et d'entraînement poker" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="PokerBrio — your real-time poker coach" />
-    <meta name="twitter:description" content="A coach that explains every decision — equity, ranges, and the pro line. Training, not real-money gambling." />
-    <meta name="twitter:image" content="https://pokerbrio.com/og-image.png" />
-    <meta name="twitter:image:alt" content="PokerBrio — poker coaching app" />
+    <meta name="twitter:title" content="PokerBrio — Coach Poker IA en Temps Réel &amp; Ranges GTO" />
+    <meta name="twitter:description" content="Équité, ranges préflop, cotes du pot et coaching live à chaque main. Entraînement poker sans argent réel." />
+    <meta name="twitter:image" content="https://pokerbrio.com/og-image-fr.png" />
+    <meta name="twitter:image:alt" content="PokerBrio — coach poker IA" />
+
+    <!-- Structured data (JSON-LD) for rich Google results -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "PokerBrio",
+            "url": "https://pokerbrio.com/",
+            "logo": "https://pokerbrio.com/pwa-512x512.png"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "PokerBrio",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web, Windows, macOS, Linux",
+            "url": "https://pokerbrio.com/",
+            "description": "Coach poker IA en temps réel avec ranges préflop GTO & Exploit, calcul d'équité, cotes du pot, Hand Trainer, simulation cash game et tournois MTT.",
+            "inLanguage": ["fr", "en", "es"],
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Gratuit",
+                "price": "0",
+                "priceCurrency": "EUR"
+              },
+              {
+                "@type": "Offer",
+                "name": "PokerBrio PRO Mensuel",
+                "price": "14.99",
+                "priceCurrency": "EUR"
+              },
+              {
+                "@type": "Offer",
+                "name": "PokerBrio PRO Annuel",
+                "price": "89.00",
+                "priceCurrency": "EUR"
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "PokerBrio est-il un site de poker en argent réel ?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Non. PokerBrio est une application de coaching et d'entraînement au poker sans argent réel, sans dépôt ni gain monétaire."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Comment progresser rapidement au poker avec PokerBrio ?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "PokerBrio combine un Hand Trainer quotidien, du Cash Game et des tournois MTT avec coach en direct qui explique l'équité, les cotes du pot, les ranges adverses et la ligne GTO ou Pro Exploit à chaque décision."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Quelle est la différence entre le mode GTO et le mode Pro Exploit ?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Le mode GTO propose une stratégie équilibrée difficile à exploiter. Le mode Pro Exploit adapte les sizings, bluffs et value bets au profil réel des adversaires (station, nit, reg, maniac)."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Puis-je utiliser PokerBrio gratuitement ?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Oui. Le plan gratuit donne accès au Hand Trainer, au cash game et aux tournois avec coach en direct, à Range Vision et à l'historique récent. L'abonnement PRO débloque l'accès illimité et le coaching avancé."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
 
     <!-- The webfont is an external request on the critical path — warm the connection
          up front so it doesn't serialise behind the HTML parse. -->
@@ -42,6 +131,20 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:40px auto;padding:24px;font-family:system-ui,sans-serif;color:#f5f5f5;background:#08111f;line-height:1.6;">
+        <h1>PokerBrio — Coach Poker IA en Temps Réel</h1>
+        <p>Entraîne-toi au poker Texas Hold'em avec un coach en direct qui explique chaque décision : équité vs cote du pot, ranges préflop, mode GTO et Pro Exploit, cash game, tournois MTT et replay de mains.</p>
+        <p><strong>100 % formation poker, sans argent réel.</strong></p>
+        <ul>
+          <li><a href="/glossaire-poker.html" style="color:#f5e19a;">Glossaire Poker (47 termes essentiels)</a></li>
+          <li><a href="/guides/cotes-du-pot.html" style="color:#f5e19a;">Guide des cotes du pot et de l'équité</a></li>
+          <li><a href="/guides/ranges-preflop.html" style="color:#f5e19a;">Guide des ranges préflop par position</a></li>
+          <li><a href="/guides/strategie-gto-exploit.html" style="color:#f5e19a;">Stratégie GTO vs Exploit au poker</a></li>
+          <li><a href="/pricing" style="color:#f5e19a;">Tarifs Gratuit &amp; PRO</a></li>
+        </ul>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
