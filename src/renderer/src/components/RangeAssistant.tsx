@@ -710,7 +710,7 @@ function ProPlanBand({ plan, isPro }: { plan: ProPlan; isPro: boolean }) {
       </div>
       <div className="px-3.5 pb-3 pt-1.5" style={isPro ? undefined : { filter: 'blur(6px)', userSelect: 'none', pointerEvents: 'none' }}>
         <p className="text-[17px] font-black tracking-wide" style={{ color: '#e9e2ff' }}>{plan.line}</p>
-        {glossKey && <p className="text-[10px] text-white/45 mt-0.5 leading-snug">{t(glossKey)}</p>}
+        {glossKey && <p className="text-[10px] text-white/45 mt-0.5 leading-snug"><GlossaryText text={t(glossKey)} /></p>}
         {plan.branches.length > 0 && (
           <div className="mt-2.5 space-y-1">
             {plan.branches.map((b, i) => (
@@ -724,7 +724,7 @@ function ProPlanBand({ plan, isPro }: { plan: ProPlan; isPro: boolean }) {
         )}
         <div className="mt-2.5 flex items-start gap-1.5 rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.04)' }}>
           <span className="text-[8px] font-black uppercase tracking-widest mt-0.5 shrink-0" style={{ color: '#a78bfa' }}>{t('plan.turnLabel')}</span>
-          <span className="text-[10.5px] text-white/65 leading-snug">{plan.turn}</span>
+          <span className="text-[10.5px] text-white/65 leading-snug"><GlossaryText text={plan.turn} /></span>
         </div>
       </div>
       {!isPro && (

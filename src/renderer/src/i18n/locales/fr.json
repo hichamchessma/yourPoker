@@ -2332,6 +2332,25 @@
     "multiway": "Un pot joué à 3 joueurs ou plus (plus dur à bluffer qu’à 2).",
     "showdown": "L’abattage final : les cartes sont retournées pour voir qui gagne le pot.",
     "checkRaise": "Checker d’abord pour laisser l’adversaire miser, puis relancer sa mise.",
-    "checkBack": "Checker en dernier (en position) pour voir gratuitement la carte suivante."
+    "checkBack": "Checker en dernier (en position) pour voir gratuitement la carte suivante.",
+    "hitRange": "Les cartes du tableau avantagent souvent les mains qu’il joue (il a souvent touché).",
+    "gto": "Jeu équilibré mathématiquement (Game Theory Optimal), difficile à exploiter.",
+    "ev": "Espérance de gain moyenne sur le long terme (en BB ou en argent).",
+    "overcard": "Carte au-dessus de toutes les autres cartes du tableau (ou de ta paire).",
+    "blocker": "Une de tes cartes réduit les chances que l’adversaire ait une main précise.",
+    "solver": "Logiciel mathématique qui calcule la stratégie théorique optimale.",
+    "kicker": "Carte secondaire qui départage deux mains ayant la même paire.",
+    "underpair": "Paire en main plus petite que les cartes du tableau.",
+    "topPair": "Paire formée avec la carte la plus haute du tableau.",
+    "overpair": "Paire en main plus forte que toutes les cartes du tableau.",
+    "thinValue": "Petite mise de valeur avec une main moyenne, pour être payé par un peu moins bien.",
+    "slowplay": "Jouer volontairement doucement une très grosse main pour piéger l’adversaire.",
+    "float": "Payer une mise avec une main faible en espérant voler le pot plus tard.",
+    "brick": "Carte neutre qui ne change presque rien aux tirages possibles.",
+    "checkFold": "Checker puis se coucher si l’adversaire mise.",
+    "checkCall": "Checker avec l’intention de payer une mise.",
+    "runout": "Les cartes suivantes qui sortent au turn et à la river.",
+    "board": "Les cartes communes posées au centre de la table (flop, turn, river).",
+    "backdoor": "Tirage indirect qui a besoin de toucher les deux prochaines cartes."
   }
 }

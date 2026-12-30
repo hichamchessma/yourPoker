@@ -2332,6 +2332,25 @@
     "multiway": "Un bote entre 3 o más jugadores (más difícil de farolear).",
     "showdown": "El momento final en que se enseñan las cartas para decidir el ganador.",
     "checkRaise": "Pasar primero para que el rival apueste y luego subir su apuesta.",
-    "checkBack": "Pasar en posición para ver gratis la siguiente carta."
+    "checkBack": "Pasar en posición para ver gratis la siguiente carta.",
+    "hitRange": "El board favorece las manos que suele jugar el rival (conecta a menudo).",
+    "gto": "Juego Óptimo por Teoría de Juegos: estrategia equilibrada difícil de explotar.",
+    "ev": "Valor Esperado: ganancia o pérdida media a largo plazo.",
+    "overcard": "Carta más alta que las del board (o que tu pareja).",
+    "blocker": "Una carta tuya que reduce las opciones de que el rival tenga cierta mano.",
+    "solver": "Software matemático que calcula la estrategia teórica óptima.",
+    "kicker": "Carta de apoyo que desempata dos parejas iguales.",
+    "underpair": "Pareja de mano más baja que las cartas del board.",
+    "topPair": "Pareja formada con la carta más alta del board.",
+    "overpair": "Pareja de mano más alta que todas las cartas del board.",
+    "thinValue": "Apuesta pequeña de valor con mano media para cobrar a manos algo peores.",
+    "slowplay": "Jugar despacio una mano enorme para tender una trampa.",
+    "float": "Pagar una apuesta con mano débil buscando llevarse el bote después.",
+    "brick": "Carta neutra que no completa ningún proyecto importante.",
+    "checkFold": "Pasar y retirarse si el rival apuesta.",
+    "checkCall": "Pasar con intención de pagar una apuesta.",
+    "runout": "Las cartas que salen en turn y river.",
+    "board": "Las cartas comunitarias en el centro de la mesa.",
+    "backdoor": "Proyecto indirecto que necesita conectar turn y river."
   }
 }

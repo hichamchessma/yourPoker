@@ -6,6 +6,7 @@ import { Play, ChevronLeft, Trophy, Check, Timer } from 'lucide-react'
 import { generateDecisionSpot, decisionReveal, DECISION_LABEL, type SpotContext, type DecisionSpot } from '../lib/spotTrainer'
 import type { AdviceAction } from '../lib/postflopAdvisor'
 import SpotTable from './SpotTable'
+import { GlossaryText } from './GlossaryText'
 import DecisionMap, { postflopMapNodes } from './DecisionMap'
 
 const ACCENT = '#f0a830' // amber — distinct from the teal "Lecture de spot"
@@ -203,9 +204,9 @@ export default function DecisionTrainer({ onBack }: { onBack: () => void }) {
               <p className="text-[11px] uppercase tracking-widest font-black mb-1.5" style={{ color: picked === spot.correct ? '#4ade80' : '#fbbf24' }}>
                 {picked === spot.correct ? t('decision.revealGood') : picked === ('—' as AdviceAction) ? t('decision.revealTimeout') : t('decision.revealMove')} : <span style={{ color: ACCENT }}>{rev.correctLabel}</span> ({spot.advice.sizingText})
               </p>
-              <p className="text-[12.5px] text-white/85 leading-relaxed mb-1.5">{rev.lesson}</p>
-              <p className="text-[11.5px] leading-relaxed mb-1.5" style={{ color: '#cbe9d8' }}><b style={{ color: '#34d399' }}>{t('decision.twoQ')}</b> {rev.twoQuestions}</p>
-              {rev.sizingTell && <p className="text-[11px] leading-relaxed rounded-lg px-2.5 py-1.5" style={{ background: 'rgba(240,168,48,0.10)', color: 'rgba(255,255,255,0.8)' }}>{rev.sizingTell}</p>}
+              <p className="text-[12.5px] text-white/85 leading-relaxed mb-1.5"><GlossaryText text={rev.lesson} /></p>
+              <p className="text-[11.5px] leading-relaxed mb-1.5" style={{ color: '#cbe9d8' }}><b style={{ color: '#34d399' }}>{t('decision.twoQ')}</b> <GlossaryText text={rev.twoQuestions} /></p>
+              {rev.sizingTell && <p className="text-[11px] leading-relaxed rounded-lg px-2.5 py-1.5" style={{ background: 'rgba(240,168,48,0.10)', color: 'rgba(255,255,255,0.8)' }}><GlossaryText text={rev.sizingTell} /></p>}
               <p className="text-[10px] text-white/45 mt-1.5">{t('decision.equityBucket', { eq: Math.round(rev.equity * 100), bucket: rev.bucket })}</p>
             </div>
             <DecisionMap accent={ACCENT} nodes={postflopMapNodes(spot, t, `${rev.correctLabel} — ${spot.advice.sizingText}`)} />

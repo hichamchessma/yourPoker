@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { motion } from 'framer-motion'
 import { PlayingCard, FaceDown, EmptySlot } from './tableVisuals'
+import { GlossaryText } from './GlossaryText'
 import { SEATS, boardAt, type MScenario, type MState, type MEvent, type MStreet, type MTag, type MStep, type MOpt, type MWhy } from '../lib/marrakechSim'
 import { debriefHand, type Severity, type StepDebrief } from '../lib/handDebrief'
 
@@ -209,22 +210,23 @@ export function DebriefSummary({ steps, modeLabel, label }: { steps: MStep[]; mo
   const { t } = useTranslation()
   const d = debriefHand(steps)
   const col = d.align >= 90 ? '#4ade80' : d.align >= 70 ? '#facc15' : d.align >= 40 ? '#fb923c' : '#f87171'
+  const seen = new Set<string>()
   return (
     <div className="rounded-xl border border-white/10 bg-black/30 p-3 mb-3 space-y-2">
       <div>
         <div className="flex items-baseline justify-between text-[11px]">
-          <span className="font-black text-white/80">{t('dbf.align', { mode: modeLabel, pct: d.align })}</span>
-          <span className="font-black" style={{ color: d.evLoss > 0 ? '#f87171' : '#4ade80' }}>{t('dbf.evGap', { ev: d.evLoss > 0 ? `−${fmt(d.evLoss)}` : '0' })}</span>
+          <span className="font-black text-white/80"><GlossaryText text={t('dbf.align', { mode: modeLabel, pct: d.align })} seen={seen} /></span>
+          <span className="font-black" style={{ color: d.evLoss > 0 ? '#f87171' : '#4ade80' }}><GlossaryText text={t('dbf.evGap', { ev: d.evLoss > 0 ? `−${fmt(d.evLoss)}` : '0' })} seen={seen} /></span>
         </div>
         <div className="mt-1 h-2 rounded-full bg-white/10 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${d.align}%`, background: col }} /></div>
       </div>
       {d.worst ? (
-        <p className="text-[11px] leading-relaxed"><b className="text-red-300">❌ {t('dbf.keyErrTitle')}</b> <span className="text-white/75">{t('dbf.keyError', {
+        <p className="text-[11px] leading-relaxed"><b className="text-red-300">❌ {t('dbf.keyErrTitle')}</b> <span className="text-white/75"><GlossaryText text={t('dbf.keyError', {
           street: t(STREET_KEY[d.worst.street]), choice: label(d.worst, d.worst.choice), best: label(d.worst, d.worst.best), cost: fmt(d.worstLoss),
-        })}</span></p>
+        })} seen={seen} /></span></p>
       ) : <p className="text-[11px] text-emerald-300 font-bold">✅ {t('dbf.noError')}</p>}
-      <p className="text-[11px] leading-relaxed"><b className="text-emerald-300">🎯 {t('dbf.reflexTitle')}</b> <span className="text-white/75">{t('dbf.' + d.reflex)}</span></p>
-      <p className="text-[9px] text-white/30">{t('dbf.evNote')}</p>
+      <p className="text-[11px] leading-relaxed"><b className="text-emerald-300">🎯 {t('dbf.reflexTitle')}</b> <span className="text-white/75"><GlossaryText text={t('dbf.' + d.reflex)} seen={seen} /></span></p>
+      <p className="text-[9px] text-white/30"><GlossaryText text={t('dbf.evNote')} seen={seen} /></p>
     </div>
   )
 }

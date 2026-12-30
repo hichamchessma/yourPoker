@@ -749,9 +749,11 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     playerTagsRef.current = n
     return n
   })
+  // Narrow desktop (e.g. sidebar open on a laptop): shrink seats/board slightly so top seats never cover the flop.
+  const narrowDesktop = !portraitTable && !compactTable && tableBox.w > 0 && tableBox.w < 1040
   // Board cards: one line that fits between the side seats on a portrait phone.
-  const boardW = portraitTable ? 37 : compactTable ? 40 : 62
-  const boardH = portraitTable ? 52 : compactTable ? 56 : 88
+  const boardW = portraitTable ? 37 : compactTable ? 40 : narrowDesktop ? 52 : 62
+  const boardH = portraitTable ? 52 : compactTable ? 56 : narrowDesktop ? 74 : 88
   const chipOffset = (l: number, tp: number): { x: number; y: number; py?: number } => portraitTable ? portraitBetOffset(l, tp) : betOffset(l, tp)
   const potPos = portraitTable ? PORTRAIT_POT : POT_POS
   // Phones (portrait AND landscape): the side docks fold into a popover under the top bar
@@ -3993,7 +3995,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             {/* Community cards — zIndex: 6 so cards sit cleanly ABOVE TableSVGV2 (zIndex: 2).
                 V2 slides cards from the dealer shoe and performs a crisp two-sided 3D Y-flip. */}
             {gs.phase !== 'idle' && gs.phase !== 'dealing' && (
-              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : '34%',transform:'translate(-50%,-50%)', zIndex: 6}}>
+              <div className="absolute left-1/2 -translate-x-1/2" style={{top: portraitTable ? '41%' : narrowDesktop ? '39%' : '34%',transform:'translate(-50%,-50%)', zIndex: 6}}>
                 <div className={`flex items-end ${compactTable || portraitTable ? 'gap-1' : 'gap-2'}`}>
                   {gs.community.map((card, i) => (
                     <div key={i} className="relative shrink-0" style={{ width: boardW, height: boardH }}>
@@ -4086,7 +4088,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     : undefined}
                   avatarSize={compactTable ? (seat.isHero ? 56 : 46) : portraitTable && !seat.isHero ? 46 : 42}
                   style={{ left: pos.left, top: pos.top, transform: compactTable ? `${pos.transform} scale(0.66)`
-                    : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})` : pos.transform }}
+                    : portraitTable ? `${pos.transform} scale(${seat.isHero ? 0.94 : 0.6})`
+                    : narrowDesktop ? `${pos.transform} scale(0.82)` : pos.transform }}
                   isWinner={isWinner}
                   isShowdown={isShowdown}
                   turnSeconds={decisionTimer}

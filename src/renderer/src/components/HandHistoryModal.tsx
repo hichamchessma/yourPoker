@@ -11,6 +11,7 @@ import { motion } from 'framer-motion'
 import { PlayingCard, FaceDown, EmptySlot, ChipStack, FlyingStack, DealerButtonToken, TableSVG } from './tableVisuals'
 import RangeHeatmap from './RangeHeatmap'
 import EquityReasoningBlock from './EquityReasoning'
+import { GlossaryText } from './GlossaryText'
 import { useDevice } from '../lib/useDevice'
 import { money, curSymbol, curIsSuffix } from '../lib/money'
 import { rangeView } from '../lib/rangeEstimator'
@@ -576,11 +577,15 @@ export default function HandHistoryModal({ records, onClose, onRevive, initialId
                       </div>
                       {critique.reasoning && <EquityReasoningBlock r={critique.reasoning} />}
                       <div className="space-y-1.5">
-                        {critique.lines.map((l, i) => (
-                          <p key={i} className="text-[12.5px] text-white/85 leading-relaxed flex gap-1.5">
-                            <span className="mt-0.5" style={{ color: '#c9a227' }}>▸</span>{l}
-                          </p>
-                        ))}
+                        {(() => {
+                          const seen = new Set<string>()
+                          return critique.lines.map((l, i) => (
+                            <p key={i} className="text-[12.5px] text-white/85 leading-relaxed flex gap-1.5">
+                              <span className="mt-0.5" style={{ color: '#c9a227' }}>▸</span>
+                              <span><GlossaryText text={l} seen={seen} /></span>
+                            </p>
+                          ))
+                        })()}
                       </div>
                     </div>
                   </div>

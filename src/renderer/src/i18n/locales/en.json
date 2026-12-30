@@ -2332,6 +2332,25 @@
     "multiway": "A pot played by 3 or more players (harder to bluff than heads-up).",
     "showdown": "The reveal at the end of the hand to see who wins the pot.",
     "checkRaise": "Checking first to let your opponent bet, then raising their bet.",
-    "checkBack": "Checking behind (in position) to take a free card."
+    "checkBack": "Checking behind (in position) to take a free card.",
+    "hitRange": "The board favors the hands your opponent usually plays (they connect often).",
+    "gto": "Game Theory Optimal: mathematically balanced strategy that is hard to exploit.",
+    "ev": "Expected Value: average long-term profit or loss of a play.",
+    "overcard": "A card higher than the board cards (or higher than your pair).",
+    "blocker": "A card you hold that reduces the odds your opponent has a specific hand.",
+    "solver": "Math software that computes the optimal theoretical poker strategy.",
+    "kicker": "Side card that breaks ties between two identical pairs.",
+    "underpair": "A pocket pair lower than the board cards.",
+    "topPair": "A pair made with the highest card on the board.",
+    "overpair": "A pocket pair higher than every card on the board.",
+    "thinValue": "A modest value bet with a medium-strong hand aiming to get called by slightly worse.",
+    "slowplay": "Playing a monster hand passively to trap the opponent into betting.",
+    "float": "Calling a bet lightly planning to take the pot away on a later street.",
+    "brick": "A harmless card that completes no major draw.",
+    "checkFold": "Checking and folding if the opponent bets.",
+    "checkCall": "Checking with the plan to call a bet.",
+    "runout": "The remaining turn and river cards that appear.",
+    "board": "The community cards dealt in the middle of the table.",
+    "backdoor": "An indirect draw that needs both the turn and river to hit."
   }
 }
