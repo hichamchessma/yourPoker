@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { Session, User } from '@supabase/supabase-js'
 import { currentUid, switchUser } from '../lib/userStorage'
 import { isRefused } from '../lib/supabase'
+import { trackAppEvent } from '../lib/analytics'
 
 interface AuthState {
   session: Session | null
@@ -35,10 +36,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const id = session?.user?.id ?? null
     // a token refresh (same account) keeps the "new password" screen, any other account drops it
     const passwordRecovery = id !== null && (!!opts?.recovery || (id === currentUid() && get().passwordRecovery))
+    const prev = currentUid()
     switchUser(id)
     set({ passwordRecovery, session, user: session?.user ?? null, loading: false })
+    if (id && id !== prev && !opts?.recovery) {
+      trackAppEvent('login', { provider: String((session?.user?.app_metadata as any)?.provider ?? 'email') })
+    }
   },
   setLoading: (loading) => set({ loading }),
   setPasswordRecovery: () => set({ passwordRecovery: false }),
-  signOut: () => { switchUser(null); set({ session: null, user: null, passwordRecovery: false }) }
+  signOut: () => {
+    try { sessionStorage.removeItem('pb_login_tracked') } catch { /* ignore */ }
+    switchUser(null)
+    set({ session: null, user: null, passwordRecovery: false })
+  }
 }))

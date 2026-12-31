@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AppLayout from './layouts/AppLayout'
 import SaveNotice from './components/SaveNotice'
@@ -7,6 +7,7 @@ import ProGate from './components/ProGate'
 import GameRoute from './components/GameRoute'
 import { useAuthStore } from './store/authStore'
 import { useIsPro } from './lib/entitlements'
+import { trackPageView } from './lib/analytics'
 
 // ─── Route-level code splitting ──────────────────────────────────────────────
 // EAGER: the three surfaces a first-time visitor actually sees (landing → auth →
@@ -89,6 +90,12 @@ function Gated({ titleKey, descKey, children }: { titleKey: string; descKey: str
   return useIsPro() ? children : <ProGate title={t(titleKey)} desc={t(descKey)} />
 }
 
+function RouteTracker(): null {
+  const { pathname } = useLocation()
+  useEffect(() => { trackPageView(pathname) }, [pathname])
+  return null
+}
+
 function App(): JSX.Element {
   const { session, loading, passwordRecovery } = useAuthStore()
 
@@ -109,6 +116,7 @@ function App(): JSX.Element {
   // the storage warnings sit above the routes: a sign-out the browser refused to record is said on /auth too
   return (
     <>
+    <RouteTracker />
     <SaveNotice />
     <ChunkErrorBoundary>
     <Suspense fallback={<RouteFallback />}>

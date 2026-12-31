@@ -11,12 +11,104 @@
 // The pure rules live in analyticsCore.ts (pinned by the bench).
 import { isElectron } from './platform'
 import { getConsent, subscribeConsent } from './consent'
+import { supabase } from './supabase'
 import {
   providersFor, hasGatedProvider, enqueue, resolveQueue, pixelEventOf, sanitizeProps,
   type AnalyticsEnv, type AnalyticsEvent, type Consent, type Props, type Queued,
 } from './analyticsCore'
 
 export type { AnalyticsEvent }
+export type FirstPartyEvent = AnalyticsEvent | 'page_view' | 'login' | 'pricing_view' | 'game_start'
+
+// ── First-party PokerBrio telemetry (POST /api/track → /admin "Trafic & Activité") ──
+// Ephemeral sessionStorage visitor_id & first-touch attribution (no third-party cookies).
+const FP_VID_KEY = 'pb_vid'
+const FP_ATTR_KEY = 'pb_attr'
+const FP_LOGIN_KEY = 'pb_login_tracked'
+let lastPvKey = ''
+let lastPvAt = 0
+
+interface Attribution { referrer?: string; utmSource?: string; utmMedium?: string; utmCampaign?: string; ref?: string }
+
+function fpVisitorId(): string {
+  try {
+    let id = sessionStorage.getItem(FP_VID_KEY)
+    if (!id) {
+      id = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+      sessionStorage.setItem(FP_VID_KEY, id)
+    }
+    return id
+  } catch { return 'anon' }
+}
+
+function fpAttribution(): Attribution {
+  try {
+    const raw = sessionStorage.getItem(FP_ATTR_KEY)
+    if (raw) return JSON.parse(raw) as Attribution
+    const params = new URLSearchParams(window.location.search)
+    const attr: Attribution = {}
+    if (document.referrer) attr.referrer = document.referrer
+    const us = params.get('utm_source'); if (us) attr.utmSource = us
+    const um = params.get('utm_medium'); if (um) attr.utmMedium = um
+    const uc = params.get('utm_campaign'); if (uc) attr.utmCampaign = uc
+    const ref = params.get('ref'); if (ref) attr.ref = ref
+    sessionStorage.setItem(FP_ATTR_KEY, JSON.stringify(attr))
+    return attr
+  } catch { return {} }
+}
+
+function sendFirstParty(event: FirstPartyEvent, props?: Props, explicitPath?: string): void {
+  if (isElectron || typeof window === 'undefined' || import.meta.env.DEV) return
+  try {
+    const path = (explicitPath ?? window.location.pathname).split('?')[0].split('#')[0] || '/'
+    if (path.startsWith('/admin')) return
+    const payload = {
+      event,
+      path,
+      visitorId: fpVisitorId(),
+      ...fpAttribution(),
+      meta: props ?? {},
+    }
+    void supabase.auth.getSession().then(({ data }) => {
+      const token = data.session?.access_token
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (token) headers.Authorization = `Bearer ${token}`
+      return fetch('/api/track', {
+        method: 'POST',
+        keepalive: true,
+        headers,
+        body: JSON.stringify(payload),
+      })
+    }).catch(() => { /* silent: offline / blocked */ })
+  } catch { /* silent */ }
+}
+
+/** Track a route change in the SPA (deduped against React StrictMode double-effects). */
+export function trackPageView(pathname: string): void {
+  try {
+    const now = Date.now()
+    const key = pathname.split('?')[0].split('#')[0] || '/'
+    if (key === lastPvKey && now - lastPvAt < 800) return
+    lastPvKey = key
+    lastPvAt = now
+    sendFirstParty('page_view', undefined, key)
+  } catch { /* never throw */ }
+}
+
+/** Track a first-party product event (login, pricing_view, game_start, etc.). */
+export function trackAppEvent(event: FirstPartyEvent, props?: Record<string, string | number | boolean>): void {
+  try {
+    const p = sanitizeProps(props)
+    if (import.meta.env.DEV) console.debug('[analytics:fp]', event, p ?? '')
+    if (event === 'login') {
+      try {
+        if (sessionStorage.getItem(FP_LOGIN_KEY) === '1') return
+        sessionStorage.setItem(FP_LOGIN_KEY, '1')
+      } catch { /* ignore */ }
+    }
+    sendFirstParty(event, p)
+  } catch { /* never throw */ }
+}
 
 const clean = (v: unknown): string | undefined => {
   const s = String(v ?? '').replace(/\s+/g, '').replace(/^["']|["']$/g, '')
@@ -136,6 +228,7 @@ export function track(event: AnalyticsEvent, props?: Record<string, string | num
     initAnalytics()
     const p: Props | undefined = sanitizeProps(props)
     if (import.meta.env.DEV) console.debug('[analytics]', event, p ?? '')
+    sendFirstParty(event, p)
     const consent = getConsent()
     if (plausibleOn) w().plausible?.(event, p ? { props: p } : undefined)
     const q: Queued = { event, props: p, at: Date.now() }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Crown, ArrowLeft } from 'lucide-react'
@@ -6,6 +6,7 @@ import { useAuthStore } from '../store/authStore'
 import { useIsPro, startCheckout } from '../lib/entitlements'
 import PricingCards, { type Cycle } from '../components/PricingCards'
 import ManageSubscriptionButton from '../components/ManageSubscriptionButton'
+import { trackAppEvent } from '../lib/analytics'
 
 // In-app Pricing: the SAME grid as the landing (PricingCards). "Passer PRO maintenant" opens a Stripe
 // Checkout Session created server-side for the signed-in account (api/create-checkout-session.ts), so
@@ -16,6 +17,7 @@ export default function PricingPage() {
   const { user } = useAuthStore()
   const isPro = useIsPro()
   const [unavailable, setUnavailable] = useState(false)
+  useEffect(() => { trackAppEvent('pricing_view') }, [])
 
   const goPro = async (cycle: Cycle) => {
     const r = await startCheckout(cycle, user)

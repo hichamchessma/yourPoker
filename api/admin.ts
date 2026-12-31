@@ -24,6 +24,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { bearerOf } from './_account'
 import { purgeAccount } from './_accountOps'
 import { isAdminEmail, isProRow, hasLiveStripe, extendPro, isEditableTable, pkOf, cleanPatch, cleanInsert, EDITABLE_TABLES } from './_admin'
+import { aggregateAnalytics, type AnalyticsRow, type UserSummary } from './_analytics'
 
 const STRIPE = 'https://api.stripe.com/v1'
 
@@ -80,6 +81,64 @@ export default async function handler(req: any, res: any) {
   try {
     switch (action) {
       case 'whoami': { res.status(200).json({ email: me.email }); return }
+
+      case 'analytics': {
+        const days = body.days === 1 ? 1 : body.days === 7 ? 7 : 30
+        const since = new Date(now.getTime() - days * 86_400_000).toISOString()
+        const [evQ, users, subsQ] = await Promise.all([
+          db.from('analytics_events').select('id,created_at,event,path,visitor_id,user_id,referrer,utm_source,utm_medium,utm_campaign,ref,country,device,meta').gte('created_at', since).order('created_at', { ascending: false }).limit(5000),
+          allUsers(db),
+          db.from('subscriptions').select('user_id,status,plan,ls_subscription_id,current_period_end'),
+        ])
+        if (evQ.error) {
+          const msg = String(evQ.error.message ?? '')
+          if (/analytics_events|does not exist|schema cache/i.test(msg)) {
+            res.status(200).json({
+              tableReady: false,
+              telegramConfigured: !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+              days,
+              kpis: { visitors: 0, pageViews: 0, activeUsers: 0, logins: 0, signups: 0, pricingViews: 0, checkoutClicks: 0, gamesStarted: 0, proSubscribed: 0 },
+              funnel: { visitors: 0, signups: 0, pricing: 0, checkout: 0, pro: 0 },
+              daily: [], sources: [], countries: [], devices: [], pages: [], recent: [],
+            })
+            return
+          }
+          throw new Error(msg)
+        }
+        const subs = new Map((subsQ.data ?? []).map((s: any) => [s.user_id, s]))
+        const userMap = new Map<string, UserSummary>(users.map(u => {
+          const s: any = subs.get(u.id) ?? null
+          return [u.id, {
+            id: u.id,
+            email: u.email ?? '',
+            name: (u.user_metadata as any)?.full_name || (u.user_metadata as any)?.name || '',
+            pro: isProRow(s, now),
+            plan: s?.plan ?? null,
+          }]
+        }))
+        const agg = aggregateAnalytics((evQ.data ?? []) as AnalyticsRow[], userMap, days, now)
+        res.status(200).json({
+          tableReady: true,
+          telegramConfigured: !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+          days,
+          ...agg,
+        })
+        return
+      }
+
+      case 'user_activity': {
+        const userId = String(body.userId ?? '')
+        if (!userId) { res.status(400).json({ error: 'bad_user' }); return }
+        const limit = Math.max(1, Math.min(200, Number(body.limit) || 60))
+        const { data, error } = await db.from('analytics_events').select('id,created_at,event,path,referrer,utm_source,ref,country,device,meta').eq('user_id', userId).order('created_at', { ascending: false }).limit(limit)
+        if (error) {
+          if (/analytics_events|does not exist|schema cache/i.test(String(error.message ?? ''))) {
+            res.status(200).json({ tableReady: false, events: [] }); return
+          }
+          throw new Error(error.message)
+        }
+        res.status(200).json({ tableReady: true, events: data ?? [] }); return
+      }
 
       case 'users': {
         const [users, subsQ, customers] = await Promise.all([

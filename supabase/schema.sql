@@ -146,3 +146,33 @@ insert into public.subscriptions (user_id, status, plan, current_period_end)
   select id, 'active', 'admin', null from auth.users
   where lower(email) in ('ton-email@exemple.com')
 on conflict (user_id) do update set status = 'active', plan = 'admin', current_period_end = null, updated_at = now();
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- FIRST-PARTY ANALYTICS (owner back-office /admin → "Trafic & Activité").
+-- Written ONLY by the server (api/track.ts & api/stripe-webhook.ts using service_role).
+-- Read ONLY by api/admin.ts (strictly ADMIN_EMAIL). No client policies on purpose.
+-- Uses an ephemeral sessionStorage visitor_id — no third-party cookies.
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.analytics_events (
+  id           bigserial   primary key,
+  created_at   timestamptz not null default now(),
+  event        text        not null,
+  path         text,
+  visitor_id   text,
+  user_id      uuid        references auth.users(id) on delete set null,
+  referrer     text,
+  utm_source   text,
+  utm_medium   text,
+  utm_campaign text,
+  ref          text,
+  country      text,
+  device       text,
+  meta         jsonb       not null default '{}'::jsonb
+);
+create index if not exists analytics_events_created_idx on public.analytics_events (created_at desc);
+create index if not exists analytics_events_user_idx    on public.analytics_events (user_id, created_at desc);
+create index if not exists analytics_events_event_idx   on public.analytics_events (event, created_at desc);
+
+alter table public.analytics_events enable row level security;
+grant select, insert, delete on public.analytics_events to service_role;
+grant usage, select on sequence public.analytics_events_id_seq to service_role;

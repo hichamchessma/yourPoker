@@ -22,6 +22,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { verifyStripeSignature, processEvent, REVIEW, type Fields, type SubRecord, type WebhookDeps } from './_stripe'
 import { refundDuplicate } from './_refund'
+import { telegramAlertText, sendTelegramAlert } from './_analytics'
 
 // We need the RAW body to verify the signature, so disable Vercel's body parser.
 export const config = { api: { bodyParser: false } }
@@ -100,6 +101,25 @@ export default async function handler(req: any, res: any) {
   try {
     const result = await processEvent(event, depsFor(supabaseUrl, serviceKey, stripeKey))
     if (result.startsWith(REVIEW)) console.error(`[stripe-webhook] ${result}`)        // Vercel logs: a duplicate's refund to settle by hand
+    // Non-blocking first-party telemetry + Telegram alert for brand-new PRO conversions
+    if (event?.type === 'checkout.session.completed' && result.endsWith('→ active')) {
+      try {
+        const obj = event?.data?.object ?? {}
+        const uid = typeof obj?.client_reference_id === 'string' ? obj.client_reference_id : null
+        const email = obj?.customer_details?.email || obj?.customer_email || null
+        const name = obj?.customer_details?.name || null
+        const country = obj?.customer_details?.address?.country || null
+        const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
+        await db.from('analytics_events').insert({
+          event: 'pro_subscribed',
+          path: '/pricing',
+          user_id: uid,
+          country,
+          meta: { amount: typeof obj?.amount_total === 'number' ? obj.amount_total / 100 : null, currency: obj?.currency ?? null },
+        })
+        await sendTelegramAlert(telegramAlertText({ event: 'pro_subscribed', email, name, country }))
+      } catch { /* telemetry never breaks a webhook */ }
+    }
     res.status(200).json({ ok: true, result })
   } catch (e: any) {
     res.status(500).json({ error: String(e?.message ?? e) })
