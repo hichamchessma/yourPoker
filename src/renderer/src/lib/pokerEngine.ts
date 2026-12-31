@@ -50,11 +50,7 @@ export function evalFive(cards: Card[]): number {
 // category to a localized label; the engine stays i18n-free.
 export function bestHandScore(cards: Card[]): { score: number; cat: number } {
   const valid = cards.filter(Boolean) as Card[]
-  if (valid.length < 2) return { score: 0, cat: 0 }
-  if (valid.length < 5) {
-    const pad = [...valid, ...Array(5 - valid.length).fill({ rank: '2', suit: '♠' })]
-    const s = evalFive(pad); return { score: s, cat: Math.floor(s / 15 ** 5) }
-  }
+  if (valid.length < 5) return { score: 0, cat: 0 }
   let best = 0
   for (const c of combos5(valid)) { const s = evalFive(c); if (s > best) best = s }
   return { score: best, cat: Math.floor(best / 15 ** 5) }
@@ -67,15 +63,20 @@ export interface PotSeat { idx: number; totalBet: number; isFolded: boolean }
 // but they are never eligible to win. Returns pots ordered main → outermost side.
 export function computeSidePots(seats: PotSeat[]): { amount: number; eligible: number[] }[] {
   const pots: { amount: number; eligible: number[] }[] = []
+  let orphanedDead = 0
   const pool = seats.filter(s => s.totalBet > 0).map(s => ({ idx: s.idx, amount: s.totalBet, folded: s.isFolded }))
   while (pool.length > 0) {
     const min = Math.min(...pool.map(p => p.amount))
     const potAmt = min * pool.length
     const eligible = pool.filter(p => !p.folded).map(p => p.idx)
-    pots.push({ amount: potAmt, eligible })
+    if (eligible.length > 0) pots.push({ amount: potAmt, eligible })
+    else orphanedDead += potAmt
     for (let i = pool.length - 1; i >= 0; i--) { pool[i].amount -= min; if (pool[i].amount === 0) pool.splice(i, 1) }
   }
-  return pots.filter(p => p.amount > 0 && p.eligible.length > 0)
+  const out = pots.filter(p => p.amount > 0)
+  // Conservation invariant: fold-only excess joins the main pot instead of vanishing.
+  if (orphanedDead > 0 && out.length > 0) out[0] = { ...out[0], amount: out[0].amount + orphanedDead }
+  return out
 }
 
 // Award chips to winners. Pure so the bench can assert chip conservation directly.
@@ -116,11 +117,11 @@ export function distributePayouts(
 // ── Bet / raise resolution + the incomplete-raise rule ──────────────────────
 export type ActionType = 'FOLD' | 'CHECK' | 'CALL' | 'BET' | 'RAISE' | 'ALL-IN'
 export interface BetSeat { bet: number; stack: number; totalBet: number; actedLevel?: number; isFolded?: boolean }
-export interface BetTable { currentBet: number; minRaise: number; raiseLevel?: number }
+export interface BetTable { currentBet: number; minRaise: number; raiseLevel?: number; lastFullBet?: number }
 export interface BetResult {
   bet: number; stack: number; totalBet: number; actedLevel: number
   isFolded: boolean; isAllIn: boolean
-  currentBet: number; minRaise: number; raiseLevel: number
+  currentBet: number; minRaise: number; raiseLevel: number; lastFullBet: number
   committed: number          // chips this seat just put in (pot delta)
   action: ActionType         // the EFFECTIVE base action (after any demotion)
   lastAction: string         // display/record label, e.g. "RAISE $300", "ALL-IN", "CALL"
@@ -150,6 +151,7 @@ export function resolveAction(seat: BetSeat, action: string, rawAmount: number, 
   const facingBet = table.currentBet > bet
   const reopened = (table.raiseLevel ?? 0) > (seat.actedLevel ?? -1)
   let act: ActionType = action as ActionType
+  if (facingBet && act === 'CHECK') act = 'FOLD'
   if (facingBet && !reopened) {
     if (act === 'BET' || act === 'RAISE') act = 'CALL'
     else if (act === 'ALL-IN' && bet + stack > table.currentBet) act = 'CALL'
@@ -195,15 +197,19 @@ export function resolveAction(seat: BetSeat, action: string, rawAmount: number, 
 
   if (!isFolded && stack <= 0) isAllIn = true
 
-  // Re-open tracking: a FULL bet/raise (increment ≥ the prior min-raise) bumps the
-  // raise level; an incomplete all-in (or a demoted call) does not.
+  // Re-open tracking (TDA Rule 47): cumulative increments since `lastFullBet` ≥ minRaise
+  // reopen the action for everyone who already acted (handles consecutive short all-ins).
   let raiseLevel = table.raiseLevel ?? 0
+  let lastFullBet = table.lastFullBet ?? table.currentBet
   let actedLevel = seat.actedLevel ?? -1
   if (act !== 'FOLD') {
-    const raisedBy = newBet - table.currentBet
-    if (raisedBy > 0 && raisedBy >= table.minRaise) raiseLevel += 1
+    const cumRaise = newBet - lastFullBet
+    if (cumRaise > 0 && cumRaise >= table.minRaise) {
+      raiseLevel += 1
+      lastFullBet = newBet
+    }
     actedLevel = raiseLevel
   }
 
-  return { bet, stack, totalBet, actedLevel, isFolded, isAllIn, currentBet: newBet, minRaise: newMinRaise, raiseLevel, committed, action: act, lastAction, amount }
+  return { bet, stack, totalBet, actedLevel, isFolded, isAllIn, currentBet: newBet, minRaise: newMinRaise, raiseLevel, lastFullBet, committed, action: act, lastAction, amount }
 }

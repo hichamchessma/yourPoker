@@ -87,6 +87,7 @@ interface GState {
   // Count of FULL bets/raises on the current street (incomplete all-ins don't bump it).
   // Re-raising is only re-opened to a seat whose actedLevel is below this. Reset each street.
   raiseLevel?: number
+  lastFullBet?: number
   dealerIdx: number; handNum: number; log: string[]; winners: number[]
   paused: boolean; autoRunning: boolean
 }
@@ -986,6 +987,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       if (tournament && r.tour) {
         tourRegisteredRef.current = true   // resuming a tournament already under way
         tourRef.current = { ...tourRef.current, ...(r.tour.ref as typeof tourRef.current) }
+        if (typeof (r.tour.ref as any).buyIns === 'number' && (r.tour.ref as any).buyIns >= 1) tourBuyInsRef.current = (r.tour.ref as any).buyIns
         autoStartedRef.current = true
         setTourLevelIdx(tourRef.current.levelIdx)
         setTourHud({ playersLeft: tourRef.current.playersLeft, secondsLeft: tourRef.current.secondsLeft })
@@ -1368,7 +1370,6 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   }
 
   function updateSeatsForHand(seats: Seat[], dealerIdx: number): Seat[] {
-    const positions = POS[numPlayers] ?? POS[6]
     // Decide who is dealt out this hand: the hero if they chose to sit out, and
     // anyone with no chips left (busted / eliminated). Sitting-out players start
     // the hand "folded" so every action/contention filter skips them.
@@ -1382,15 +1383,28 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       return { ...t, isSittingOut: (t.isHero && sitOutRef.current) || t.stack <= 0 || t.isEliminated }
     })
     const { sbIdx, bbIdx } = findBlinds(prepared, dealerIdx)
+    const aliveIdxs = prepared.filter(s => !s.isSittingOut).map(s => s.idx)
+    const activeCount = Math.max(2, aliveIdxs.length)
+    const positions = POS[activeCount] ?? POS[numPlayers] ?? POS[6]
     const n = prepared.length
+    const posByIdx: Record<number, string> = {}
+    if (aliveIdxs.length > 0) {
+      let step = 0
+      for (let off = 0; off < n; off++) {
+        const idx = (dealerIdx + off) % n
+        if (!prepared[idx].isSittingOut) {
+          posByIdx[idx] = positions[step] ?? `S${idx + 1}`
+          step++
+        }
+      }
+    }
     return prepared.map((s, i) => ({
       ...s,
       isDealer: i === dealerIdx,
       isSB: i === sbIdx,
       isBB: i === bbIdx,
-      // Position is relative to the dealer button: offset 0 = BTN, then SB, BB,
-      // UTG … so the labels rotate every hand as the button moves.
-      position: positions[((i - dealerIdx) % n + n) % n] ?? `S${i+1}`,
+      // Position is relative to the dealer button among ALIVE players (so HU final table is BTN/SB & BB).
+      position: posByIdx[i] ?? (positions[((i - dealerIdx) % n + n) % n] ?? `S${i+1}`),
       holeCards: [null, null],
       bet: 0, totalBet: 0, actedLevel: -1,   // fresh hand → nobody has acted yet (else a stale
       // raise level from the previous hand blocks re-raising — "RAISE button missing" bug)
@@ -1641,7 +1655,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const r = resolveAction(
       { bet: seat.bet, stack: seat.stack, totalBet: seat.totalBet, actedLevel: seat.actedLevel, isFolded: seat.isFolded },
       action, rawAmount,
-      { currentBet: currentGs.currentBet, minRaise: currentGs.minRaise, raiseLevel: currentGs.raiseLevel },
+      { currentBet: currentGs.currentBet, minRaise: currentGs.minRaise, raiseLevel: currentGs.raiseLevel, lastFullBet: currentGs.lastFullBet },
     )
     seat.bet = r.bet; seat.stack = r.stack; seat.totalBet = r.totalBet; seat.actedLevel = r.actedLevel
     seat.isFolded = r.isFolded; seat.isAllIn = r.isAllIn
@@ -1661,6 +1675,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const newBet = r.currentBet
     const newMinRaise = r.minRaise
     const newRaiseLevel = r.raiseLevel
+    const newLastFullBet = r.lastFullBet
 
     // 🔊 Sound for the action (all-in trumps the base action).
     {
@@ -1698,6 +1713,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       currentBet: newBet,
       minRaise: newMinRaise,
       raiseLevel: newRaiseLevel,
+      lastFullBet: newLastFullBet,
       log: newLog,
     }
   }
@@ -1809,7 +1825,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // Slide every committed bet into the central pot, then reset the bets.
     const collectMs = collectBetsToPot(state.seats)
     const seats = state.seats.map(s => ({ ...s, bet: 0, lastAction: null, isActive: false, actedLevel: -1 }))
-    const newState = { ...state, seats, currentBet: 0, minRaise: bbAmt, raiseLevel: 0 }
+    const newState = { ...state, seats, currentBet: 0, minRaise: tourBlinds().bb, raiseLevel: 0, lastFullBet: 0 }
 
     if (newState.phase === 'river' || newState.phase === 'showdown') {
       // Clear the front bets now so they merge into the pot, then reveal — but only
@@ -1928,7 +1944,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // Record phase event
     recordAction({ phase, seatIdx: -1, name: '', isHero: false, actionType: PHASE_LABEL[phase], amount: 0 }, state.pot)
 
-    const newState = { ...state, deck, community, phase, currentBet: 0, minRaise: bbAmt, raiseLevel: 0,
+    const newState = { ...state, deck, community, phase, currentBet: 0, minRaise: tourBlinds().bb, raiseLevel: 0, lastFullBet: 0,
       seats: state.seats.map(s => ({ ...s, actedLevel: -1 })) }
     setGs(newState)
     gsRef.current = newState
@@ -2013,7 +2029,20 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const totalContested = evaluated.reduce((a, s) => a + (s.totalBet || 0), 0)
     const deadMoney = Math.max(0, state.pot - totalContested)
     const payouts = distributePayouts(sidePots, deadMoney, contenders.map(c => c.idx), scoreByIdx, state.dealerIdx, state.seats.length)
-    const winnerSet = new Set<number>(Object.keys(payouts).map(Number).filter(idx => payouts[idx] > 0))
+    // Only players who won a CONTESTED pot (eligible >= 2) are marked winners; an uncalled-bet
+    // refund (single-eligible side pot) is returned silently without claiming victory.
+    const contestedWinnerSet = new Set<number>()
+    const contestedPots = sidePots.length > 0
+      ? sidePots.map((p, i) => i === 0 ? { ...p, amount: p.amount + Math.max(0, deadMoney) } : p)
+      : (contenders.length > 0 && deadMoney > 0 ? [{ amount: deadMoney, eligible: contenders.map(c => c.idx) }] : [])
+    for (const sp of contestedPots) {
+      if (sp.eligible.length < 2 || sp.amount <= 0) continue
+      const best = Math.max(...sp.eligible.map(scoreByIdx))
+      for (const idx of sp.eligible) if (scoreByIdx(idx) === best) contestedWinnerSet.add(idx)
+    }
+    const winnerSet = contestedWinnerSet.size > 0
+      ? contestedWinnerSet
+      : new Set<number>(Object.keys(payouts).map(Number).filter(idx => payouts[idx] > 0))
 
     // ── International showdown order + muck rules ──
     // The last aggressor (last bet/raise/all-in) shows first; if there was no bet
@@ -2335,6 +2364,21 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const cur = gsRef.current
     const baseCfg = { ...cfg } as Record<string, unknown>
     delete baseCfg.resume
+    if (cur.phase === 'showdown') {
+      // Prevent F5/Quit rollback during the 3.8s showdown display: persist the POST-showdown stacks
+      // as a clean boundary (live cleared) so the finished hand can never be undone.
+      const nextSeats = cur.seats.map(s => ({
+        ...s, holeCards: [null, null] as [Card | null, Card | null], cardsFaceUp: false,
+        bet: 0, totalBet: 0, actedLevel: -1, isFolded: s.isSittingOut || s.isEliminated || s.stack <= 0,
+        isAllIn: false, isActive: false, lastAction: null, isWinner: undefined, handStrength: undefined, handScore: undefined, fire: undefined,
+      }))
+      const label = buildResumeLabel(nextSeats, (cur.handNum || boundary.prevHandNum) + 1)
+      saveResumable(sessionFormat, {
+        cfg: baseCfg, seats: nextSeats, dealerIdx: cur.dealerIdx, prevHandNum: cur.handNum || boundary.prevHandNum,
+        tour: tournament ? { ref: { ...tourRef.current } } : undefined, label, savedAt: Date.now(),
+      }, owner)
+      return
+    }
     const isMidHand =
       cur.phase === 'preflop' || cur.phase === 'flop' || cur.phase === 'turn' || cur.phase === 'river'
     const seatsForLabel = isMidHand && cur.seats.length ? cur.seats : boundary.seats
@@ -2422,21 +2466,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
 
     // Antes go straight into the pot: tournament = a single BIG-BLIND ANTE (paid by
     // the BB), cash = the legacy per-seat ante.
+    // Post blinds FIRST (TDA Rule 25), then BB ante from remaining stack so a short-stacked
+    // BB always posts a blind (totalBet > 0) and stays eligible for the main pot even with the nuts.
     let pot = 0
-    if (anteA > 0) {
-      if (tournament) {
-        // BB ante is DEAD money (not the BB's contested wager): it must NOT go into the BB's
-        // `totalBet`, or computeSidePots (which layers by totalBet) carves a phantom side pot
-        // that only the BB is eligible for → the ante is handed back to the BB every hand it
-        // loses (and destroyed if the BB folds). Kept out of totalBet, it's reconciled into
-        // the MAIN pot at showdown as dead money (see `deadMoney` there).
-        const a = Math.min(anteA, bbSeat.stack); bbSeat.stack -= a; pot += a
-      } else {
-        seats.forEach(s => { const ante = Math.min(anteA, s.stack); s.stack -= ante; s.totalBet += ante; pot += ante })
-      }
-    }
-
-    // Post blinds — these sit as bet stacks in front of SB/BB until collected
     const sbPost = Math.min(sbA, sbSeat.stack)
     sbSeat.stack -= sbPost; sbSeat.bet = sbPost; sbSeat.totalBet += sbPost
     if (sbSeat.stack <= 0) sbSeat.isAllIn = true // posted the blind all-in
@@ -2447,6 +2479,21 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     if (bbSeat.stack <= 0) bbSeat.isAllIn = true
     pot += bbPost
 
+    if (anteA > 0) {
+      if (tournament) {
+        // BB ante is DEAD money (not the BB's contested wager): kept out of totalBet so
+        // computeSidePots never carves a phantom single-eligible side pot for the BB.
+        const a = Math.min(anteA, bbSeat.stack); bbSeat.stack -= a; pot += a
+      } else {
+        seats.forEach(s => {
+          if (s.isSittingOut || s.isEliminated || s.stack <= 0) return
+          const ante = Math.min(anteA, s.stack)
+          s.stack -= ante; s.totalBet += ante; pot += ante
+          if (s.stack <= 0) s.isAllIn = true
+        })
+      }
+    }
+
     // Record blind actions
     recordAction({ phase: 'preflop', seatIdx: sbIdx, name: sbSeat.name, isHero: sbSeat.isHero, actionType: 'SB', amount: sbPost }, pot)
     recordAction({ phase: 'preflop', seatIdx: bbIdx, name: bbSeat.name, isHero: bbSeat.isHero, actionType: 'BB', amount: bbPost }, pot)
@@ -2454,7 +2501,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const newState: GState = {
       phase: 'dealing',
       deck, seats, community: [null,null,null,null,null],
-      pot, currentBet: bbA, minRaise: bbA, raiseLevel: 0,
+      pot, currentBet: bbA, minRaise: bbA, raiseLevel: 0, lastFullBet: bbA,
       actQueue: [], dealerIdx, handNum,
       log: [`=== Main #${handNum} ===`, `Dealer: ${seats[dealerIdx]?.name}`, `SB: ${sbSeat.name} (${sbPost})`, `BB: ${bbSeat.name} (${bbPost})`],
       winners: [], paused: false, autoRunning: true,
@@ -2533,10 +2580,15 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       life.later(() => startStreet(gsRef.current, firstToAct), 420)
     } else {
       const potChips = Math.max(0, Math.round(sc.potBB * bbAmt))
-      const share = n > 0 ? Math.round(potChips / n) : 0
-      seats = seats.map(s => ({ ...s, stack: Math.max(0, s.stack - share), totalBet: share }))
-      const pot = share * n
-      seats.forEach(s => { handStartStacksRef.current[s.idx] = s.stack + share })
+      const rawShare = n > 0 ? Math.round(potChips / n) : 0
+      let actualPot = 0
+      seats = seats.map(s => {
+        const take = Math.min(s.stack, rawShare)
+        actualPot += take
+        return { ...s, stack: s.stack - take, totalBet: take, isAllIn: s.stack - take === 0 }
+      })
+      const pot = actualPot
+      seats.forEach(s => { handStartStacksRef.current[s.idx] = s.stack + s.totalBet })
       // Street markers so the coach / history see the right board context.
       recordAction({ phase: 'preflop', seatIdx: -1, name: '', isHero: false, actionType: PHASE_LABEL.preflop, amount: 0 }, pot)
       if (boardCount >= 3) recordAction({ phase: 'flop', seatIdx: -1, name: '', isHero: false, actionType: PHASE_LABEL.flop, amount: 0 }, pot)
@@ -2659,7 +2711,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     record.players.forEach(p => { handStartStacksRef.current[p.idx] = p.startStack })
 
     const state: GState = {
-      phase, deck, seats, community, pot: step.pot, currentBet, minRaise: Math.max(bbAmt, rlMin), raiseLevel,
+      phase, deck, seats, community, pot: step.pot, currentBet, minRaise: Math.max(recBB, rlMin), raiseLevel,
       actQueue: [], dealerIdx, handNum: record.handNum,
       log: [i18n.t('xtra.simLog', { phase: i18n.t('phase.' + phase) }) as string], winners: [],
       paused: false, autoRunning: true,
@@ -2954,12 +3006,14 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   }
 
   // Tournament re-entry: a fresh starting stack, field grows back by one, resume.
+  // Never allowed once the final table is reached.
   function reEnterTournament() {
-    if (!tournament) return
+    if (!tournament || tourRef.current.finalTable) return
     tourRef.current.busted = false
     tourRef.current.playersLeft += 1
     savedSessionRef.current = false   // allow the FINAL bullet's result to be recorded (was one-shot)
     tourBuyInsRef.current += 1         // another buy-in paid → net accounts for it at the end
+    ;(tourRef.current as any).buyIns = tourBuyInsRef.current
     setTourResult(null)
     rebuyHero(tournament.startBB * tourLevels[0].bb)
   }
@@ -3359,7 +3413,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     }
     const sp = computeSidePots(gs.seats)
     if (sp.length <= 1) return collectedPot > 0 ? [{ label: 'Pot', amount: collectedPot }] : []
-    return sp.map((p, i) => ({ label: i === 0 ? 'Main' : `Side ${i}`, amount: p.amount }))
+    const deadMoney = Math.max(0, gs.pot - gs.seats.reduce((a, s) => a + (s.totalBet || 0), 0))
+    return sp.map((p, i) => ({ label: i === 0 ? 'Main' : `Side ${i}`, amount: i === 0 ? p.amount + deadMoney : p.amount }))
   }, [casinoV2, gs.pot, gs.seats, collectedPot])
 
   // Reset the raise amount to a sensible default each time it becomes the hero's turn.

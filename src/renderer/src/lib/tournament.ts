@@ -63,9 +63,19 @@ export function payoutTable(
   const wsum = weights.reduce((a, b) => a + b, 0)
   // min-cash floor + geometric bonus; fix the rounding remainder onto 1st place.
   const raw = weights.map(w => minCash + (w / wsum) * bonusPool)
-  const rounded = raw.map(a => Math.max(1, Math.round(a)))
-  const diff = prizePool - rounded.reduce((a, b) => a + b, 0)
-  rounded[0] += diff
+  const rounded = raw.map(a => Math.max(0, Math.round(a)))
+  const diff = Math.round(prizePool) - rounded.reduce((a, b) => a + b, 0)
+  if (diff >= 0) {
+    rounded[0] += diff
+  } else {
+    // Shave rounding excess from the bottom paid places first so 1st place never drops below 2nd.
+    let rem = -diff
+    for (let i = rounded.length - 1; i >= 0 && rem > 0; i--) {
+      const take = Math.min(rem, Math.max(0, rounded[i] - (i === 0 ? 1 : 0)))
+      rounded[i] -= take
+      rem -= take
+    }
+  }
   return rounded.map((amount, i) => ({ place: i + 1, amount }))
 }
 

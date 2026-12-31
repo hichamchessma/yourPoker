@@ -45,7 +45,7 @@ export function getDealTiming(speed: DealerSpeed): DealTiming {
 /** Percentage center of board card slot `i` (0..4) inside the table container. */
 export function getBoardSlotPct(i: number, portrait: boolean): { x: number; y: number } {
   const y = portrait ? 41 : 34
-  const spread = portrait ? 13 : 6.6
+  const spread = portrait ? 13 : 5.65
   return { x: 50 + (i - 2) * spread, y }
 }
 
