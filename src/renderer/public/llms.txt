@@ -1,0 +1,25 @@
+# PokerBrio
+
+> PokerBrio (https://pokerbrio.com) is a Texas Hold'em poker training and real-time coaching web application (FR / EN / ES). No real-money gambling — educational coaching tool only.
+
+## Core Features
+- Real-time GTO & PRO Exploit AI coach (preflop ranges, postflop sizing, equity vs range, pot odds, board texture)
+- Live Cash Game & MTT Tournament tables (6-max & 9-max, configurable blinds, bot profiles, dealer animations, instant resume)
+- Hand Trainer (preflop RFI, defense, borderline spots, Barrel Mastery, Marrakech Turbo Sim)
+- Hand History Replay & Quantified BB Debrief
+- Interactive Poker Glossary (47 terms explained simply in FR, EN, ES)
+
+## Pricing
+- Free: 8 hands/day + live table & Hand Trainer
+- PRO Monthly: €14.99/month
+- PRO Yearly: €89/year (€7.42/month)
+
+## Key Pages
+- Home: https://pokerbrio.com/
+- Pricing: https://pokerbrio.com/pricing
+- Glossary (FR): https://pokerbrio.com/glossaire-poker.html
+- Glossary (EN): https://pokerbrio.com/poker-glossary.html
+- Glossary (ES): https://pokerbrio.com/glosario-poker.html
+- Guide — Pot Odds (FR): https://pokerbrio.com/guides/cotes-du-pot.html
+- Guide — Preflop Ranges (FR): https://pokerbrio.com/guides/ranges-preflop.html
+- Guide — GTO vs Exploit (FR): https://pokerbrio.com/guides/strategie-gto-exploit.html

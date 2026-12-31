@@ -180,7 +180,7 @@ export default function ProfilePage() {
                       <span className="block text-[9px] text-white/35 truncate">{s.subtitle}</span>
                     </span>
                     <span className={`text-[11px] font-black font-mono flex-shrink-0 ${s.resultBB > 0 ? 'text-emerald-400' : s.resultBB < 0 ? 'text-red-400' : 'text-white/40'}`}>
-                      {s.resultBB > 0 ? '+' : ''}{s.kind === 'tournament' ? `$${Math.abs(s.resultBB).toLocaleString()}` : `${s.resultBB}BB`}
+                      {s.resultBB > 0 ? '+' : s.resultBB < 0 ? '-' : ''}{s.kind === 'tournament' ? `$${Math.abs(s.resultBB).toLocaleString()}` : `${Math.abs(s.resultBB)}BB`}
                     </span>
                   </button>
                 ))}

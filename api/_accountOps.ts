@@ -23,6 +23,8 @@ export async function purgeAccount(db: SupabaseClient, userId: string, stripeKey
     const { error } = await db.from(table).delete().eq('user_id', userId)
     if (error) throw new Error(`${table}: ${error.message}`)
   }
+  // GDPR erasure for first-party analytics (soft-skip if table isn't provisioned yet)
+  try { await db.from('analytics_events').delete().eq('user_id', userId) } catch { /* ignore */ }
   const { error: delErr } = await db.auth.admin.deleteUser(userId)
   if (delErr) throw new Error(delErr.message)
   return { ok: true }

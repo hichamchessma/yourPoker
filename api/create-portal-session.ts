@@ -17,6 +17,7 @@ const STRIPE = 'https://api.stripe.com/v1'
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); res.status(405).json({ error: 'method_not_allowed' }); return }
+  res.setHeader('Cache-Control', 'no-store')
 
   const supabaseUrl = process.env.SUPABASE_URL
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY

@@ -13,9 +13,12 @@ export default function LegalLinks({ className = '' }: { className?: string }) {
   const lang = (i18n.language || 'fr').slice(0, 2)
   const glossaryHref = lang === 'es' ? '/glosario-poker.html' : lang === 'en' ? '/poker-glossary.html' : '/glossaire-poker.html'
   const glossaryText = lang === 'es' ? 'Glosario' : lang === 'en' ? 'Glossary' : 'Glossaire'
+  const guideText = lang === 'es' ? 'Guías' : lang === 'en' ? 'Guides' : 'Guides'
   return (
     <nav aria-label={t('legal.docsAria')} className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 ${className}`}>
       <a href={glossaryHref} className="hover:text-white/70 underline-offset-2 hover:underline transition-colors">{glossaryText}</a>
+      <span aria-hidden className="opacity-60">·</span>
+      <a href="/guides/cotes-du-pot.html" className="hover:text-white/70 underline-offset-2 hover:underline transition-colors">{guideText}</a>
       <span aria-hidden className="opacity-60">·</span>
       {LEGAL_DOCS.map((doc, i) => (
         <Fragment key={doc}>

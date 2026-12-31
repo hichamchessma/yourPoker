@@ -127,6 +127,9 @@ function App(): JSX.Element {
       {/* Public legal pages (no session needed, outside AppLayout): /legal/mentions · cgv · privacy · contact */}
       <Route path="/legal" element={<Navigate to="/legal/mentions" replace />} />
       <Route path="/legal/:doc" element={<LegalPage />} />
+      <Route path="/pricing" element={session ? <AppLayout key={session.user.id} /> : <div className="h-screen w-screen overflow-hidden"><PricingPage /></div>}>
+        {session && <Route index element={<PricingPage />} />}
+      </Route>
       <Route path="/admin" element={session ? <AdminPage key={session.user.id} /> : <Navigate to="/welcome" replace />} />
       {/* key = the account: switching user rebuilds every page (a token refresh keeps the id → no remount) */}
       <Route
@@ -140,7 +143,6 @@ function App(): JSX.Element {
         <Route path="tournament" element={<TournamentSetupPage />} />
         <Route path="simulation" element={<Gated titleKey="pricing.gateSimTitle" descKey="pricing.gateSimDesc"><SimulationPage /></Gated>} />
         <Route path="leaderboard" element={<LeaderboardPage />} />
-        <Route path="pricing" element={<PricingPage />} />
         <Route path="setup" element={<Gated titleKey="pricing.gateScenTitle" descKey="pricing.gateScenDesc"><SetupPositionPage /></Gated>} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="history" element={<HistoryPage />} />

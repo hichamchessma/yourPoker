@@ -33,16 +33,21 @@ function originOf(raw: unknown, allowHttpLocalhost: boolean): string | null {
   } catch { return null }
 }
 
-/** Where the portal's "back" link lands: APP_URL if set (http(s)), else the request Origin if it is
- *  https (or a local dev server), else the production app — always + /profile. Never a path or
- *  query taken from the request. */
+const TRUSTED_REQ_ORIGIN_RE = /^https:\/\/([a-z0-9-]+\.)*(pokerbrio\.com|vercel\.app)$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i
+
+/** Where the portal's "back" link lands: APP_URL if set (http(s)), else the request Origin ONLY if
+ *  it belongs to pokerbrio.com / vercel.app / localhost dev, else the production app + /profile. */
 export function portalReturnUrl(appUrl: unknown, requestOrigin: unknown): string {
   return appOrigin(appUrl, requestOrigin) + PORTAL_RETURN_PATH
 }
 
-/** The app's origin for a Stripe return link: APP_URL, else an https (or local dev) request Origin, else production. */
+/** The app's origin for a Stripe return link: APP_URL, else a trusted request Origin, else production. */
 export function appOrigin(appUrl: unknown, requestOrigin: unknown): string {
-  return originOf(appUrl, true) ?? originOf(requestOrigin, true) ?? DEFAULT_APP_URL
+  const explicit = originOf(appUrl, true)
+  if (explicit) return explicit
+  const reqOrig = originOf(requestOrigin, true)
+  if (reqOrig && TRUSTED_REQ_ORIGIN_RE.test(reqOrig)) return reqOrig
+  return DEFAULT_APP_URL
 }
 
 /** Stripe subscription JSON → its customer id (string, or an expanded object). */

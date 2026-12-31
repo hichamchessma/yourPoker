@@ -110,7 +110,7 @@ drop policy if exists "usage update own" on public.daily_usage;
 create policy "usage update own" on public.daily_usage for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 -- no delete policy on purpose
 
-create or replace function public.daily_usage_monotonic() returns trigger language plpgsql as $$
+create or replace function public.daily_usage_monotonic() returns trigger language plpgsql set search_path = '' as $$
 begin
   new.hands      := greatest(new.hands, old.hands);
   new.premium    := greatest(new.premium, old.premium);
@@ -172,6 +172,8 @@ create table if not exists public.analytics_events (
 create index if not exists analytics_events_created_idx on public.analytics_events (created_at desc);
 create index if not exists analytics_events_user_idx    on public.analytics_events (user_id, created_at desc);
 create index if not exists analytics_events_event_idx   on public.analytics_events (event, created_at desc);
+create index if not exists analytics_events_visitor_idx on public.analytics_events (visitor_id);
+create unique index if not exists subscriptions_stripe_sub_uniq on public.subscriptions (ls_subscription_id) where ls_subscription_id is not null;
 
 alter table public.analytics_events enable row level security;
 grant select, insert, delete on public.analytics_events to service_role;

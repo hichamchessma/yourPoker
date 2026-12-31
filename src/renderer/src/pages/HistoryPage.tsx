@@ -58,7 +58,7 @@ export default function HistoryPage() {
                     <p className="text-[11px] text-white/45 mt-0.5">{s.subtitle}</p>
                   </div>
                   <span className={`text-[15px] font-black font-mono ${s.resultBB > 0 ? 'text-emerald-400' : s.resultBB < 0 ? 'text-red-400' : 'text-white/40'}`}>
-                    {s.resultBB > 0 ? '+' : ''}{kind === 'tournament' ? `$${Math.abs(s.resultBB).toLocaleString()}` : `${s.resultBB} BB`}
+                    {s.resultBB > 0 ? '+' : s.resultBB < 0 ? '-' : ''}{kind === 'tournament' ? `$${Math.abs(s.resultBB).toLocaleString()}` : `${Math.abs(s.resultBB)} BB`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-white/5">

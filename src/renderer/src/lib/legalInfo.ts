@@ -33,6 +33,7 @@ export const LEGAL = {
     storage: { name: 'Supabase Inc.', role: 'database & authentication', url: 'https://supabase.com/privacy' },
     payments: { name: 'Stripe Payments Europe Ltd.', role: 'payments', url: 'https://stripe.com/privacy' },
     hosting: { name: 'Vercel Inc.', role: 'hosting', url: 'https://vercel.com/legal/privacy-policy' },
+    alerts: { name: 'Telegram FZ-LLC', role: 'operational admin notifications (signup / checkout / PRO)', url: 'https://telegram.org/privacy' },
   },
   /** CNIL — the French data-protection authority (complaints). */
   cnilUrl: 'https://www.cnil.fr/fr/plaintes',

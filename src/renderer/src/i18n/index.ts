@@ -62,6 +62,7 @@ const initial = detect()
 export const i18nReady: Promise<void> = (async () => {
   const mod = await LOADERS[initial]()
   loaded.add(initial)
+  if (typeof document !== 'undefined') document.documentElement.lang = initial
   await i18n.use(initReactI18next).init({
     resources: { [initial]: { translation: mod.default } },
     lng: initial,
@@ -83,6 +84,7 @@ export async function setLanguage(code: LangCode): Promise<void> {
   if (code === i18n.resolvedLanguage) return
   await loadBundle(code)
   try { localStorage.setItem(LS_KEY, code) } catch { /* ignore */ }
+  if (typeof document !== 'undefined') document.documentElement.lang = code
   await i18n.changeLanguage(code)
 }
 

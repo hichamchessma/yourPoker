@@ -101,7 +101,11 @@ export async function startCheckout(cycle: 'monthly' | 'yearly', user: { id: str
     if (r.status === 401) return 'auth'
     if (r.status === 409) { await refreshProFromServer(); return 'pro' }
     const body = r.ok ? await r.json().catch(() => null) : null
-    if (typeof body?.url !== 'string' || !body.url.startsWith('https://')) return 'off'
+    if (typeof body?.url !== 'string') return 'off'
+    try {
+      const target = new URL(body.url)
+      if (target.protocol !== 'https:' || target.hostname !== 'checkout.stripe.com') return 'off'
+    } catch { return 'off' }
     track('checkout_started', { cycle })
     window.location.href = body.url
     return 'redirect'

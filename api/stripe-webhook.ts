@@ -30,9 +30,16 @@ export const config = { api: { bodyParser: false } }
 const STRIPE = 'https://api.stripe.com/v1'
 const COLS = 'user_id,status,plan,ls_subscription_id,current_period_end'
 
+const MAX_RAW_BODY = 1_048_576 // 1 MB cap
 async function readRawBody(req: any): Promise<Buffer> {
   const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
+  let size = 0
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+    size += buf.length
+    if (size > MAX_RAW_BODY) throw new Error('payload_too_large')
+    chunks.push(buf)
+  }
   return Buffer.concat(chunks)
 }
 
@@ -101,27 +108,40 @@ export default async function handler(req: any, res: any) {
   try {
     const result = await processEvent(event, depsFor(supabaseUrl, serviceKey, stripeKey))
     if (result.startsWith(REVIEW)) console.error(`[stripe-webhook] ${result}`)        // Vercel logs: a duplicate's refund to settle by hand
-    // Non-blocking first-party telemetry + Telegram alert for brand-new PRO conversions
+    // Non-blocking first-party telemetry + Telegram alert for brand-new PRO conversions (deduped by sessionId)
     if (event?.type === 'checkout.session.completed' && result.endsWith('→ active')) {
       try {
         const obj = event?.data?.object ?? {}
+        const sessionId = typeof obj?.id === 'string' ? obj.id : null
         const uid = typeof obj?.client_reference_id === 'string' ? obj.client_reference_id : null
         const email = obj?.customer_details?.email || obj?.customer_email || null
         const name = obj?.customer_details?.name || null
         const country = obj?.customer_details?.address?.country || null
         const db = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
-        await db.from('analytics_events').insert({
-          event: 'pro_subscribed',
-          path: '/pricing',
-          user_id: uid,
-          country,
-          meta: { amount: typeof obj?.amount_total === 'number' ? obj.amount_total / 100 : null, currency: obj?.currency ?? null },
-        })
-        await sendTelegramAlert(telegramAlertText({ event: 'pro_subscribed', email, name, country }))
+        let dup = false
+        if (sessionId) {
+          const existing = await db.from('analytics_events').select('id').eq('event', 'pro_subscribed').filter('meta->>sessionId', 'eq', sessionId).limit(1)
+          dup = !!(existing.data && existing.data.length > 0)
+        }
+        if (!dup) {
+          await db.from('analytics_events').insert({
+            event: 'pro_subscribed',
+            path: '/pricing',
+            user_id: uid,
+            country,
+            meta: {
+              sessionId,
+              amount: typeof obj?.amount_total === 'number' ? obj.amount_total / 100 : null,
+              currency: obj?.currency ?? null,
+            },
+          })
+          await sendTelegramAlert(telegramAlertText({ event: 'pro_subscribed', email, name, country }))
+        }
       } catch { /* telemetry never breaks a webhook */ }
     }
     res.status(200).json({ ok: true, result })
   } catch (e: any) {
-    res.status(500).json({ error: String(e?.message ?? e) })
+    console.error('[stripe-webhook] error', String(e?.message ?? e))
+    res.status(500).json({ error: 'webhook_error' })
   }
 }

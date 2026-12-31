@@ -59,6 +59,7 @@ function fpAttribution(): Attribution {
 
 function sendFirstParty(event: FirstPartyEvent, props?: Props, explicitPath?: string): void {
   if (isElectron || typeof window === 'undefined' || import.meta.env.DEV) return
+  if (getConsent() === 'denied') return
   try {
     const path = (explicitPath ?? window.location.pathname).split('?')[0].split('#')[0] || '/'
     if (path.startsWith('/admin')) return

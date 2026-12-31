@@ -1,7 +1,7 @@
 // Pure helpers for first-party analytics (no I/O → testable). The leading "_" keeps Vercel
 // from exposing this file as an endpoint.
 
-export const TRACKED_EVENTS = [
+export const CLIENT_TRACKED_EVENTS = [
   'page_view',
   'landing_view',
   'demo_started',
@@ -12,12 +12,17 @@ export const TRACKED_EVENTS = [
   'pricing_view',
   'checkout_started',
   'game_start',
-  'pro_subscribed',
 ] as const
+
+export const TRACKED_EVENTS = [...CLIENT_TRACKED_EVENTS, 'pro_subscribed'] as const
 export type TrackedEvent = (typeof TRACKED_EVENTS)[number]
+export type ClientTrackedEvent = (typeof CLIENT_TRACKED_EVENTS)[number]
 
 const EVENT_SET = new Set<string>(TRACKED_EVENTS)
+const CLIENT_EVENT_SET = new Set<string>(CLIENT_TRACKED_EVENTS)
 export const isTrackedEvent = (e: unknown): e is TrackedEvent => typeof e === 'string' && EVENT_SET.has(e)
+/** Public ingestion (/api/track) never accepts server-only conversion events like 'pro_subscribed'. */
+export const isClientTrackedEvent = (e: unknown): e is ClientTrackedEvent => typeof e === 'string' && CLIENT_EVENT_SET.has(e)
 
 const BOT_RE = /bot|crawler|spider|slurp|mediapartners|facebookexternalhit|linkedinbot|twitterbot|whatsapp|telegrambot|discordbot|bingpreview|lighthouse|headless|phantomjs|puppeteer|playwright/i
 export const isBotUserAgent = (ua: string | undefined | null): boolean => !!ua && BOT_RE.test(ua)

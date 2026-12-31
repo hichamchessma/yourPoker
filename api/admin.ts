@@ -171,7 +171,10 @@ export default async function handler(req: any, res: any) {
         const g = extendPro(row, Number(body.days), now)
         if (!g.ok) { res.status(409).json({ error: g.error }); return }
         const { error: upErr } = await db.from('subscriptions').upsert({ user_id: userId, ...g.row, updated_at: now.toISOString() }, { onConflict: 'user_id' })
-        if (upErr) throw new Error(upErr.message)
+        if (upErr) {
+          if (/foreign key|not present in table/i.test(String(upErr.message ?? ''))) { res.status(404).json({ error: 'user_not_found' }); return }
+          throw new Error(upErr.message)
+        }
         log(`grant ${userId} +${body.days}d → ${g.row.current_period_end}`)
         res.status(200).json({ ok: true, periodEnd: g.row.current_period_end }); return
       }
