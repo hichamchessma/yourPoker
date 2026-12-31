@@ -2,9 +2,10 @@ import { useState, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Play, Minus, Plus, Trophy, Users, Coins, Timer, Medal } from 'lucide-react'
+import { Play, Minus, Plus, Trophy, Users, Coins, Timer, Medal, Wallet } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { useLiveSession } from '../store/liveSessionStore'
+import { useWallet } from '../store/walletStore'
 import { newGame, resumeGame } from '../lib/gameNav'
 import { useDevice } from '../lib/useDevice'
 import { ResumeSessionModal } from '../components/SessionDialogs'
@@ -32,6 +33,7 @@ export default function TournamentSetupPage() {
   // A paused tournament can be resumed before configuring a new one.
   const saved = useLiveSession(s => s.tournament)
   const clearResumable = useLiveSession(s => s.clearResumable)
+  const walletBalance = useWallet(s => s.balance)
   const [showResume, setShowResume] = useState(!!saved)
   const resumeSession = () => { if (saved) navigate('/game', { state: resumeGame('tournament') }) }
 
@@ -55,7 +57,10 @@ export default function TournamentSetupPage() {
   const payouts = useMemo(() => payoutTable(prizePool, places, curve, field), [prizePool, places, curve, field])
   const startChips = startBB * levels[0].bb
 
+  const cantAffordTour = walletBalance < buyIn
+
   function launch() {
+    if (cantAffordTour) return
     clearResumable('tournament')
     const slots = Array.from({ length: tableSize - 1 }, () => ({ type: 'bot', level: botLevel }))
     navigate('/game', {
@@ -266,11 +271,20 @@ export default function TournamentSetupPage() {
         </div>
       </div>
 
-      <div className="border-t border-white/5 px-3 sm:px-6 py-3 flex items-center relative z-10"
+      <div className="border-t border-white/5 px-3 sm:px-6 py-3 flex flex-wrap items-center gap-3 relative z-10"
         style={{ background: 'linear-gradient(180deg, rgba(10,8,4,0.6), rgba(10,8,4,0.92))' }}>
-        <p className="text-[10px] text-white/35">{t('tour.footerNote', { n: tableSize, rest: fmt(field - tableSize) })}</p>
-        <button onClick={launch}
-          className="ml-auto flex items-center gap-2 px-8 py-2.5 rounded-xl font-black uppercase tracking-[0.2em] text-sm transition-all hover:scale-[1.02]"
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-poker-gold/35 bg-poker-gold/10 text-[11px] font-black text-poker-gold font-mono shrink-0">
+            <Wallet size={12} /> {walletBalance.toLocaleString()}
+          </span>
+          <p className={`text-[10px] truncate ${cantAffordTour ? 'text-amber-300 font-bold' : 'text-white/35'}`}>
+            {cantAffordTour
+              ? t('wallet.insufficientTour', { need: buyIn.toLocaleString(), have: walletBalance.toLocaleString() })
+              : t('tour.footerNote', { n: tableSize, rest: fmt(field - tableSize) })}
+          </p>
+        </div>
+        <button onClick={launch} disabled={cantAffordTour}
+          className={`ml-auto flex items-center gap-2 px-8 py-2.5 rounded-xl font-black uppercase tracking-[0.2em] text-sm transition-all ${cantAffordTour ? 'opacity-45 cursor-not-allowed' : 'hover:scale-[1.02]'}`}
           style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227,#8B6810)', color: '#0a0a0a', boxShadow: '0 0 26px rgba(201,162,39,0.45)' }}>
           <Play size={16} /> {t('tour.launch')}
         </button>

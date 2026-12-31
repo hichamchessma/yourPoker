@@ -2387,5 +2387,38 @@
     "runout": "Les cartes suivantes qui sortent au turn et à la river.",
     "board": "Les cartes communes posées au centre de la table (flop, turn, river).",
     "backdoor": "Tirage indirect qui a besoin de toucher les deux prochaines cartes."
+  },
+  "wallet": {
+    "salonBronze": "Bronze",
+    "salonArgent": "Argent",
+    "salonOr": "Or",
+    "salonMacao": "Macao VIP",
+    "salonLockedTip": "Débloqué à {{amt}} jetons",
+    "nextSalonHint": "+{{missing}} jetons pour {{salon}}",
+    "claimBonus": "Bonus jour {{day}}/7 · +{{amt}}",
+    "streakLabel": "Série jour {{day}}/7",
+    "claimedToday": "Réclamé ✓",
+    "rescueCta": "Sauvetage +{{amt}} jetons",
+    "legalNote": "Jetons fictifs — aucune valeur monétaire réelle, aucun retrait.",
+    "refTitle": "Parrainer un ami",
+    "refDesc": "Partage ton lien : gagne +{{amt}} jetons fictifs à chaque nouvel inscrit.",
+    "refCopy": "Copier mon lien",
+    "refCopied": "Lien copié !",
+    "insufficientCash": "Solde insuffisant : {{need}} requis ({{have}} disponibles).",
+    "insufficientTour": "Buy-in {{need}} requis ({{have}} disponibles) — récupère ton bonus au lobby."
+  },
+  "guest": {
+    "tryBtn": "Essayer sans compte (20 mains)",
+    "badge": "Invité · {{n}}/{{max}}",
+    "escrow": "Coffre : +{{amt}}",
+    "saveCta": "Sauvegarder",
+    "nudge5Title": "Bien joué !",
+    "nudge5Gain": "+{{amt}} jetons t'attendent dans ton coffre. Crée ton compte gratuit pour les encaisser + recevoir 10 000 jetons !",
+    "nudge5Body": "Crée ton compte gratuit pour sauvegarder tes mains et démarrer avec 10 000 jetons fictifs.",
+    "wallTitle": "Essai terminé (20 mains)",
+    "wallGainBody": "Tu as gagné +{{amt}} jetons dans ton coffre ! Inscris-toi gratuitement (10 s) pour les transférer sur ta bankroll de départ de 10 000 jetons.",
+    "wallBody": "Crée ton compte gratuit en 10 secondes pour recevoir 10 000 jetons fictifs, ton bonus quotidien et accéder aux tournois.",
+    "wallCta": "Créer mon compte gratuit",
+    "wallBack": "Retour à l'accueil"
   }
 }

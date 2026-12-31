@@ -4,14 +4,16 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   Target, GraduationCap, Medal, FlaskConical, SlidersHorizontal, History,
-  Wallet, TrendingUp, Trophy, Spade, ArrowRight, Crown, Play, X
+  Wallet, TrendingUp, Trophy, Spade, ArrowRight, Crown, Play, X, Gift, LifeBuoy, Share2, Check, Lock, Flame
 } from 'lucide-react'
 import { computePlayerStats } from '../lib/playerStats'
 import { useHistory } from '../lib/useHistory'
 import { getRoster } from '../lib/leaderboard'
 import { useDevice } from '../lib/useDevice'
 import { useIsPro } from '../lib/entitlements'
-import { currentUid, readUser, writeUser } from '../lib/userStorage'
+import { currentUid } from '../lib/userStorage'
+import { useWallet } from '../store/walletStore'
+import { nextDailyBonusInfo, canClaimRescue, nextSalonOf, REFERRAL_BONUS, RESCUE_AMOUNT } from '../lib/walletCore'
 import { useLiveSession, type LiveFormat, type ResumableSession } from '../store/liveSessionStore'
 import { resumeGame } from '../lib/gameNav'
 import OnboardingPassport from '../components/OnboardingPassport'
@@ -314,14 +316,42 @@ export default function LobbyPage(): JSX.Element {
   const history = useHistory()
   const stats = useMemo(() => computePlayerStats(4), [history.version])
 
-  // Play-money balance (persisted locally, per account).
+  // Unified play-money bankroll (per account, mirrored to Supabase `wallets`).
   const [owner] = useState(currentUid)
-  const [balance, setBalance] = useState<number>(() => {
-    const saved = Number(readUser<number>(owner, 'balance'))
-    return Number.isFinite(saved) && saved > 0 ? saved : 10000
-  })
-  const [rechargeAmt, setRechargeAmt] = useState(5000)
-  useEffect(() => { writeUser(owner, 'balance', balance) }, [owner, balance])
+  const wallet = useWallet()
+  const [bonusToast, setBonusToast] = useState<number | null>(null)
+  const [refCopied, setRefCopied] = useState(false)
+  useEffect(() => { void useWallet.getState().pullFromCloud() }, [])
+  const bonusInfo = nextDailyBonusInfo(wallet)
+  const canRescue = canClaimRescue(wallet)
+  const salonInfo = nextSalonOf(wallet.balance)
+  const refUrl = owner ? `https://pokerbrio.com/?ref=${owner.slice(0, 8)}` : 'https://pokerbrio.com'
+  const salonLabel = (id: string) =>
+    id === 'bronze' ? t('wallet.salonBronze')
+      : id === 'argent' ? t('wallet.salonArgent')
+        : id === 'or' ? t('wallet.salonOr')
+          : t('wallet.salonMacao')
+  const handleClaimBonus = () => {
+    const got = wallet.claimBonus()
+    if (got > 0) {
+      setBonusToast(got)
+      setTimeout(() => setBonusToast(null), 3200)
+    }
+  }
+  const handleRescue = () => {
+    const got = wallet.claimRescueChips()
+    if (got > 0) {
+      setBonusToast(got)
+      setTimeout(() => setBonusToast(null), 3200)
+    }
+  }
+  const handleCopyRef = async () => {
+    try {
+      await navigator.clipboard.writeText(refUrl)
+      setRefCopied(true)
+      setTimeout(() => setRefCopied(false), 2200)
+    } catch { /* ignore */ }
+  }
 
   // Lively community signals
   const topPlayers = useMemo(() => getRoster().slice(0, 3), [])
@@ -478,7 +508,7 @@ export default function LobbyPage(): JSX.Element {
         {/* ── RIGHT PANEL ── (full-width below the hero on phone, side rail on md+) */}
         <aside className="w-full md:w-64 flex-shrink-0 border-t md:border-t-0 md:border-l border-poker-border flex flex-col gap-3 p-3 md:overflow-y-auto" style={{ background: 'rgba(6,11,20,0.6)' }}>
 
-          {/* Balance / Solde */}
+          {/* Unified Bankroll / Daily Bonus / Salon Progress / Anti-broke Rescue */}
           <div className="glass-card p-4">
             <div className="flex items-center gap-2 mb-3">
               <div className="w-5 h-5 rounded bg-poker-gold/20 flex items-center justify-center">
@@ -489,40 +519,90 @@ export default function LobbyPage(): JSX.Element {
             </div>
 
             <div className="mb-3">
-              <p className="text-2xl font-bold text-poker-gold font-mono leading-none">{balance.toLocaleString()}</p>
-              <p className="text-[10.5px] font-semibold text-white/55 uppercase tracking-wide mt-1.5">{t('lobby.balanceUnit')}</p>
+              <div className="flex items-baseline gap-2">
+                <p className="text-2xl font-bold text-poker-gold font-mono leading-none">{wallet.balance.toLocaleString()}</p>
+                {bonusToast !== null && (
+                  <span className="text-[11px] font-black text-emerald-400 animate-bounce">+{bonusToast.toLocaleString()}</span>
+                )}
+              </div>
+              <div className="flex items-center justify-between mt-1.5">
+                <p className="text-[10.5px] font-semibold text-white/55 uppercase tracking-wide">{t('lobby.balanceUnit')}</p>
+                {wallet.lifetimeProfit !== 0 && (
+                  <span className={`text-[10px] font-mono font-bold ${wallet.lifetimeProfit > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {wallet.lifetimeProfit > 0 ? '+' : ''}{wallet.lifetimeProfit.toLocaleString()}
+                  </span>
+                )}
+              </div>
             </div>
 
-            {/* Recharge */}
-            <div className="flex items-center gap-1 mb-2">
-              <div className="flex items-center flex-1 rounded-lg border border-white/10 bg-black/30 overflow-hidden">
-                <span className="pl-2 text-[11px] text-white/45 font-mono">+</span>
-                <input
-                  type="number"
-                  value={rechargeAmt}
-                  min={0}
-                  step={1000}
-                  onChange={e => setRechargeAmt(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="w-full min-h-[44px] md:min-h-0 bg-transparent text-[12px] font-bold text-white/85 font-mono px-1 py-1.5 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                />
+            {/* Salon progress bar */}
+            <div className="mb-3 rounded-xl border border-white/10 bg-black/25 p-2.5">
+              <div className="flex items-center justify-between text-[10px] mb-1.5">
+                <span className="font-bold uppercase tracking-wider" style={{ color: salonInfo.current.accent }}>
+                  {salonLabel(salonInfo.current.id)}
+                </span>
+                {salonInfo.next ? (
+                  <span className="text-white/45 flex items-center gap-1">
+                    <Lock size={9} /> {salonLabel(salonInfo.next.id)}
+                  </span>
+                ) : (
+                  <span className="text-poker-gold font-bold">MAX</span>
+                )}
               </div>
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div className="h-full rounded-full transition-all duration-500" style={{ width: `${salonInfo.pct}%`, background: salonInfo.next ? salonInfo.next.accent : salonInfo.current.accent }} />
+              </div>
+              {salonInfo.next && (
+                <p className="text-[9.5px] text-white/45 mt-1 font-mono">
+                  {t('wallet.nextSalonHint', { missing: salonInfo.missing.toLocaleString(), salon: salonLabel(salonInfo.next.id) })}
+                </p>
+              )}
+            </div>
+
+            {/* 7-day Daily Bonus */}
+            {bonusInfo.canClaim ? (
               <button
-                onClick={() => rechargeAmt > 0 && setBalance(b => b + rechargeAmt)}
-                className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-all hover:brightness-110"
-                style={{ background: 'linear-gradient(135deg,#c9a227,#8B6810)', color: '#0a0a0a' }}>
-                {t('lobby.recharge')}
+                onClick={handleClaimBonus}
+                className="w-full mb-2 flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl text-[11px] font-black uppercase tracking-wide transition-all hover:brightness-110 active:scale-[0.98]"
+                style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)', color: '#0a0a0a', boxShadow: '0 0 18px -6px rgba(201,162,39,0.75)' }}>
+                <Gift size={14} /> {t('wallet.claimBonus', { amt: bonusInfo.amount.toLocaleString(), day: bonusInfo.dayNum })}
+              </button>
+            ) : (
+              <div className="w-full mb-2 flex items-center justify-between px-2.5 py-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-[10px] font-bold text-emerald-300">
+                <span className="flex items-center gap-1"><Flame size={12} className="text-amber-400" /> {t('wallet.streakLabel', { day: bonusInfo.dayNum })}</span>
+                <span className="text-emerald-300/80">{t('wallet.claimedToday')}</span>
+              </div>
+            )}
+
+            {/* Anti-broke rescue (only when < 500 chips, once/day) */}
+            {canRescue && (
+              <button
+                onClick={handleRescue}
+                className="w-full mb-2 flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-400/45 bg-sky-500/15 text-sky-200 text-[10.5px] font-bold hover:bg-sky-500/25 transition-colors">
+                <LifeBuoy size={13} /> {t('wallet.rescueCta', { amt: RESCUE_AMOUNT.toLocaleString() })}
+              </button>
+            )}
+
+            <p className="text-[9px] text-white/35 leading-snug text-center">{t('wallet.legalNote')}</p>
+          </div>
+
+          {/* Referral card */}
+          {owner && (
+            <div className="glass-card p-3.5">
+              <div className="flex items-center gap-2 mb-1.5">
+                <Share2 size={12} className="text-poker-teal" />
+                <p className="text-[10.5px] font-bold text-white/80 uppercase tracking-wider">{t('wallet.refTitle')}</p>
+              </div>
+              <p className="text-[10px] text-white/50 leading-snug mb-2">
+                {t('wallet.refDesc', { amt: REFERRAL_BONUS.toLocaleString() })}
+              </p>
+              <button
+                onClick={() => void handleCopyRef()}
+                className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border border-poker-teal/35 bg-poker-teal/10 text-poker-teal text-[10.5px] font-bold hover:bg-poker-teal/20 transition-colors">
+                {refCopied ? <><Check size={12} /> {t('wallet.refCopied')}</> : <><Share2 size={12} /> {t('wallet.refCopy')}</>}
               </button>
             </div>
-            <div className="flex gap-1 mb-3">
-              {[5000, 25000, 100000].map(a => (
-                <button key={a} onClick={() => setBalance(b => b + a)}
-                  className="flex-1 min-h-[44px] md:min-h-0 px-2 py-1 rounded text-[10px] font-bold bg-white/5 border border-white/10 text-white/60 hover:text-poker-gold hover:border-poker-gold/30 transition-all">
-                  +{a / 1000}k
-                </button>
-              ))}
-            </div>
-
-          </div>
+          )}
 
           {/* Top classement — social proof + CTA */}
           <button onClick={() => navigate('/leaderboard')} className="glass-card p-4 text-left hover:bg-white/[0.04] transition-colors group">

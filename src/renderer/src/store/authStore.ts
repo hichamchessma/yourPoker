@@ -3,6 +3,8 @@ import { Session, User } from '@supabase/supabase-js'
 import { currentUid, switchUser } from '../lib/userStorage'
 import { isRefused } from '../lib/supabase'
 import { trackAppEvent } from '../lib/analytics'
+import { useGuest } from './guestStore'
+import { useWallet } from './walletStore'
 
 interface AuthState {
   session: Session | null
@@ -41,6 +43,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ passwordRecovery, session, user: session?.user ?? null, loading: false })
     if (id && id !== prev && !opts?.recovery) {
       trackAppEvent('login', { provider: String((session?.user?.app_metadata as any)?.provider ?? 'email') })
+      const guestGain = useGuest.getState().claimPendingOnSignup()
+      if (guestGain > 0) useWallet.getState().creditGuestWinnings(guestGain)
+      void useWallet.getState().pullFromCloud()
     }
   },
   setLoading: (loading) => set({ loading }),

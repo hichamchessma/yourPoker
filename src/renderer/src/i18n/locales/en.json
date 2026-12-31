@@ -2387,5 +2387,38 @@
     "runout": "The remaining turn and river cards that appear.",
     "board": "The community cards dealt in the middle of the table.",
     "backdoor": "An indirect draw that needs both the turn and river to hit."
+  },
+  "wallet": {
+    "salonBronze": "Bronze",
+    "salonArgent": "Silver",
+    "salonOr": "Gold",
+    "salonMacao": "Macau VIP",
+    "salonLockedTip": "Unlocks at {{amt}} chips",
+    "nextSalonHint": "+{{missing}} chips to {{salon}}",
+    "claimBonus": "Day {{day}}/7 bonus · +{{amt}}",
+    "streakLabel": "Streak day {{day}}/7",
+    "claimedToday": "Claimed ✓",
+    "rescueCta": "Rescue +{{amt}} chips",
+    "legalNote": "Play-money chips — zero real-money value, no cash-out.",
+    "refTitle": "Invite a friend",
+    "refDesc": "Share your link: earn +{{amt}} play chips for every new player.",
+    "refCopy": "Copy my link",
+    "refCopied": "Link copied!",
+    "insufficientCash": "Insufficient balance: {{need}} needed ({{have}} available).",
+    "insufficientTour": "Buy-in {{need}} needed ({{have}} available) — claim your bonus in the lobby."
+  },
+  "guest": {
+    "tryBtn": "Try without account (20 hands)",
+    "badge": "Guest · {{n}}/{{max}}",
+    "escrow": "Vault: +{{amt}}",
+    "saveCta": "Save",
+    "nudge5Title": "Nice run!",
+    "nudge5Gain": "+{{amt}} chips are waiting in your vault. Create your free account to claim them + 10,000 starter chips!",
+    "nudge5Body": "Create your free account to save your hands and start with 10,000 play chips.",
+    "wallTitle": "Trial complete (20 hands)",
+    "wallGainBody": "You won +{{amt}} chips in your vault! Sign up free (10 s) to add them to your 10,000 starter bankroll.",
+    "wallBody": "Create your free account in 10 seconds to get 10,000 play chips, daily bonuses, and full tournament access.",
+    "wallCta": "Create free account",
+    "wallBack": "Back to home"
   }
 }

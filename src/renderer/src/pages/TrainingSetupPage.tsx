@@ -2,9 +2,11 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { Minus, Plus, RotateCcw, X, Lock, Wallet } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { useLiveSession } from '../store/liveSessionStore'
+import { useWallet } from '../store/walletStore'
+import { SALONS, type Salon } from '../lib/walletCore'
 import { BRAND } from '../lib/brand'
 import { newGame, resumeGame } from '../lib/gameNav'
 import { useDevice } from '../lib/useDevice'
@@ -205,6 +207,7 @@ export default function TrainingSetupPage(): JSX.Element {
 
   const savedSession = useLiveSession(s => s.cash)
   const clearResumable = useLiveSession(s => s.clearResumable)
+  const walletBalance = useWallet(s => s.balance)
   const [showResume, setShowResume] = useState(!!savedSession)
   const resumeSession = () => {
     if (savedSession) navigate('/game', { state: resumeGame('cash') })
@@ -213,11 +216,23 @@ export default function TrainingSetupPage(): JSX.Element {
   // ── Config state ──
   const [numPlayers, setNumPlayers] = useState(6)
   const [selectedSeat, setSelectedSeat] = useState(0)
-  const [stackBB, setStackBB] = useState(50)   // default 50 BB (adjustable after)
-  const [sb, setSb] = useState(1)
-  const [bb, setBb] = useState(3)              // default $ level 1/3
+  const [stackBB, setStackBB] = useState(50)   // default 50 BB (Salon Bronze = 5 000 chips)
+  const [sb, setSb] = useState(50)
+  const [bb, setBb] = useState(100)            // default Salon Bronze 50/100
   const [ante, setAnte] = useState(0)
   const [currency, setCurrency] = useState('$')
+  const salonLabel = (id: Salon['id']) =>
+    id === 'bronze' ? t('wallet.salonBronze')
+      : id === 'argent' ? t('wallet.salonArgent')
+        : id === 'or' ? t('wallet.salonOr')
+          : t('wallet.salonMacao')
+  const applySalon = (s: Salon) => {
+    if (walletBalance < s.unlockAt) return
+    setSb(s.sb)
+    setBb(s.bb)
+    setStackBB(50)
+    setTableMode(null)
+  }
   // BB is the editable money value of one big blind; SB tracks at half (min 1).
   const setBigBlind = (v: number) => { const b = Math.max(1, Math.round(v)); setBb(b); setSb(Math.max(1, Math.round(b / 2))) }
   // Switch currency → snap blinds to that currency's default level (first preset).
@@ -332,12 +347,14 @@ export default function TrainingSetupPage(): JSX.Element {
     const safeBb = Math.max(1, Math.round(bb))
     const safeSb = Math.min(safeBb, Math.max(1, Math.round(sb)))
     const safeAnte = Math.max(0, Math.round(ante))
+    if (stackBB * safeBb > walletBalance) return
     clearResumable('cash')
     navigate('/game', {
       state: newGame({ numPlayers, selectedSeat: safeSelectedSeat, stackBB, sb: safeSb, bb: safeBb, ante: safeAnte, decisionTimer, gameVariant, gameSpeed, anonymousMode, slots, displayName, currency,
         hideProfiles: tableMode?.hidden || undefined, autoRebuyBB: tableMode?.autoRebuyBB, tableStyle: tableMode?.live ? 'live' : undefined })
     })
   }
+  const cantAfford = stackChips > walletBalance
 
   return (
     <div className="relative flex flex-col h-full bg-poker-darker overflow-hidden">
@@ -372,17 +389,47 @@ export default function TrainingSetupPage(): JSX.Element {
           <p className="hidden md:block text-white/25 text-[9px] tracking-wider uppercase">{t('train.subtitle')}</p>
         </div>
 
-        {/* Quick presets — top strip */}
-        <div className="flex-shrink-0 flex items-center gap-1.5 flex-wrap">
-          <span className="text-[8px] font-bold text-poker-gold/55 uppercase tracking-widest mr-0.5 flex-shrink-0">{t('train.quickSetup')}</span>
-          {PRESETS.map(p => (
-            <motion.button key={p.id} whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
-              onClick={() => applyPreset(p)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/3 border border-white/8 hover:border-poker-gold/35 hover:bg-poker-gold/6 transition-all flex-shrink-0">
-              <span className="text-xs">{p.icon}</span>
-              <span className="text-[8px] font-bold text-white/55">{t(p.nameKey)}</span>
-            </motion.button>
-          ))}
+        {/* Quick presets + 4 Stakes Salons strip */}
+        <div className="flex-shrink-0 flex flex-col gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-poker-gold/35 bg-poker-gold/10 text-[9.5px] font-black text-poker-gold font-mono mr-1">
+              <Wallet size={11} /> {walletBalance.toLocaleString()}
+            </span>
+            {SALONS.map(s => {
+              const locked = walletBalance < s.unlockAt
+              const active = sb === s.sb && bb === s.bb && stackBB === 50
+              return (
+                <button
+                  key={s.id}
+                  disabled={locked}
+                  onClick={() => applySalon(s)}
+                  title={locked ? t('wallet.salonLockedTip', { amt: s.unlockAt.toLocaleString() }) : `${s.sb}/${s.bb} · ${s.buyIn.toLocaleString()}`}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] font-bold transition-all flex-shrink-0 ${
+                    locked
+                      ? 'border-white/5 bg-white/[0.02] text-white/30 cursor-not-allowed'
+                      : active
+                        ? 'text-black shadow-lg'
+                        : 'border-white/10 bg-white/[0.04] text-white/75 hover:border-white/30'
+                  }`}
+                  style={active && !locked ? { background: s.accent, borderColor: s.accent } : undefined}>
+                  {locked && <Lock size={9} />}
+                  <span className="uppercase tracking-wider">{salonLabel(s.id)}</span>
+                  <span className="font-mono opacity-80">{s.sb}/{s.bb}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[8px] font-bold text-poker-gold/55 uppercase tracking-widest mr-0.5 flex-shrink-0">{t('train.quickSetup')}</span>
+            {PRESETS.map(p => (
+              <motion.button key={p.id} whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+                onClick={() => applyPreset(p)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/3 border border-white/8 hover:border-poker-gold/35 hover:bg-poker-gold/6 transition-all flex-shrink-0">
+                <span className="text-xs">{p.icon}</span>
+                <span className="text-[8px] font-bold text-white/55">{t(p.nameKey)}</span>
+              </motion.button>
+            ))}
+          </div>
         </div>
 
         {/* Main row — 3 columns; a portrait phone stacks them (table + confirm first) and scrolls */}
@@ -637,12 +684,20 @@ export default function TrainingSetupPage(): JSX.Element {
               <span className="text-[10px] font-bold text-poker-teal">{myPosition}</span>
             </div>
 
+            {/* Insufficient bankroll hint */}
+            {cantAfford && (
+              <p className="text-[11px] font-bold text-amber-300 text-center -mt-1">
+                {t('wallet.insufficientCash', { need: stackChips.toLocaleString(), have: walletBalance.toLocaleString() })}
+              </p>
+            )}
+
             {/* ── CONFIRM & START ── */}
             <motion.button
-              whileHover={{ scale: 1.025, boxShadow: '0 0 55px rgba(201,162,39,0.65)' }}
-              whileTap={{ scale: 0.975 }}
+              whileHover={cantAfford ? undefined : { scale: 1.025, boxShadow: '0 0 55px rgba(201,162,39,0.65)' }}
+              whileTap={cantAfford ? undefined : { scale: 0.975 }}
+              disabled={cantAfford}
               onClick={handleConfirm}
-              className="flex-shrink-0 w-full max-w-2xl py-2.5 md:py-4 [@media(max-height:500px)]:py-2 rounded-2xl font-display font-bold text-base md:text-lg [@media(max-height:500px)]:text-sm tracking-[0.35em] uppercase text-poker-darker transition-all"
+              className={`flex-shrink-0 w-full max-w-2xl py-2.5 md:py-4 [@media(max-height:500px)]:py-2 rounded-2xl font-display font-bold text-base md:text-lg [@media(max-height:500px)]:text-sm tracking-[0.35em] uppercase text-poker-darker transition-all ${cantAfford ? 'opacity-45 cursor-not-allowed' : ''}`}
               style={{
                 background: 'linear-gradient(135deg, #f5e070 0%, #c9a227 50%, #8B6810 100%)',
                 boxShadow: '0 0 30px rgba(201,162,39,0.45), 0 4px 24px rgba(0,0,0,0.5)',

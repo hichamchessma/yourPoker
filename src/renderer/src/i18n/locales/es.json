@@ -2387,5 +2387,38 @@
     "runout": "Las cartas que salen en turn y river.",
     "board": "Las cartas comunitarias en el centro de la mesa.",
     "backdoor": "Proyecto indirecto que necesita conectar turn y river."
+  },
+  "wallet": {
+    "salonBronze": "Bronce",
+    "salonArgent": "Plata",
+    "salonOr": "Oro",
+    "salonMacao": "Macao VIP",
+    "salonLockedTip": "Se desbloquea con {{amt}} fichas",
+    "nextSalonHint": "+{{missing}} fichas para {{salon}}",
+    "claimBonus": "Bono día {{day}}/7 · +{{amt}}",
+    "streakLabel": "Racha día {{day}}/7",
+    "claimedToday": "Reclamado ✓",
+    "rescueCta": "Rescate +{{amt}} fichas",
+    "legalNote": "Fichas ficticias — sin valor monetario real, sin retiros.",
+    "refTitle": "Invita a un amigo",
+    "refDesc": "Comparte tu enlace: gana +{{amt}} fichas ficticias por cada nuevo jugador.",
+    "refCopy": "Copiar mi enlace",
+    "refCopied": "¡Enlace copiado!",
+    "insufficientCash": "Saldo insuficiente: {{need}} requeridos ({{have}} disponibles).",
+    "insufficientTour": "Buy-in {{need}} requerido ({{have}} disponibles) — reclama tu bono en el lobby."
+  },
+  "guest": {
+    "tryBtn": "Probar sin cuenta (20 manos)",
+    "badge": "Invitado · {{n}}/{{max}}",
+    "escrow": "Cofre: +{{amt}}",
+    "saveCta": "Guardar",
+    "nudge5Title": "¡Buen juego!",
+    "nudge5Gain": "¡+{{amt}} fichas te esperan en tu cofre! Crea tu cuenta gratis para cobrarlas + 10 000 fichas iniciales.",
+    "nudge5Body": "Crea tu cuenta gratis para guardar tus manos y empezar con 10 000 fichas ficticias.",
+    "wallTitle": "Prueba completada (20 manos)",
+    "wallGainBody": "¡Has ganado +{{amt}} fichas en tu cofre! Regístrate gratis (10 s) para sumarlas a tu banca inicial de 10 000 fichas.",
+    "wallBody": "Crea tu cuenta gratis en 10 segundos para recibir 10 000 fichas ficticias, bonos diarios y acceso a torneos.",
+    "wallCta": "Crear cuenta gratis",
+    "wallBack": "Volver al inicio"
   }
 }

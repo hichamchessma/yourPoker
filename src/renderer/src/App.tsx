@@ -23,6 +23,7 @@ import LobbyPage from './pages/LobbyPage'
 // LAZY: the heavy surfaces. GamePage is by far the biggest module and is also
 // pulled in by History/Simulation (they reuse its replay modal), so Rollup emits
 // it as a shared chunk loaded only when one of those routes is opened (see GameRoute).
+const GamePage = lazy(() => import('./pages/GamePage'))
 const HistoryPage = lazy(() => import('./pages/HistoryPage'))
 const SimulationPage = lazy(() => import('./pages/SimulationPage'))
 const HandTrainerPage = lazy(() => import('./pages/HandTrainerPage'))
@@ -154,6 +155,27 @@ function App(): JSX.Element {
       {/* Public marketing landing — the first thing a logged-out visitor sees. */}
       <Route path="/welcome" element={session ? <Navigate to="/lobby" replace /> : <LandingPage />} />
       <Route path="/auth" element={session ? <Navigate to="/lobby" replace /> : <AuthPage />} />
+      {/* Public Guest trial table (20 hands max, pending winnings escrow transferred on signup) */}
+      <Route path="/guest" element={session ? <Navigate to="/lobby" replace /> : (
+        <div className="h-screen w-screen overflow-hidden">
+          <GamePage
+            owner={null}
+            guestMode
+            config={{
+              numPlayers: 6,
+              selectedSeat: 0,
+              stackBB: 50,
+              sb: 50,
+              bb: 100,
+              ante: 0,
+              decisionTimer: 25,
+              displayName: 'Invité',
+              currency: '$',
+              slots: Array.from({ length: 5 }, (_, i) => ({ type: 'bot', level: i < 2 ? 1 : 2 })),
+            }}
+          />
+        </div>
+      )} />
       {/* Public legal pages (no session needed, outside AppLayout): /legal/mentions · cgv · privacy · contact */}
       <Route path="/legal" element={<Navigate to="/legal/mentions" replace />} />
       <Route path="/legal/:doc" element={<LegalPage />} />

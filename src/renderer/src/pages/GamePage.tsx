@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame } from 'lucide-react'
+import { ArrowLeft, Play, Pause, Square, Keyboard, RefreshCw, Eye, FastForward, Target, ChevronRight, Brain, History, Coffee, Siren, Sparkles, Menu, MoreVertical, X, Flame, Gift, Wallet } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { useDevice } from '../lib/useDevice'
 import PlayerAvatar, { avatarForSeat } from '../components/PlayerAvatar'
@@ -55,7 +55,8 @@ import { useFxStore } from '../store/fxStore'
 import { hudLabel, hudStep, hudHoverStyle, hudVisible, splitBroadwayMarkers, type HudLine, type HudCat, type HudAction, type Street } from '../lib/rangeHud'
 import { useIsPro } from '../lib/entitlements'
 import { useUpgrade } from '../store/upgradeStore'
-import { useUsage } from '../store/usageStore'
+import { useWallet } from '../store/walletStore'
+import { useGuest, GUEST_MAX_HANDS } from '../store/guestStore'
 import { createTableLife } from '../lib/tableLife'
 import type { Uid } from '../lib/userStorage'
 import { recentPerfs, savePerf } from '../lib/perfStore'
@@ -520,7 +521,8 @@ function heroActClass(a: string): 'fold' | 'check' | 'call' | 'aggro' {
 // ─── Main GamePage Component ──────────────────────────────────────────────────
 // `config` null = a bare /game (idle table). `owner` = the account this table belongs to for its
 // whole life: every save is made in ITS name, even one that lands after a sign-out (GameRoute).
-export default function GamePage({ owner, config }: { owner: Uid; config: Partial<GameConfig> | null }): JSX.Element {
+// `guestMode` = unauthenticated 20-hand trial (/guest) with pending winnings escrow.
+export default function GamePage({ owner, config, guestMode = false }: { owner: Uid | null; config: Partial<GameConfig> | null; guestMode?: boolean }): JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const cfg = config ?? {}
@@ -560,8 +562,12 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   const saveResumable = useLiveSession(s => s.saveResumable)
   const clearResumable = useLiveSession(s => s.clearResumable)
   const setActiveFormat = useLiveSession(s => s.setActive)
-  const sessionFormat: LiveFormat | null = cfg.scenario ? null : (tournament ? 'tournament' : 'cash')
+  const sessionFormat: LiveFormat | null = (guestMode || cfg.scenario) ? null : (tournament ? 'tournament' : 'cash')
   const lastBoundaryRef = useRef<{ seats: Seat[]; dealerIdx: number; prevHandNum: number } | null>(null)
+  const creditedHandRef = useRef(-1)
+  const guestState = useGuest()
+  const [guestNudgeDismissed, setGuestNudgeDismissed] = useState(false)
+  const [guestDone, setGuestDone] = useState(() => guestMode && useGuest.getState().handsPlayed >= GUEST_MAX_HANDS)
 
   // ─── Mobile: touch + orientation. On a touch device the range/coach open on TAP
   //     instead of hover. A phone held upright gets its own vertical table (portraitTable).
@@ -962,6 +968,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   const autoStartedRef = useRef(false)
   useEffect(() => {
     if (!config || cfg.scenario || cfg.resume) return
+    if (guestMode && useGuest.getState().handsPlayed >= GUEST_MAX_HANDS) { setGuestDone(true); return }
     const t = setTimeout(() => {
       if (autoStartedRef.current) return
       autoStartedRef.current = true
@@ -974,7 +981,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   // Clear the live-game flag on unmount (it's raised at the first checkpoint, so the
   // guard only fires once a hand has actually started — never on an idle table).
   useEffect(() => {
-    return () => setActiveFormat(null, owner)
+    return () => { if (owner) setActiveFormat(null, owner) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -1012,7 +1019,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         rangeRef.current = restoredRanges
         rangeMetaRef.current = {}; rangeHistoryRef.current = {}
         hudLinesRef.current = {}; setHudPop({})
-        if (sessionFormat) setActiveFormat(sessionFormat, owner)
+        if (sessionFormat && owner) setActiveFormat(sessionFormat, owner)
         const restored: GState = { ...liveGs, paused: false, autoRunning: true }
         setGs(restored)
         gsRef.current = restored
@@ -1196,7 +1203,21 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const heroBefore = handStartStacksRef.current[heroSeat?.idx ?? -1] ?? 0
     const heroAfter = heroSeat?.stack ?? 0
     const heroProfit = bbAmt > 0 ? Math.round(((heroAfter - heroBefore) / bbAmt) * 10) / 10 : 0
+    const heroChipDelta = heroSeat ? Math.round(heroAfter - heroBefore) : 0
     const winnerNames = finalGs.winners.map(wi => finalGs.seats[wi]?.name ?? '?')
+
+    // Wallet / Guest escrow sync — guarded by handNum so a re-render/F5 never double-credits.
+    if (creditedHandRef.current !== finalGs.handNum) {
+      creditedHandRef.current = finalGs.handNum
+      if (guestMode) {
+        useGuest.getState().recordHand(heroChipDelta)
+        if (useGuest.getState().handsPlayed >= GUEST_MAX_HANDS) {
+          setGuestDone(true)
+        }
+      } else if (!tournament && owner && heroChipDelta !== 0) {
+        useWallet.getState().applyCashDelta(heroChipDelta)
+      }
+    }
 
     // 🔊 win / loss sting — only when the hero actually had a result this hand.
     if (heroSeat) {
@@ -1279,8 +1300,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   // Persist a finished session to the history store (highlights only). Tournament
   // ends on bust/win; cash ends on leaving the table.
   function persistTournament(place: number, prize: number) {
-    if (!tournament || savedSessionRef.current) return
+    if (!tournament || savedSessionRef.current || !owner) return
     savedSessionRef.current = true
+    if (prize > 0) useWallet.getState().creditPrize(prize)
     clearResumable('tournament', owner)   // the tournament is over — nothing left to resume
     setActiveFormat(null, owner)
     // A re-entry made an earlier bust record obsolete → remove it so history keeps ONE
@@ -1294,7 +1316,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     prevTourSessionIdRef.current = saved?.id ?? null
   }
   function persistCash() {
-    if (tournament || savedSessionRef.current || handHistoryRef.current.length === 0) return
+    if (guestMode || !owner || tournament || savedSessionRef.current || handHistoryRef.current.length === 0) return
     savedSessionRef.current = true
     const netBB = Math.round(handHistoryRef.current.reduce((s, h) => s + (h.heroProfit || 0), 0) * 10) / 10
     saveSession('cash',
@@ -2337,6 +2359,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // Don't deal a new hand while the hero is busted (waiting on a rebuy) or the
     // tournament is already decided (won/out). Sitting out does NOT halt the table.
     if (heroIsBusted(gsRef.current) || tourRef.current.busted) return
+    if (guestMode && useGuest.getState().handsPlayed >= GUEST_MAX_HANDS) { setGuestDone(true); return }
     // Cash: the hero busted every bot (all eliminated) → don't deal solo hands forever.
     // Halt and surface a "table cleared" state; the seat rebuy / "+" buttons bring a bot
     // back, and maybeResumeCash() restarts the flow once ≥2 players are live again.
@@ -2369,7 +2392,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   }
 
   function persistLiveNow(): void {
-    if (!sessionFormat || simModeRef.current || savedSessionRef.current) return
+    if (!sessionFormat || !owner || simModeRef.current || savedSessionRef.current) return
     const boundary = lastBoundaryRef.current
     if (!boundary) return
     const cur = gsRef.current
@@ -2415,7 +2438,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   }
 
   function checkpointSession(prevSeats: Seat[], dealerIdx: number, prevHandNum: number): void {
-    if (!sessionFormat) return
+    if (!sessionFormat || !owner) return
     setActiveFormat(sessionFormat, owner)   // a hand is starting
     lastBoundaryRef.current = { seats: prevSeats.map(s => ({ ...s })), dealerIdx, prevHandNum }
     const baseCfg = { ...cfg } as Record<string, unknown>
@@ -2446,17 +2469,19 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     cancelOppGrace()
     setHoverSeat(null); setOppPanelHover(false); oppPanelHoverRef.current = false
     setFilmPinned(false); setHeroPanelHover(false); heroPanelHoverRef.current = false
-    // ── Free daily quota: a cash hand / a tournament registration needs a credit. Blocked →
-    //    the upgrade modal is open; park the table idle (stacks kept) so "Start" can retry. ──
-    if (sessionFormat && !simModeRef.current) {
-      if (!useUsage.getState().tryLiveHand(!!tournament && tourRegisteredRef.current)) {
-        if (nextHandTimeoutRef.current) { clearTimeout(nextHandTimeoutRef.current); nextHandTimeoutRef.current = null }
-        const idle: GState = { ...gsRef.current, phase: 'idle', seats: prevSeats.map(s => ({ ...s, holeCards: [null, null], bet: 0, totalBet: 0 })),
-          dealerIdx, handNum: prevHandNum, community: [null, null, null, null, null], pot: 0, actQueue: [], winners: [] }
-        setGs(idle); gsRef.current = idle
-        return
+    // ── Signed-in live tables are gated by bankroll chips (no daily hand cap).
+    //    Tournament buy-in is debited once on first hand registration. ──
+    if (sessionFormat && !simModeRef.current && owner) {
+      if (tournament && !tourRegisteredRef.current) {
+        if (!useWallet.getState().debitBuyIn(tournament.buyIn)) {
+          if (nextHandTimeoutRef.current) { clearTimeout(nextHandTimeoutRef.current); nextHandTimeoutRef.current = null }
+          const idle: GState = { ...gsRef.current, phase: 'idle', seats: prevSeats.map(s => ({ ...s, holeCards: [null, null], bet: 0, totalBet: 0 })),
+            dealerIdx, handNum: prevHandNum, community: [null, null, null, null, null], pot: 0, actQueue: [], winners: [] }
+          setGs(idle); gsRef.current = idle
+          return
+        }
+        tourRegisteredRef.current = true
       }
-      if (tournament) tourRegisteredRef.current = true
     }
     // ── Checkpoint a resumable cash/tournament session at this clean hand boundary
     //    (prevSeats hold start-of-hand stacks, before any blinds/antes are posted). ──
@@ -3020,6 +3045,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   // Never allowed once the final table is reached.
   function reEnterTournament() {
     if (!tournament || tourRef.current.finalTable) return
+    if (owner && !useWallet.getState().debitBuyIn(tournament.buyIn)) return
     tourRef.current.busted = false
     tourRef.current.playersLeft += 1
     savedSessionRef.current = false   // allow the FINAL bullet's result to be recorded (was one-shot)
@@ -3135,6 +3161,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     if (perfEval) { setPerfOpen(true); return }
     setPerfLoading(true)
     void evaluateSessionAsync(handHistoryRef.current).then(ev => {
+      if (!owner) { setPerfEval(ev); setPerfLoading(false); setPerfOpen(true); return }
       const kind: SessionKind = tournament ? 'tournament' : 'cash'
       const prev = recentPerfs(kind, owner)      // the progression window: the newest 60 (all are kept)
       const avg = prev.length ? Math.round(prev.reduce((s, p) => s + p.score, 0) / prev.length) : null
@@ -3605,7 +3632,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         } else if (!e.defaultPrevented && !document.querySelector('[role="dialog"], [role="tooltip"]')) {
           e.preventDefault()
           if (simModeRef.current) exitSim()
-          else { persistLiveNow(); navigate('/lobby') }
+          else { persistLiveNow(); navigate(guestMode ? '/welcome' : '/lobby') }
         }
       }
     }
@@ -3878,13 +3905,29 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             if (simMode) { exitSim(); return }
             // Save the exact live state silently and return straight to the lobby — zero confirmation popup.
             persistLiveNow()
-            navigate('/lobby')
+            navigate(guestMode ? '/welcome' : '/lobby')
           }}
           className="app-drag-none flex items-center gap-1.5 text-white/40 hover:text-white/70 transition-colors">
           <ArrowLeft size={15}/>
           <span className="text-[10px] uppercase tracking-widest whitespace-nowrap font-bold">{simMode ? t('game.quitSim') : t('game.quit')}</span>
         </button>
         <div className="h-4 w-px bg-white/10"/>
+        {guestMode && (
+          <div className="app-drag-none flex items-center gap-2 px-2.5 py-1 rounded-lg border border-emerald-400/40 bg-emerald-500/12 text-[10px] font-bold whitespace-nowrap">
+            <span className="text-emerald-200">{t('guest.badge', { n: Math.min(GUEST_MAX_HANDS, guestState.handsPlayed), max: GUEST_MAX_HANDS })}</span>
+            {guestState.pendingDelta > 0 && (
+              <span className="inline-flex items-center gap-1 text-[#f0d060] font-black font-mono">
+                <Wallet size={11} /> {t('guest.escrow', { amt: guestState.pendingDelta.toLocaleString() })}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('/auth?mode=signup')}
+              className="px-2 py-0.5 rounded bg-[#f0d060] text-[#0a0a0a] font-black uppercase tracking-wider hover:brightness-110 transition-all">
+              {t('guest.saveCta')}
+            </button>
+          </div>
+        )}
         {simMode && (
           <span className={`app-drag-none flex items-center gap-1.5 px-2.5 py-1 ${hdrTap} rounded-lg border text-[10px] font-black uppercase tracking-[0.18em] whitespace-nowrap`}
             style={{ borderColor: 'rgba(167,139,255,0.5)', background: 'rgba(120,90,230,0.18)', color: '#c8b6ff' }}>
@@ -5150,6 +5193,79 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         <div className="fixed inset-0 z-[60] pointer-events-none"
           style={{ boxShadow: 'inset 0 0 0 3px rgba(220,38,38,0.55), inset 0 0 90px rgba(220,38,38,0.22)' }} />
       )}
+
+      {/* ── GUEST MODE: Hand #5 soft signup nudge ── */}
+      <AnimatePresence>
+        {guestMode && !guestDone && !guestNudgeDismissed && guestState.handsPlayed >= 5 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="fixed bottom-24 right-4 z-[90] w-[300px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#f0d060]/45 bg-[#0b1222]/95 backdrop-blur-md p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.75)]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#f0d060] font-black text-[12px]">
+                <Gift size={15} /> {t('guest.nudge5Title')}
+              </div>
+              <button type="button" onClick={() => setGuestNudgeDismissed(true)} className="text-white/40 hover:text-white">
+                <X size={14} />
+              </button>
+            </div>
+            <p className="text-[11px] text-white/70 mt-1.5 leading-snug">
+              {guestState.pendingDelta > 0
+                ? t('guest.nudge5Gain', { amt: guestState.pendingDelta.toLocaleString() })
+                : t('guest.nudge5Body')}
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/auth?mode=signup')}
+              className="mt-2.5 w-full py-2 rounded-xl text-[11px] font-black uppercase tracking-wider text-[#0a0a0a] hover:brightness-110 transition-all"
+              style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)' }}>
+              {t('guest.wallCta')}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── GUEST MODE: Hand #20 soft trial-complete wall ── */}
+      <AnimatePresence>
+        {guestMode && guestDone && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[180] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              className="w-full max-w-md rounded-3xl border border-[#f0d060]/45 bg-[#0a1020] p-6 text-center shadow-[0_30px_90px_rgba(0,0,0,0.85)]">
+              <div className="mx-auto mb-3 w-12 h-12 rounded-2xl bg-[#f0d060]/15 border border-[#f0d060]/40 flex items-center justify-center text-[#f0d060]">
+                <Gift size={24} />
+              </div>
+              <h2 className="text-xl font-black text-white">{t('guest.wallTitle')}</h2>
+              <p className="text-[13px] text-white/75 mt-2 leading-relaxed">
+                {guestState.pendingDelta > 0
+                  ? t('guest.wallGainBody', { amt: guestState.pendingDelta.toLocaleString() })
+                  : t('guest.wallBody')}
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/auth?mode=signup')}
+                className="mt-5 w-full py-3 rounded-xl text-[13px] font-black uppercase tracking-wider text-[#0a0a0a] hover:brightness-110 transition-all shadow-[0_10px_28px_rgba(240,208,96,0.3)]"
+                style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)' }}>
+                {t('guest.wallCta')}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/welcome')}
+                className="mt-2.5 w-full py-2 text-[12px] font-semibold text-white/50 hover:text-white transition-colors">
+                {t('guest.wallBack')}
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   )

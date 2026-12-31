@@ -178,3 +178,27 @@ create unique index if not exists subscriptions_stripe_sub_uniq on public.subscr
 alter table public.analytics_events enable row level security;
 grant select, insert, delete on public.analytics_events to service_role;
 grant usage, select on sequence public.analytics_events_id_seq to service_role;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- PLAY-MONEY WALLETS (unified Cash + Tournament bankroll, daily bonus streak, anti-broke rescue).
+-- Own-row RLS: players read/sync their own fictive bankroll (no real-money value, no cashout).
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.wallets (
+  user_id         uuid        primary key references auth.users(id) on delete cascade,
+  balance         bigint      not null default 10000 check (balance >= 0),
+  lifetime_profit bigint      not null default 0,
+  last_bonus_day  date,
+  bonus_streak    int         not null default 0 check (bonus_streak >= 0 and bonus_streak <= 7),
+  last_rescue_day date,
+  updated_at      timestamptz not null default now()
+);
+alter table public.wallets enable row level security;
+
+drop policy if exists "wallet select own" on public.wallets;
+create policy "wallet select own" on public.wallets for select using (auth.uid() = user_id);
+drop policy if exists "wallet insert own" on public.wallets;
+create policy "wallet insert own" on public.wallets for insert with check (auth.uid() = user_id);
+drop policy if exists "wallet update own" on public.wallets;
+create policy "wallet update own" on public.wallets for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+grant select, insert, update on public.wallets to authenticated;
+grant select, insert, update, delete on public.wallets to service_role;

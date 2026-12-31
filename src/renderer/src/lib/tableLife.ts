@@ -13,7 +13,7 @@ export interface TableLife {
   close: () => void
 }
 
-export function createTableLife(owner: Uid): TableLife {
+export function createTableLife(owner: Uid | null): TableLife {
   let opened = true, gen = 0
   const live = (): boolean => opened && currentUid() === owner
   return {

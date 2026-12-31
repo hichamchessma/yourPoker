@@ -222,10 +222,15 @@ export default function LandingPage() {
               </button>
             </div>
 
-            {/* Instant reassurance micro-strip */}
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-1.5 mt-4 text-[11.5px] font-medium text-white/75 drop-shadow-[0_1px_8px_rgba(0,0,0,0.9)]">
+            {/* Instant reassurance micro-strip + Guest 20-hand trial shortcut */}
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-2 mt-4 text-[11.5px] font-medium text-white/75 drop-shadow-[0_1px_8px_rgba(0,0,0,0.9)]">
               <span className="inline-flex items-center gap-1.5"><Check size={13} className="text-emerald-400 shrink-0" /> {t('landing.ctaDemoNote')}</span>
               <span className="inline-flex items-center gap-1.5"><Check size={13} className="text-emerald-400 shrink-0" /> {t('landing.freeF4')}</span>
+              <button
+                onClick={() => navigate('/guest')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 transition-colors">
+                <Play size={11} className="shrink-0" /> {t('guest.tryBtn')}
+              </button>
             </div>
           </motion.div>
 
