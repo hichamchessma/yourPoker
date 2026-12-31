@@ -7,6 +7,7 @@ import SaveNotice from './components/SaveNotice'
 import ProGate from './components/ProGate'
 import GameRoute from './components/GameRoute'
 import { useAuthStore } from './store/authStore'
+import { useSoundStore } from './store/soundStore'
 import { useIsPro } from './lib/entitlements'
 import { trackPageView } from './lib/analytics'
 
@@ -97,18 +98,23 @@ function RouteTracker(): null {
   return null
 }
 
-// Global Escape → /lobby from any app page (closes open dialogs/tooltips first; /game handles its own).
+// Global shortcuts: Escape → /lobby from any app page (overlays close first); M → toggle audio mute.
 function GlobalEscapeToLobby(): null {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const session = useAuthStore(s => s.session)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
-      if (!session) return
-      if (pathname === '/lobby' || pathname === '/game' || pathname.startsWith('/admin') || pathname.startsWith('/legal') || pathname === '/welcome' || pathname === '/auth') return
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
       const el = document.activeElement as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      if (e.key.toLowerCase() === 'm') {
+        e.preventDefault()
+        useSoundStore.getState().toggleMute()
+        return
+      }
+      if (e.key !== 'Escape' || !session) return
+      if (pathname === '/lobby' || pathname === '/game' || pathname.startsWith('/admin') || pathname.startsWith('/legal') || pathname === '/welcome' || pathname === '/auth') return
       if (document.querySelector('[role="dialog"], [role="tooltip"]')) return
       e.preventDefault()
       navigate('/lobby')

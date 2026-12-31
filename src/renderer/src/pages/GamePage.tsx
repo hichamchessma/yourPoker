@@ -812,6 +812,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   // Coach "details" view, driven by the panel's DETAILS button and the W shortcut
   // (W: coach → details → closed).
   const [coachDetails, setCoachDetails] = useState(false)
+  const [showShortcuts, setShowShortcuts] = useState(false)
   const coachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const visionRef = useRef(true)
   const rangeRef = useRef<Record<number, RangeWeights>>({})
@@ -3498,8 +3499,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
 
 
   // ── Keyboard shortcuts — only on the hero's turn, ignored while typing ──
-  //   f = fold · c = check/call · &(1) = ⅓ pot · é(2) = ⅔ pot · p = pot · a = all-in
-  //   (& and é are the AZERTY 1/2 keys; the bare 1/2 digits work too as a fallback)
+  //   f = fold · c = check/call · &(1) = ⅓ · é(2) = ⅔ · "(3) = ½ pot · p = pot · a = all-in
+  //   r = bet/raise at slider · ↑/↓ = ±1 BB (Shift = ±5 BB) · s = follow coach
   useEffect(() => {
     if (!isHeroTurn || gs.paused || manualMode) return  // manual mode has its own panel shortcuts
     const onKey = (e: KeyboardEvent) => {
@@ -3514,13 +3515,17 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       else if (k === 'c') { e.preventDefault(); if (canCheck) heroAction('CHECK'); else heroAction('CALL', callAmt) }
       else if (k === '&' || k === '1') { e.preventDefault(); aggro(sizeTo(1 / 3)) }
       else if (k === 'é' || k === '2') { e.preventDefault(); aggro(sizeTo(2 / 3)) }
+      else if (k === '"' || k === '3') { e.preventDefault(); aggro(sizeTo(0.5)) }
       else if (k === 'p') { e.preventDefault(); aggro(sizeTo(1)) }
+      else if (k === 'r') { e.preventDefault(); aggro(clampRaise(heroBetAmt)) }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (canRaise) setHeroBetAmt(v => clampRaise(v + (e.shiftKey ? 5 : 1) * bbAmt)) }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); if (canRaise) setHeroBetAmt(v => clampRaise(v - (e.shiftKey ? 5 : 1) * bbAmt)) }
       else if (k === 'a') { e.preventDefault(); if (canRaise) heroAction('ALL-IN', heroMaxTo) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHeroTurn, gs.paused, gs.currentBet, gs.pot, callAmt, canCheck, canRaise, isOpenBet, heroMaxTo, bbAmt, manualMode])
+  }, [isHeroTurn, gs.paused, gs.currentBet, gs.pot, callAmt, canCheck, canRaise, isOpenBet, heroMaxTo, bbAmt, manualMode, heroBetAmt])
 
   // ── Range/coach view is CLICK-driven now: Space toggles YOUR own coach card,
   //    Esc closes any open range/coach panel. (Hover no longer opens anything.) ──
@@ -3530,18 +3535,45 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       if (historyOpen) return                 // the history modal owns Space/Esc while open
       const el = document.activeElement
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
-      if (e.key === ' ' || e.code === 'Space') {
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault()
+        setShowShortcuts(s => !s)
+      } else if (e.key === ' ' || e.code === 'Space') {
         if (!hero || noHelp) return   // serious session — coach card disabled
         e.preventDefault()
         cancelOppGrace(); setFilmPinned(false)
         setHoverSeat(s => (s === hero.idx ? null : hero.idx))
+      } else if (e.key.toLowerCase() === 'd') {
+        // D opens the coach card if closed, or toggles its detailed breakdown.
+        if (!hero || noHelp) return
+        e.preventDefault()
+        cancelOppGrace(); setFilmPinned(false)
+        if (hoverSeat !== hero.idx) { setCoachMinimized(false); setCoachDetails(true); setHoverSeat(hero.idx) }
+        else setCoachDetails(v => !v)
       } else if (e.key.toLowerCase() === 'w') {
         // W cycles game speed: Normal → Accéléré → Turbo → Normal.
         e.preventDefault()
         cycleSpeed()
+      } else if (e.key.toLowerCase() === 'v') {
+        // V toggles Range Vision HUD.
+        if (noHelp) return
+        e.preventDefault()
+        toggleRangeHud()
+      } else if (e.key.toLowerCase() === 'g') {
+        // G toggles GTO ⇄ PRO EXPLOIT.
+        if (noHelp) return
+        e.preventDefault()
+        toggleCoachMode()
+      } else if (e.key.toLowerCase() === 'q' || e.key === 'Pause') {
+        // Q / Pause toggles game pause.
+        e.preventDefault()
+        togglePause()
       } else if (e.key === 'Escape') {
-        // Esc closes any open range/coach panel first; otherwise saves silently & returns to lobby.
-        if (hoverSeat !== null) {
+        // Esc closes shortcuts / range / coach panel first; otherwise saves silently & returns to lobby.
+        if (showShortcuts) {
+          e.preventDefault()
+          setShowShortcuts(false)
+        } else if (hoverSeat !== null) {
           e.preventDefault()
           setHoverSeat(null); setFilmPinned(false)
           heroPanelHoverRef.current = false; setHeroPanelHover(false)
@@ -3556,7 +3588,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hero?.idx, hoverSeat, historyOpen, coachDetails])
+  }, [hero?.idx, hoverSeat, historyOpen, coachDetails, showShortcuts])
   // The coach closed (any way) → the next W starts again from the advice.
   useEffect(() => { if (!coachOpen) setCoachDetails(false) }, [coachOpen])
 
@@ -3750,6 +3782,51 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   // ─── JSX ─────────────────────────────────────────────────────────────────
   return (
     <div className="relative flex flex-col h-full overflow-hidden select-none" style={{background:'#0c0907'}}>
+
+      {/* Keyboard shortcuts cheatsheet overlay (toggle with ?) */}
+      {showShortcuts && (
+        <div className="fixed inset-0 z-[220] flex items-center justify-center p-4"
+          style={{ background: 'rgba(3,5,10,0.72)', backdropFilter: 'blur(4px)' }}
+          onClick={() => setShowShortcuts(false)}>
+          <div role="dialog" aria-modal="true" aria-label="Raccourcis clavier"
+            className="w-full max-w-lg rounded-2xl border border-[#c9a227]/35 bg-[#0b1020] p-5 text-white shadow-2xl"
+            onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-sm font-black uppercase tracking-widest text-[#f0d060]">Raccourcis clavier</h3>
+              <button type="button" onClick={() => setShowShortcuts(false)} className="text-white/40 hover:text-white text-xs font-bold px-2 py-1 rounded-lg hover:bg-white/10">Échap</button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-[12px]">
+              {([
+                ['F', 'Fold'],
+                ['C', 'Check / Call'],
+                ['R', 'Bet / Raise (slider)'],
+                ['↑ / ↓', 'Sizing ±1 BB (Shift ±5 BB)'],
+                ['1 / &', 'Sizing ⅓ pot'],
+                ['3 / "', 'Sizing ½ pot'],
+                ['2 / é', 'Sizing ⅔ pot'],
+                ['P', 'Sizing Pot'],
+                ['A', 'All-in'],
+                ['S', 'Suivre le coach'],
+                ['W', 'Vitesse : Normal → Rapide → Turbo'],
+                ['Espace', 'Ouvrir / fermer le Coach'],
+                ['D', 'Détails du Coach'],
+                ['V', 'Range Vision HUD'],
+                ['G', 'GTO ⇄ PRO Exploit'],
+                ['Q / Pause', 'Pause / Reprendre'],
+                ['H', 'Historique des mains'],
+                ['M', 'Son on / off (global)'],
+                ['?', 'Aide raccourcis'],
+                ['Échap', 'Fermer overlay / Lobby'],
+              ] as const).map(([key, label]) => (
+                <div key={key} className="flex items-center justify-between gap-2 py-1 border-b border-white/5">
+                  <span className="text-white/70">{label}</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-white/10 border border-white/15 font-mono text-[10.5px] font-bold text-[#f0d060] whitespace-nowrap">{key}</kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── HEADER (draggable title bar) ── */}
       <header className={`app-drag flex items-center border-b border-white/8 flex-shrink-0 relative z-30 ${compactTable ? 'gap-1 px-2 py-0' : 'gap-3 px-4 py-2'}`}

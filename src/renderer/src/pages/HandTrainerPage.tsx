@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from 'react'
+import { useState, useRef, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Target, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route, Flame } from 'lucide-react'
@@ -450,7 +450,26 @@ function QuizScreen({ q, qi, total, score, picked, onAnswer, onNext, buildSpotMa
   const aggAct: TAction = q.scenario === 'open' ? 'open' : '3bet'
   const isLast = qi + 1 >= total
 
-  const btn = (act: TAction, label: string) => {
+  // Keyboard shortcuts for fast grinding: 1/&=Fold · 2/é=Call · 3/"=Open/3-bet · Enter/Space=Next
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const el = document.activeElement
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
+      if (!reveal) {
+        if (e.key === '1' || e.key === '&') { e.preventDefault(); onAnswer('fold') }
+        else if (e.key === '2' || e.key === 'é') { e.preventDefault(); onAnswer('call') }
+        else if (e.key === '3' || e.key === '"') { e.preventDefault(); onAnswer(aggAct) }
+      } else if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
+        e.preventDefault()
+        onNext()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [reveal, onAnswer, onNext, aggAct])
+
+  const btn = (act: TAction, label: string, hint: string) => {
     const isCorrect = act === q.correct
     const isPicked = picked === act
     let style: React.CSSProperties = { borderColor: 'rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.7)' }
@@ -458,8 +477,11 @@ function QuizScreen({ q, qi, total, score, picked, onAnswer, onNext, buildSpotMa
     else if (reveal && isPicked && !isCorrect) style = { borderColor: '#dc2626', background: 'rgba(220,38,38,0.2)', color: '#f87171' }
     return (
       <button key={act} disabled={reveal} onClick={() => onAnswer(act)}
-        className="flex-1 py-4 rounded-xl text-sm font-black uppercase tracking-widest border transition-all disabled:cursor-default enabled:hover:scale-[1.03]"
-        style={style}>{label}{reveal && isCorrect && ' ✓'}{reveal && isPicked && !isCorrect && ' ✗'}</button>
+        className="relative flex-1 py-4 rounded-xl text-sm font-black uppercase tracking-widest border transition-all disabled:cursor-default enabled:hover:scale-[1.03]"
+        style={style}>
+        {label}{reveal && isCorrect && ' ✓'}{reveal && isPicked && !isCorrect && ' ✗'}
+        <kbd className="hidden sm:inline-block ml-2 px-1.5 py-0.5 rounded bg-black/25 border border-white/15 font-mono text-[10px] font-bold opacity-60 align-middle">{hint}</kbd>
+      </button>
     )
   }
 
@@ -497,9 +519,9 @@ function QuizScreen({ q, qi, total, score, picked, onAnswer, onNext, buildSpotMa
           </div>
 
           <div className="flex gap-3">
-            {btn('fold', 'FOLD')}
-            {btn('call', 'CALL')}
-            {btn(aggAct, aggLabel)}
+            {btn('fold', 'FOLD', '1')}
+            {btn('call', 'CALL', '2')}
+            {btn(aggAct, aggLabel, '3')}
           </div>
 
           <AnimatePresence>
