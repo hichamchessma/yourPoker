@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Target, Play, Check, RotateCcw, ChevronLeft, Trophy, ScanEye, Zap, ArrowRight, Lock, Route, Flame } from 'lucide-react'
 import WindowControls from '../components/layout/WindowControls'
+import { useOnboarding } from '../store/onboardingStore'
 import { GRID_RANKS, cellKey, handKeyFromCards, buildRangeMap } from '../lib/preflopRanges'
 import SpotReadTrainer from '../components/SpotReadTrainer'
 import DecisionTrainer from '../components/DecisionTrainer'
@@ -182,7 +183,7 @@ export default function HandTrainerPage() {
     if (picked) return
     const q = questions[qi]
     setPicked(a)
-    if (a === q.correct) setScore(s => s + 1)
+    if (a === q.correct) { setScore(s => s + 1); useOnboarding.getState().recordTrainerCorrect() }
     else wrongsRef.current.push(q)
     // No auto-advance: the range is revealed → let the player STUDY it, then click Suivant.
   }

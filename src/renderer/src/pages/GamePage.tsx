@@ -61,6 +61,8 @@ import type { Uid } from '../lib/userStorage'
 import { recentPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
+import { useOnboarding } from '../store/onboardingStore'
+import DealerCoachTip from '../components/DealerCoachTip'
 import { resumeGame } from '../lib/gameNav'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -2797,6 +2799,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       if (tournament && resumePaused) pausedByHistoryRef.current = true
     }
     setHistoryOpen(true)
+    useOnboarding.getState().markPassport('history')
   }
 
   function startHandContinue(state: GState) {
@@ -3089,6 +3092,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const cur = gsRef.current
     // Only kick the loop when an action is actually queued. Firing mid-transition
     // (empty queue, board dealing) would re-enter endStreet → skip a betting round.
+    if (nf) useOnboarding.getState().markPassport('speed')
     if (nf && !cur.paused && !manualModeRef.current && cur.actQueue.length > 0 && cur.phase !== 'idle' && cur.phase !== 'showdown') scheduleAutoNext(cur, 20)
   }
 
@@ -3102,6 +3106,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       setPaused(true)
     }
     setHistoryOpen(true)
+    useOnboarding.getState().markPassport('history')
   }
   function closeHistory() {
     setHistoryOpen(false)
@@ -3133,6 +3138,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     setPerfOpen(false)
     setHistoryReview({ id: handId, step: actionIdx })
     setHistoryOpen(true)
+    useOnboarding.getState().markPassport('history')
   }
 
   // ─── Angry Coach helpers ───────────────────────────────────────────────────
@@ -3510,17 +3516,17 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       const k = e.key.toLowerCase()
       const sizeTo = (frac: number) => clampRaise(gs.currentBet + Math.round((gs.pot + callAmt) * frac / bbAmt) * bbAmt)
       const aggro = (amt: number) => { if (canRaise) heroAction(isOpenBet ? 'BET' : 'RAISE', amt) }
-      if (k === 's') { if (noHelp) return; e.preventDefault(); coachMoveRef.current() } // suivre le conseil du coach
-      else if (k === 'f') { e.preventDefault(); heroAction('FOLD') }
-      else if (k === 'c') { e.preventDefault(); if (canCheck) heroAction('CHECK'); else heroAction('CALL', callAmt) }
-      else if (k === '&' || k === '1') { e.preventDefault(); aggro(sizeTo(1 / 3)) }
-      else if (k === 'é' || k === '2') { e.preventDefault(); aggro(sizeTo(2 / 3)) }
-      else if (k === '"' || k === '3') { e.preventDefault(); aggro(sizeTo(0.5)) }
-      else if (k === 'p') { e.preventDefault(); aggro(sizeTo(1)) }
-      else if (k === 'r') { e.preventDefault(); aggro(clampRaise(heroBetAmt)) }
+      if (k === 's') { if (noHelp) return; e.preventDefault(); useOnboarding.getState().markPassport('coach'); coachMoveRef.current() } // suivre le conseil du coach
+      else if (k === 'f') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); heroAction('FOLD') }
+      else if (k === 'c') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); if (canCheck) heroAction('CHECK'); else heroAction('CALL', callAmt) }
+      else if (k === '&' || k === '1') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); aggro(sizeTo(1 / 3)) }
+      else if (k === 'é' || k === '2') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); aggro(sizeTo(2 / 3)) }
+      else if (k === '"' || k === '3') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); aggro(sizeTo(0.5)) }
+      else if (k === 'p') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); aggro(sizeTo(1)) }
+      else if (k === 'r') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); aggro(clampRaise(heroBetAmt)) }
       else if (e.key === 'ArrowUp') { e.preventDefault(); if (canRaise) setHeroBetAmt(v => clampRaise(v + (e.shiftKey ? 5 : 1) * bbAmt)) }
       else if (e.key === 'ArrowDown') { e.preventDefault(); if (canRaise) setHeroBetAmt(v => clampRaise(v - (e.shiftKey ? 5 : 1) * bbAmt)) }
-      else if (k === 'a') { e.preventDefault(); if (canRaise) heroAction('ALL-IN', heroMaxTo) }
+      else if (k === 'a') { e.preventDefault(); useOnboarding.getState().markPassport('shortcut'); if (canRaise) heroAction('ALL-IN', heroMaxTo) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -3542,12 +3548,14 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         if (!hero || noHelp) return   // serious session — coach card disabled
         e.preventDefault()
         cancelOppGrace(); setFilmPinned(false)
+        useOnboarding.getState().markPassport('coach')
         setHoverSeat(s => (s === hero.idx ? null : hero.idx))
       } else if (e.key.toLowerCase() === 'd') {
         // D opens the coach card if closed, or toggles its detailed breakdown.
         if (!hero || noHelp) return
         e.preventDefault()
         cancelOppGrace(); setFilmPinned(false)
+        useOnboarding.getState().markPassport('coach')
         if (hoverSeat !== hero.idx) { setCoachMinimized(false); setCoachDetails(true); setHoverSeat(hero.idx) }
         else setCoachDetails(v => !v)
       } else if (e.key.toLowerCase() === 'w') {
@@ -3750,6 +3758,18 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Just-in-time onboarding micro-tips (1 at a time, never blocking, retired once mastered).
+  useEffect(() => {
+    if (simModeRef.current || manualMode) return
+    const onb = useOnboarding.getState()
+    if (isHeroTurn && gs.handNum === 1) onb.maybeShowTip('actions')
+    else if (gs.handNum === 2 && gs.phase === 'preflop' && !isHeroTurn) onb.maybeShowTip('speed')
+    else if (gs.handNum === 2 && gs.phase === 'flop' && !noHelp) onb.maybeShowTip('coach')
+    else if (gs.handNum === 3 && gs.phase === 'flop' && !noHelp) onb.maybeShowTip('vision')
+    else if (gs.phase === 'showdown' && gs.handNum >= 1) onb.maybeShowTip('history')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHeroTurn, gs.handNum, gs.phase])
+
   // Continuously persist mid-hand state so F5, tab close, or leaving restores the exact situation.
   useEffect(() => {
     persistLiveNow()
@@ -3793,7 +3813,13 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-sm font-black uppercase tracking-widest text-[#f0d060]">Raccourcis clavier</h3>
-              <button type="button" onClick={() => setShowShortcuts(false)} className="text-white/40 hover:text-white text-xs font-bold px-2 py-1 rounded-lg hover:bg-white/10">Échap</button>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={() => { useOnboarding.getState().resetOnboarding(); setShowShortcuts(false) }}
+                  className="text-[#00d4ff]/80 hover:text-[#00d4ff] text-[11px] font-bold px-2 py-1 rounded-lg hover:bg-white/10">
+                  {t('onb.resetBtn')}
+                </button>
+                <button type="button" onClick={() => setShowShortcuts(false)} className="text-white/40 hover:text-white text-xs font-bold px-2 py-1 rounded-lg hover:bg-white/10">Échap</button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-[12px]">
               {([
@@ -3927,6 +3953,16 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
           </div>
         )}
 
+        {/* Discreet desktop shortcuts help trigger */}
+        {!isTouch && (
+          <button type="button" onClick={() => setShowShortcuts(s => !s)}
+            title="Raccourcis clavier (?)"
+            aria-label="Raccourcis clavier"
+            className="app-drag-none w-7 h-7 rounded-lg border border-white/12 bg-white/5 text-[11px] font-black text-[#f0d060]/85 hover:text-[#f0d060] hover:border-[#d4af37]/50 hover:bg-[#d4af37]/10 transition-colors">
+            ?
+          </button>
+        )}
+
         {/* Language + sound */}
         <LanguageSwitcher className="app-drag-none" />
         <SoundToggle className="app-drag-none" />
@@ -3948,6 +3984,11 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       <div className="flex-1 relative overflow-hidden min-h-0"
         onClick={isTouch ? () => { setHoverSeat(null); cancelOppGrace(); setToolsOpen(false) } : undefined}>
         {casinoV2 ? <RoomV2 variant={roomVariant}/> : <Room variant={roomVariant}/>}
+
+        {/* Non-blocking just-in-time onboarding tip */}
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-3 z-[65]">
+          <DealerCoachTip />
+        </div>
 
         {/* ── SIDE DOCKS ── the table's tools, on the outer edges (clear of the seats and
             of the coach cards): coach & reading tools on the left, flow controls on the
@@ -4657,7 +4698,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                       {/* All-in sits on top */}
                       <motion.button whileTap={{ scale: 0.96 }} onClick={() => heroAction('ALL-IN', heroMaxTo)}
                         className={`order-last min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg border border-purple-500/55 bg-[#1a1030] whitespace-nowrap hover:bg-purple-900/60 transition-all shadow-lg shadow-black/50 ${compactTable ? 'min-w-[42px] px-1.5 py-1' : 'px-3 py-1.5'}`}>
-                        <span className="text-[10px] font-black text-purple-100 uppercase leading-none">{compactTable ? 'Max' : 'Max all-in'}</span>
+                        <span className="text-[10px] font-black text-purple-100 uppercase leading-none">{compactTable ? 'Max' : 'Max all-in'} <kbd className="ml-0.5 px-1 rounded bg-black/30 text-[8.5px] font-mono opacity-75 [@media(pointer:coarse)]:hidden">A</kbd></span>
                         <span className={`${compactTable ? 'text-[9px]' : 'text-[11px]'} font-black font-mono text-purple-100 leading-none`}>{compactTable ? bbLabel(heroMaxTo, bbAmt) : money(heroMaxTo)}</span>
                       </motion.button>
                       {presets.map(p => (
@@ -4725,7 +4766,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                     <motion.button whileTap={{scale:0.95}}
                       onClick={() => heroAction(isOpenBet ? 'BET' : 'RAISE', clampRaise(heroBetAmt))}
                       className={`min-h-[44px] ${compactTable ? 'px-3 text-[13px]' : 'px-6 text-sm'} py-2.5 rounded-xl border border-[#c9a227]/40 bg-[#c9a227]/15 text-[#c9a227] font-bold uppercase tracking-widest hover:bg-[#c9a227]/25 transition-all whitespace-nowrap`}>
-                      {clampRaise(heroBetAmt) >= heroMaxTo ? 'All-in' : isOpenBet ? `Bet ${money(heroBetAmt)}` : `Raise ${money(heroBetAmt)}`}
+                      {clampRaise(heroBetAmt) >= heroMaxTo ? 'All-in' : isOpenBet ? `Bet ${money(heroBetAmt)}` : `Raise ${money(heroBetAmt)}`} <kbd className="ml-1 px-1 rounded bg-black/30 text-[9px] font-mono opacity-70 align-middle [@media(pointer:coarse)]:hidden">R</kbd>
                     </motion.button>
                   </div>
                 )}

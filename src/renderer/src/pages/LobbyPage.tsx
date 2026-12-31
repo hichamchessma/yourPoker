@@ -14,6 +14,7 @@ import { useIsPro } from '../lib/entitlements'
 import { currentUid, readUser, writeUser } from '../lib/userStorage'
 import { useLiveSession, type LiveFormat, type ResumableSession } from '../store/liveSessionStore'
 import { resumeGame } from '../lib/gameNav'
+import OnboardingPassport from '../components/OnboardingPassport'
 import ProBadge from '../components/ProBadge'
 
 
@@ -450,6 +451,9 @@ export default function LobbyPage(): JSX.Element {
 
           {/* Active saved sessions — one-click resume directly from the lobby */}
           <ResumeLobbyBanner />
+
+          {/* Progressive 5-step onboarding passport */}
+          <OnboardingPassport />
 
           {/* Quick-launch shortcuts to the trainers */}
           <div className="flex-shrink-0">
