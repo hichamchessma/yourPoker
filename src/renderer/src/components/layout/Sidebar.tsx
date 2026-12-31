@@ -17,9 +17,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import BrandLogo from '../BrandLogo'
 import { signOutHere } from '../../lib/leaveAccount'
-import { useLiveSession } from '../../store/liveSessionStore'
 import { useDevice } from '../../lib/useDevice'
-import { LeaveTableModal } from '../SessionDialogs'
 import { useIsPro } from '../../lib/entitlements'
 import ProBadge from '../ProBadge'
 import LanguageSwitcher from '../LanguageSwitcher'
@@ -75,14 +73,10 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
 
   const currentPath = location.pathname
 
-  // Leave guard: a live cash/tournament table is in progress → confirm before
-  // navigating away (the session is already checkpointed and stays resumable).
-  const activeFormat = useLiveSession(s => s.activeFormat)
   const { isTouch, reduceFx } = useDevice()
-  const [pendingNav, setPendingNav] = useState<string | null>(null)
+  // Sessions auto-save continuously mid-hand (GamePage), so leaving from the menu is instant.
   const go = (path: string): void => {
-    if (activeFormat && currentPath === '/game' && path !== '/game') setPendingNav(path)
-    else { onCloseDrawer?.(); setRevealed(false); navigate(path) }
+    onCloseDrawer?.(); setRevealed(false); navigate(path)
   }
   useEffect(() => { onCloseDrawer?.(); setRevealed(false) }, [currentPath]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -126,16 +120,6 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
     signOutHere()          // effective here at once, even offline (lib/leaveAccount.ts)
     navigate('/auth', { replace: true })
   }
-
-  // Rendered OUTSIDE the (transform-animated) autoHide wrapper — a position:fixed
-  // child of a transformed ancestor would anchor to that ancestor, not the viewport.
-  const leaveModal = (
-    <LeaveTableModal
-      open={pendingNav !== null}
-      onStay={() => setPendingNav(null)}
-      onLeave={() => { const p = pendingNav; setPendingNav(null); if (p) navigate(p) }}
-    />
-  )
 
   const content = (
     <div ref={contentRef} className="relative w-[240px] flex-shrink-0 h-full bg-poker-darker border-r border-poker-border flex flex-col">
@@ -301,34 +285,23 @@ export default function Sidebar({ activeItem, autoHide = false, drawer = false, 
   // could stay stuck and freeze the drawer open over the new page, showing a stale
   // "Home" highlight. Mounted, its active item always follows the real route.
   if (drawer) {
-    return (
-      <>
-        {leaveModal}
-        <SlideDrawer open={drawerOpen} onClose={() => onCloseDrawer?.()}>{content}</SlideDrawer>
-      </>
-    )
+    return <SlideDrawer open={drawerOpen} onClose={() => onCloseDrawer?.()}>{content}</SlideDrawer>
   }
 
   // Normal pages: the menu is always docked.
-  if (!autoHide) return <>{leaveModal}{content}</>
+  if (!autoHide) return content
 
   // Immersive surfaces on TOUCH: the hover-to-reveal edge strip is unusable with a
   // finger, so the table's left tool dock opens the menu (event 'yp:open-menu') as a
   // proper drawer.
   if (isTouch) {
-    return (
-      <>
-        {leaveModal}
-        <SlideDrawer open={revealed} onClose={() => setRevealed(false)}>{content}</SlideDrawer>
-      </>
-    )
+    return <SlideDrawer open={revealed} onClose={() => setRevealed(false)}>{content}</SlideDrawer>
   }
 
   // Game table: the menu hides for immersion and reveals on a left-edge hover with a
   // laser sweep. A thin glowing strip + pulsing handle shows it's there.
   return (
     <>
-      {leaveModal}
       <div className="fixed left-0 top-0 bottom-0 w-4 z-40" onMouseEnter={() => setRevealed(true)}>
         <div className="absolute left-0 top-0 bottom-0 w-[2px] bg-gradient-to-b from-transparent via-poker-teal to-transparent opacity-70" style={{ boxShadow: '0 0 8px #00d4ff' }} />
         <motion.div className="absolute left-0 top-1/2 -translate-y-1/2"
