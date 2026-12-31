@@ -79,11 +79,6 @@ const relTime = (d: string) => {
   if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`
   return fmtTime(d)
 }
-const flagOf = (cc: string | null) => {
-  if (!cc || cc.length !== 2) return '🌍'
-  const c = cc.toUpperCase()
-  return String.fromCodePoint(...[...c].map(ch => 127397 + ch.charCodeAt(0)))
-}
 const DeviceIcon = ({ d }: { d: string | null }) =>
   d === 'mobile' ? <Smartphone size={12} className="text-white/50" />
   : d === 'tablet' ? <Tablet size={12} className="text-white/50" />
@@ -248,7 +243,7 @@ function AnalyticsTab({ flash, onInspect }: {
           {/* Breakdowns */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <RankCard title="Sources / Parrainage" items={data.sources} icon={<Globe size={13} />} />
-            <RankCard title="Pays" items={data.countries.map(c => ({ label: `${flagOf(c.label)} ${c.label}`, count: c.count }))} />
+            <RankCard title="Pays" items={data.countries.map(c => ({ label: c.label, count: c.count }))} icon={<Globe size={13} />} />
             <RankCard title="Appareils" items={data.devices} icon={<Smartphone size={13} />} />
             <RankCard title="Pages populaires" items={data.pages} />
           </div>
@@ -291,7 +286,7 @@ function AnalyticsTab({ flash, onInspect }: {
                         <td className="px-3 py-2 font-mono text-[11px] text-white/65">{r.path}</td>
                         <td className="px-3 py-2 text-white/55 whitespace-nowrap">{r.source}</td>
                         <td className="px-3 py-2 whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5 text-white/55">{flagOf(r.country)} {r.country || '—'} <DeviceIcon d={r.device} /></span>
+                          <span className="inline-flex items-center gap-1.5 text-white/55"><span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-white/10 text-white/75">{r.country || '—'}</span> <DeviceIcon d={r.device} /></span>
                         </td>
                       </tr>
                     )
@@ -370,7 +365,7 @@ function UserActivityModal({ user, onClose, flash }: {
                       <span className="text-white/40 text-[11px] inline-flex items-center gap-1 min-w-[110px]"><Clock size={11} /> {fmtTime(e.created_at)}</span>
                       <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${em.cls}`}>{em.label}</span>
                       <span className="font-mono text-[11px] text-white/70">{e.path || '/'}</span>
-                      <span className="ml-auto text-[11px] text-white/45 inline-flex items-center gap-1.5">{src} · {flagOf(e.country)} {e.country || '—'} <DeviceIcon d={e.device} /></span>
+                      <span className="ml-auto text-[11px] text-white/45 inline-flex items-center gap-1.5">{src} · <span className="font-mono text-[10.5px] px-1 py-0.5 rounded bg-white/10 text-white/70">{e.country || '—'}</span> <DeviceIcon d={e.device} /></span>
                     </div>
                   )
                 })}

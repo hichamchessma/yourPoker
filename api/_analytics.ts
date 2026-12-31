@@ -134,15 +134,21 @@ export async function sendTelegramAlert(text: string | null): Promise<void> {
   if (!text || !token || !chatId) return
   try {
     const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), 3000)
-    await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+    const timer = setTimeout(() => ctrl.abort(), 3500)
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
       signal: ctrl.signal,
     })
     clearTimeout(timer)
-  } catch { /* alerts never break the app */ }
+    if (!r.ok) {
+      const body = await r.text().catch(() => '')
+      console.error('[telegram] send failed', r.status, body.slice(0, 200))
+    }
+  } catch (e: any) {
+    console.error('[telegram] error', String(e?.message ?? e))
+  }
 }
 
 const topList = (counts: Map<string, number>, limit = 8) =>
