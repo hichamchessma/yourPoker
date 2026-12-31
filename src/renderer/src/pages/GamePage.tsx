@@ -768,7 +768,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   const padBotPx = 70
   const padSidePx = 108 // clears left/right docks cleanly even with the sidebar open
   const tableScale = useScaledCanvas
-    ? Math.max(0.45, Math.min(1, (tableOuterBox.w - padSidePx) / DESKTOP_W, (tableOuterBox.h - padTopPx - padBotPx) / DESKTOP_H))
+    ? Math.max(0.32, Math.min(1, (tableOuterBox.w - padSidePx) / DESKTOP_W, (tableOuterBox.h - padTopPx - padBotPx) / DESKTOP_H))
     : 1
   // Flight/board coordinate space matches the unscaled inner canvas when scaled.
   const logicalTableW = useScaledCanvas ? DESKTOP_W : tableBox.w

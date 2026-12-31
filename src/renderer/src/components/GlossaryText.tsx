@@ -152,7 +152,8 @@ function Term({ label, tip }: { label: string; tip: string }) {
   const posStyle = rect ? (() => {
     const w = 250
     const left = Math.max(10, Math.min(window.innerWidth - w - 10, rect.left + rect.width / 2 - w / 2))
-    const showAbove = rect.top > 110
+    const spaceBelow = window.innerHeight - rect.bottom
+    const showAbove = rect.top > 110 || rect.top >= spaceBelow
     return {
       left,
       width: w,
@@ -175,7 +176,16 @@ function Term({ label, tip }: { label: string; tip: string }) {
           if (pinned) close()
           else { setPinned(true); show() }
         }}
-        className={`border-b border-dotted border-amber-300/75 text-inherit cursor-pointer rounded-sm px-[1px] transition-colors ${pinned ? 'bg-amber-300/20' : 'hover:bg-amber-300/15 focus:bg-amber-300/15'} focus:outline-none`}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault(); e.stopPropagation()
+            if (pinned) close()
+            else { setPinned(true); show() }
+          } else if (e.key === 'Escape') {
+            close()
+          }
+        }}
+        className={`border-b border-dotted border-amber-300/75 text-inherit cursor-pointer rounded-sm px-[1px] transition-colors ${pinned ? 'bg-amber-300/20' : 'hover:bg-amber-300/15 focus:bg-amber-300/15'} focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-300/60`}
       >
         {label}
       </span>

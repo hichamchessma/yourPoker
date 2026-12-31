@@ -47,7 +47,11 @@ export default function LanguageSwitcher({ className = '', up = false }: { class
   return (
     <div className={`relative ${className}`}>
       <button ref={btnRef} onClick={toggle}
-        className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-white/70"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Language"
+        onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}
+        className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-white/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-300/60"
         title="Language">
         <Globe size={14} className="opacity-60" />
         <Flag code={active.code} size={18} />

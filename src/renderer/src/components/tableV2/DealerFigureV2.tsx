@@ -6,7 +6,7 @@
 // GPU-only transform / opacity animations — 60 fps on desktop & mobile.
 // On compact/portrait viewports, the bust hides automatically, leaving hands + shoe only.
 // ─────────────────────────────────────────────────────────────────────────────
-import { memo } from 'react'
+import { memo, useId } from 'react'
 import { motion } from 'framer-motion'
 import { getShoePosPct } from '../../lib/dealerQueue'
 
@@ -37,6 +37,9 @@ interface DealerFigureV2Props {
 
 /** Crisp 3D-shaded white dealer glove (matching the tuxedo cuff & gold cufflink). */
 function GlovedHand({ side, sz }: { side: 'left' | 'right'; sz: number }) {
+  const uid = useId().replace(/:/g, '')
+  const dgId = `${uid}-dg-${side}`
+  const dcId = `${uid}-dc-${side}`
   const flip = side === 'left' ? 'scaleX(-1)' : undefined
   return (
     <svg
@@ -50,18 +53,18 @@ function GlovedHand({ side, sz }: { side: 'left' | 'right'; sz: number }) {
       }}
     >
       <defs>
-        <linearGradient id={`dg-${side}`} x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={dgId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#ffffff" />
           <stop offset="55%" stopColor="#e6eaf0" />
           <stop offset="100%" stopColor="#b9c2cf" />
         </linearGradient>
-        <linearGradient id={`dc-${side}`} x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={dcId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#262933" />
           <stop offset="100%" stopColor="#0b0d12" />
         </linearGradient>
       </defs>
       {/* Tailored tuxedo sleeve cuff peeking out */}
-      <path d="M18 4 C24 2, 40 2, 46 4 L48 16 L16 16 Z" fill={`url(#dc-${side})`} stroke="#1a1d24" strokeWidth="1" />
+      <path d="M18 4 C24 2, 40 2, 46 4 L48 16 L16 16 Z" fill={`url(#${dcId})`} stroke="#1a1d24" strokeWidth="1" />
       {/* Crisp white shirt cuff edge */}
       <rect x="17" y="14" width="30" height="4.5" rx="2" fill="#f1f5f9" />
       {/* Tiny champagne-gold cufflink */}
@@ -77,7 +80,7 @@ function GlovedHand({ side, sz }: { side: 'left' | 'right'; sz: number }) {
            L34 48 C34 52, 39 52, 39 48 L39 36
            L40 44 C40 47.5, 45 47.5, 45 43
            C46 35, 46 25, 45 18 Z"
-        fill={`url(#dg-${side})`}
+        fill={`url(#${dgId})`}
         stroke="#9aa5b5"
         strokeWidth="0.9"
       />

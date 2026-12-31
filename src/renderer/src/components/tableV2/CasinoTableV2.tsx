@@ -2,6 +2,7 @@
 // Luxury Casino Table V2 — Obsidian Black, Midnight Blue & Champagne Gold.
 // Pure SVG + layered CSS gradients (zero raster assets, razor-sharp at every DPR).
 // ─────────────────────────────────────────────────────────────────────────────
+import { useId } from 'react'
 import type { RoomVariant } from '../tableVisuals'
 
 const FELT_V2: Record<RoomVariant, { core: string; mid: string; edge: string; deep: string; glow: string; line: string }> = {
@@ -36,22 +37,25 @@ const FELT_V2: Record<RoomVariant, { core: string; mid: string; edge: string; de
 
 export function TableSVGV2({ variant = 'default' }: { variant?: RoomVariant }) {
   const f = FELT_V2[variant]
+  const uid = useId().replace(/:/g, '')
+  const feltId = `${uid}-felt`, weaveId = `${uid}-weave`, rimId = `${uid}-rim`, leatherId = `${uid}-leather`
+  const shadeId = `${uid}-shade`, spotId = `${uid}-spot`, haloId = `${uid}-halo`, dropId = `${uid}-drop`
   return (
     <svg viewBox="0 0 840 450" width="100%" style={{ display: 'block' }}>
       <defs>
         {/* Midnight felt base */}
-        <radialGradient id="v2Felt" cx="50%" cy="40%" r="58%">
+        <radialGradient id={feltId} cx="50%" cy="40%" r="58%">
           <stop offset="0%" stopColor={f.core} />
           <stop offset="46%" stopColor={f.mid} />
           <stop offset="82%" stopColor={f.edge} />
           <stop offset="100%" stopColor={f.deep} />
         </radialGradient>
         {/* Subtle baize micro-weave */}
-        <pattern id="v2Weave" width="6" height="6" patternUnits="userSpaceOnUse">
+        <pattern id={weaveId} width="6" height="6" patternUnits="userSpaceOnUse">
           <path d="M0 3H6M3 0V6" stroke="rgba(255,255,255,0.022)" strokeWidth="0.6" />
         </pattern>
         {/* Champagne gold outer brushed metal rim */}
-        <linearGradient id="v2GoldRim" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#f5e3a3" />
           <stop offset="16%" stopColor="#d4af37" />
           <stop offset="48%" stopColor="#8c6d1f" />
@@ -59,54 +63,54 @@ export function TableSVGV2({ variant = 'default' }: { variant?: RoomVariant }) {
           <stop offset="100%" stopColor="#3c2b07" />
         </linearGradient>
         {/* Stitched obsidian leather armrest */}
-        <linearGradient id="v2Leather" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={leatherId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#262933" />
           <stop offset="22%" stopColor="#12141a" />
           <stop offset="68%" stopColor="#08090d" />
           <stop offset="100%" stopColor="#171920" />
         </linearGradient>
         {/* Soft recessed shadow along inner lip */}
-        <radialGradient id="v2InnerShade" cx="50%" cy="50%" r="50%">
+        <radialGradient id={shadeId} cx="50%" cy="50%" r="50%">
           <stop offset="84%" stopColor="transparent" />
           <stop offset="100%" stopColor="rgba(0,0,0,0.68)" />
         </radialGradient>
         {/* Overhead spotlight bloom */}
-        <radialGradient id="v2Spot" cx="50%" cy="32%" r="48%">
+        <radialGradient id={spotId} cx="50%" cy="32%" r="48%">
           <stop offset="0%" stopColor="rgba(248,229,165,0.10)" />
           <stop offset="55%" stopColor="rgba(248,229,165,0.02)" />
           <stop offset="100%" stopColor="transparent" />
         </radialGradient>
-        <radialGradient id="v2Halo" cx="50%" cy="50%" r="50%">
+        <radialGradient id={haloId} cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor={f.glow} />
           <stop offset="100%" stopColor="transparent" />
         </radialGradient>
-        <filter id="v2Drop" x="-10%" y="-10%" width="120%" height="135%">
+        <filter id={dropId} x="-10%" y="-10%" width="120%" height="135%">
           <feDropShadow dx="0" dy="18" stdDeviation="24" floodColor="#000" floodOpacity="0.92" />
         </filter>
       </defs>
 
       {/* Ambient table glow */}
-      <ellipse cx="420" cy="232" rx="432" ry="244" fill="url(#v2Halo)" />
+      <ellipse cx="420" cy="232" rx="432" ry="244" fill={`url(#${haloId})`} />
       {/* Grounded contact shadow */}
-      <ellipse cx="420" cy="248" rx="394" ry="210" fill="#000" opacity="0.82" filter="url(#v2Drop)" />
+      <ellipse cx="420" cy="248" rx="394" ry="210" fill="#000" opacity="0.82" filter={`url(#${dropId})`} />
 
       {/* Outer champagne-gold trim */}
-      <ellipse cx="420" cy="226" rx="394" ry="210" fill="url(#v2GoldRim)" />
+      <ellipse cx="420" cy="226" rx="394" ry="210" fill={`url(#${rimId})`} />
       {/* Thin dark bevel separator */}
       <ellipse cx="420" cy="226" rx="389" ry="205" fill="#0a0b10" />
       {/* Padded obsidian leather rail */}
-      <ellipse cx="420" cy="226" rx="387" ry="203" fill="url(#v2Leather)" />
+      <ellipse cx="420" cy="226" rx="387" ry="203" fill={`url(#${leatherId})`} />
       {/* Specular top glint along leather rail */}
       <ellipse cx="420" cy="224" rx="383" ry="199" fill="none" stroke="rgba(255,244,204,0.12)" strokeWidth="1.5" />
       {/* Delicate gold stitching inside rail */}
       <ellipse cx="420" cy="226" rx="371" ry="187" fill="none" stroke="rgba(212,175,55,0.20)" strokeWidth="1" strokeDasharray="3 5" />
 
       {/* Inner champagne-gold racing lip */}
-      <ellipse cx="420" cy="226" rx="360" ry="178" fill="url(#v2GoldRim)" opacity="0.88" />
-      <ellipse cx="420" cy="226" rx="356" ry="174" fill="url(#v2Felt)" />
-      <ellipse cx="420" cy="226" rx="356" ry="174" fill="url(#v2Weave)" />
-      <ellipse cx="420" cy="226" rx="356" ry="174" fill="url(#v2InnerShade)" />
-      <ellipse cx="420" cy="226" rx="356" ry="174" fill="url(#v2Spot)" />
+      <ellipse cx="420" cy="226" rx="360" ry="178" fill={`url(#${rimId})`} opacity="0.88" />
+      <ellipse cx="420" cy="226" rx="356" ry="174" fill={`url(#${feltId})`} />
+      <ellipse cx="420" cy="226" rx="356" ry="174" fill={`url(#${weaveId})`} />
+      <ellipse cx="420" cy="226" rx="356" ry="174" fill={`url(#${shadeId})`} />
+      <ellipse cx="420" cy="226" rx="356" ry="174" fill={`url(#${spotId})`} />
 
       {/* Luxury betting line (double fine gold arc) */}
       <ellipse cx="420" cy="226" rx="304" ry="132" fill="none" stroke={f.line} strokeWidth="1.15" />

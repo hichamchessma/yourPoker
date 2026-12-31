@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react'
+import { MotionConfig } from 'framer-motion'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AppLayout from './layouts/AppLayout'
@@ -115,7 +116,7 @@ function App(): JSX.Element {
 
   // the storage warnings sit above the routes: a sign-out the browser refused to record is said on /auth too
   return (
-    <>
+    <MotionConfig reducedMotion="user">
     <RouteTracker />
     <SaveNotice />
     <ChunkErrorBoundary>
@@ -152,7 +153,7 @@ function App(): JSX.Element {
     </Routes>
     </Suspense>
     </ChunkErrorBoundary>
-    </>
+    </MotionConfig>
   )
 }
 

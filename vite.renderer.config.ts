@@ -16,12 +16,12 @@ export default defineConfig({
     // keep installs fresh on every deploy (no stale-cache lock-in).
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'favicon.svg', 'favicon.png', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.ico'],
       manifest: {
         name: 'PokerBrio — Elite Poker Coaching',
         short_name: 'PokerBrio',
-        description: 'Train your poker with a live coach: cash games, MTT tournaments, ranges and hand analysis.',
-        lang: 'en',
+        description: 'Coach poker IA en temps réel : cash games, tournois MTT, ranges GTO & Exploit et analyse de mains.',
+        lang: 'fr',
         theme_color: '#0a1120',
         background_color: '#05070e',
         display: 'standalone',
@@ -43,6 +43,7 @@ export default defineConfig({
         // fires → keep them OUT of the install precache; the browser fetches + caches
         // them on demand. Everything else (cards, fonts, bundles) stays offline-ready.
         globIgnores: ['**/assets/cards/enervement*.png', '**/assets/hero/*.webp', '**/og-image*.png'],   // landing hero photos & share previews: never precached
+        navigateFallbackDenylist: [/^\/api\//, /^\/guides\//, /^\/glossaire-poker\.html$/, /^\/poker-glossary\.html$/, /^\/glosario-poker\.html$/, /^\/sitemap\.xml$/, /^\/robots\.txt$/, /^\/llms\.txt$/],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024
       }
     })

@@ -48,13 +48,17 @@ function ensure(): AudioContext | null {
 // so without this the context never resumes and nothing plays. Unlock on the first
 // interaction (creating + resuming the context while we're inside the gesture).
 if (typeof window !== 'undefined') {
+  const events = ['pointerdown', 'touchstart', 'keydown', 'click'] as const
+  const detach = () => events.forEach(ev => window.removeEventListener(ev, unlock))
   const unlock = () => {
     const c = ensure()
-    if (c && c.state === 'suspended') c.resume().catch(() => {})
+    if (!c) return
+    if (c.state === 'running') { detach(); return }
+    if (c.state === 'suspended') {
+      c.resume().then(() => { if (c.state === 'running') detach() }).catch(() => {})
+    }
   }
-  ;(['pointerdown', 'touchstart', 'keydown', 'click'] as const).forEach(ev =>
-    window.addEventListener(ev, unlock, { passive: true })
-  )
+  events.forEach(ev => window.addEventListener(ev, unlock, { passive: true }))
 }
 
 function noiseBuffer(c: AudioContext): AudioBuffer {
