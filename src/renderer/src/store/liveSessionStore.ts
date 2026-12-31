@@ -19,6 +19,17 @@ import { currentUid, onUserSwitch, readUser, writeUser, type Uid } from '../lib/
 
 export type LiveFormat = 'cash' | 'tournament'
 
+export interface LiveHandSnapshot {
+  /** Exact mid-hand GState (phase, deck, seats, community, pot, bets, actQueue, raiseLevel, dealerIdx, handNum, log). */
+  gs: Record<string, unknown>
+  /** Stacks at the start of the hand (for hand history / coach profit calculation). */
+  handStartStacks: Record<number, number>
+  /** Actions already played during the current hand (for history + coach + range estimator). */
+  handActions: unknown[]
+  /** Estimated opponent ranges so the coach & Range Vision stay consistent after reload. */
+  ranges?: Record<number, Record<string, number>>
+}
+
 export interface ResumableSession {
   /** GameConfig-shaped object passed back to /game to re-enter the table. */
   cfg: Record<string, unknown>
@@ -26,6 +37,8 @@ export interface ResumableSession {
   seats: unknown[]
   dealerIdx: number
   prevHandNum: number
+  /** Exact mid-hand snapshot (present while a hand is in progress on preflop/flop/turn/river). */
+  live?: LiveHandSnapshot
   /** Tournament clock snapshot (levelIdx, secondsLeft, playersLeft, place…). */
   tour?: { ref: Record<string, unknown> }
   /** Short human label for the resume dialog, e.g. "Niv 4 · 152 BB · 88e". */

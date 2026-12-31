@@ -10,7 +10,14 @@
     "newBtn": "New game",
     "newNote": "The previous session will be permanently overwritten.",
     "tourLabel": "Lvl {{lvl}} · {{bb}} BB · {{place}} / {{field}}",
-    "cashLabel": "{{stack}} chips · hand #{{hand}}"
+    "cashLabel": "{{stack}} chips · hand #{{hand}}",
+    "lobbyHeading": "Game in progress",
+    "lobbyCta": "Resume",
+    "discardTitle": "Discard this saved game",
+    "justNow": "just now",
+    "minsAgo": "{{n}}m ago",
+    "hoursAgo": "{{n}}h ago",
+    "daysAgo": "{{n}}d ago"
   },
   "nav": {
     "lobby": "Home (Lobby)",

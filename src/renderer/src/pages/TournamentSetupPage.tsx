@@ -56,6 +56,7 @@ export default function TournamentSetupPage() {
   const startChips = startBB * levels[0].bb
 
   function launch() {
+    clearResumable('tournament')
     const slots = Array.from({ length: tableSize - 1 }, () => ({ type: 'bot', level: botLevel }))
     navigate('/game', {
       state: newGame({

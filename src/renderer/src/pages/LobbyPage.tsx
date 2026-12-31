@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   Target, GraduationCap, Medal, FlaskConical, SlidersHorizontal, History,
-  Wallet, TrendingUp, Trophy, Spade, ArrowRight, Crown
+  Wallet, TrendingUp, Trophy, Spade, ArrowRight, Crown, Play, X
 } from 'lucide-react'
 import { computePlayerStats } from '../lib/playerStats'
 import { useHistory } from '../lib/useHistory'
@@ -12,6 +12,8 @@ import { getRoster } from '../lib/leaderboard'
 import { useDevice } from '../lib/useDevice'
 import { useIsPro } from '../lib/entitlements'
 import { currentUid, readUser, writeUser } from '../lib/userStorage'
+import { useLiveSession, type LiveFormat, type ResumableSession } from '../store/liveSessionStore'
+import { resumeGame } from '../lib/gameNav'
 import ProBadge from '../components/ProBadge'
 
 
@@ -193,6 +195,74 @@ function useFitScale(): [React.RefObject<HTMLDivElement>, number] {
 // ── Feature shortcut card (navigates to a trainer) ──────────────────────
 // Resting: a faint accent-tinted gradient + a lit top edge give it depth. Hover/focus:
 // lifts, the border lights up in the accent and a soft accent shadow pools underneath.
+function fmtAgo(ts: number, t: (k: string, o?: Record<string, unknown>) => string): string {
+  const m = Math.max(0, Math.floor((Date.now() - ts) / 60_000))
+  if (m < 1) return t('resume.justNow')
+  if (m < 60) return t('resume.minsAgo', { n: m })
+  const h = Math.floor(m / 60)
+  if (h < 24) return t('resume.hoursAgo', { n: h })
+  return t('resume.daysAgo', { n: Math.floor(h / 24) })
+}
+
+function ResumeLobbyBanner(): JSX.Element | null {
+  const navigate = useNavigate()
+  const { t } = useTranslation()
+  const cash = useLiveSession(s => s.cash)
+  const tournament = useLiveSession(s => s.tournament)
+  const clearResumable = useLiveSession(s => s.clearResumable)
+
+  const items: { fmt: LiveFormat; session: ResumableSession; accent: string; badge: string }[] = []
+  if (cash) items.push({ fmt: 'cash', session: cash, accent: '#16c79a', badge: t('lobby.scCash') })
+  if (tournament) items.push({ fmt: 'tournament', session: tournament, accent: '#f0d060', badge: t('lobby.scTournament') })
+  if (!items.length) return null
+
+  return (
+    <div className="flex-shrink-0 space-y-2">
+      <p className="text-[11px] uppercase tracking-[0.2em] font-bold px-1 flex items-center gap-1.5" style={{ color: '#f0d060' }}>
+        <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+        {t('resume.lobbyHeading')}
+      </p>
+      <div className={`grid gap-2.5 ${items.length > 1 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
+        {items.map(({ fmt, session, accent, badge }) => (
+          <div key={fmt}
+            className="relative flex flex-wrap sm:flex-nowrap items-center gap-3 rounded-2xl border px-4 py-3 overflow-hidden"
+            style={{
+              background: `linear-gradient(120deg, ${accent}16 0%, rgba(12,18,32,0.92) 55%, rgba(8,12,22,0.96) 100%)`,
+              borderColor: `${accent}48`,
+              boxShadow: `0 12px 32px -18px ${accent}80`,
+            }}>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full border"
+                  style={{ color: accent, borderColor: `${accent}50`, background: `${accent}14` }}>
+                  {badge}
+                </span>
+                <span className="text-[11px] text-white/40">{fmtAgo(session.savedAt, t)}</span>
+              </div>
+              <p className="text-[13.5px] font-bold text-white mt-1 truncate">{session.label}</p>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                onClick={() => navigate('/game', { state: resumeGame(fmt) })}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-[12px] font-black uppercase tracking-wider transition-all hover:brightness-110 active:scale-[0.98]"
+                style={{ background: fmt === 'cash' ? 'linear-gradient(135deg,#16c79a,#0e8f6e)' : 'linear-gradient(135deg,#f0d060,#c9a227)', color: '#07120e', boxShadow: `0 0 20px -8px ${accent}` }}>
+                <Play size={14} fill="currentColor" /> {t('resume.lobbyCta')}
+              </button>
+              <button
+                onClick={() => clearResumable(fmt)}
+                title={t('resume.discardTitle')}
+                aria-label={t('resume.discardTitle')}
+                className="p-2 rounded-lg text-white/35 hover:text-red-300 hover:bg-red-500/10 transition-colors">
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ShortcutCard({ icon, title, desc, accent, pro = false, onClick }: { icon: React.ReactNode; title: string; desc: string; accent: string; pro?: boolean; onClick: () => void }) {
   return (
     <motion.button onClick={onClick}
@@ -377,6 +447,9 @@ export default function LobbyPage(): JSX.Element {
               </div>
             </div>
           </div>
+
+          {/* Active saved sessions — one-click resume directly from the lobby */}
+          <ResumeLobbyBanner />
 
           {/* Quick-launch shortcuts to the trainers */}
           <div className="flex-shrink-0">

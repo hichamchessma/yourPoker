@@ -332,6 +332,7 @@ export default function TrainingSetupPage(): JSX.Element {
     const safeBb = Math.max(1, Math.round(bb))
     const safeSb = Math.min(safeBb, Math.max(1, Math.round(sb)))
     const safeAnte = Math.max(0, Math.round(ante))
+    clearResumable('cash')
     navigate('/game', {
       state: newGame({ numPlayers, selectedSeat: safeSelectedSeat, stackBB, sb: safeSb, bb: safeBb, ante: safeAnte, decisionTimer, gameVariant, gameSpeed, anonymousMode, slots, displayName, currency,
         hideProfiles: tableMode?.hidden || undefined, autoRebuyBB: tableMode?.autoRebuyBB, tableStyle: tableMode?.live ? 'live' : undefined })

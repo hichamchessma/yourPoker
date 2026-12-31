@@ -61,7 +61,7 @@ import type { Uid } from '../lib/userStorage'
 import { recentPerfs, savePerf } from '../lib/perfStore'
 import PerfReportModal from '../components/PerfReportModal'
 import { useLiveSession, type ResumableSession, type LiveFormat } from '../store/liveSessionStore'
-import { LeaveTableModal } from '../components/SessionDialogs'
+import { resumeGame } from '../lib/gameNav'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -558,7 +558,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   const clearResumable = useLiveSession(s => s.clearResumable)
   const setActiveFormat = useLiveSession(s => s.setActive)
   const sessionFormat: LiveFormat | null = cfg.scenario ? null : (tournament ? 'tournament' : 'cash')
-  const [confirmLeavePath, setConfirmLeavePath] = useState<string | null>(null)
+  const lastBoundaryRef = useRef<{ seats: Seat[]; dealerIdx: number; prevHandNum: number } | null>(null)
 
   // ─── Mobile: touch + orientation. On a touch device the range/coach open on TAP
   //     instead of hover. A phone held upright gets its own vertical table (portraitTable).
@@ -974,8 +974,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Resume a paused session: rebuild the table from the saved clean state and start
-  // the next hand (cash & tournament). Tournament clock is re-seeded first.
+  // Resume a paused session: rebuild the exact mid-hand state when present (same cards,
+  // board, pot, bets, player to act, tournament clock), otherwise start the next hand cleanly.
   const resumedRef = useRef(false)
   useEffect(() => {
     const r = cfg.resume
@@ -990,8 +990,39 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         setTourLevelIdx(tourRef.current.levelIdx)
         setTourHud({ playersLeft: tourRef.current.playersLeft, secondsLeft: tourRef.current.secondsLeft })
       }
+      const liveGs = r.live?.gs as unknown as GState | undefined
+      const canRestoreMidHand =
+        !!liveGs &&
+        (liveGs.phase === 'preflop' || liveGs.phase === 'flop' || liveGs.phase === 'turn' || liveGs.phase === 'river') &&
+        Array.isArray(liveGs.seats) && liveGs.seats.length > 0 && Array.isArray(liveGs.deck)
+      if (canRestoreMidHand && liveGs) {
+        lastBoundaryRef.current = { seats: (r.seats as Seat[]).map(s => ({ ...s })), dealerIdx: r.dealerIdx, prevHandNum: r.prevHandNum }
+        handStartStacksRef.current = { ...(r.live?.handStartStacks ?? {}) }
+        currentHandActionsRef.current = [...((r.live?.handActions ?? []) as HistoryAction[])]
+        const restoredRanges: Record<number, RangeWeights> = {}
+        const savedRanges = r.live?.ranges ?? {}
+        for (const s of liveGs.seats) {
+          if (!s.isSittingOut) restoredRanges[s.idx] = savedRanges[s.idx] ? { ...savedRanges[s.idx] } : initRange()
+        }
+        rangeRef.current = restoredRanges
+        rangeMetaRef.current = {}; rangeHistoryRef.current = {}
+        hudLinesRef.current = {}; setHudPop({})
+        if (sessionFormat) setActiveFormat(sessionFormat, owner)
+        const restored: GState = { ...liveGs, paused: false, autoRunning: true }
+        setGs(restored)
+        gsRef.current = restored
+        // Keep history entry pointing to the resumable session on subsequent F5 reloads.
+        if (sessionFormat) {
+          try {
+            const st = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {}
+            window.history.replaceState({ ...st, usr: resumeGame(sessionFormat) }, '')
+          } catch { /* ignore */ }
+        }
+        processNextAction(restored)
+        return
+      }
       startHand(r.seats as Seat[], r.dealerIdx, r.prevHandNum)
-    }, 320)
+    }, 180)
     return () => clearTimeout(tm)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -2282,23 +2313,56 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
 
   // ─── Hand start ──────────────────────────────────────────────────────────
   // Snapshot the table at a clean hand boundary so the session can be resumed later.
-  function checkpointSession(prevSeats: Seat[], dealerIdx: number, prevHandNum: number): void {
-    if (!sessionFormat) return
-    setActiveFormat(sessionFormat, owner)   // a hand is starting → guard exits from here on
-    const baseCfg = { ...cfg } as Record<string, unknown>
-    delete baseCfg.resume
-    const heroS = prevSeats.find(s => s.isHero)?.stack ?? 0
-    let label: string
+  function buildResumeLabel(seats: Seat[], handNum: number, phase?: Phase): string {
+    const heroS = seats.find(s => s.isHero)?.stack ?? 0
+    const phaseSuffix = phase && (phase === 'preflop' || phase === 'flop' || phase === 'turn' || phase === 'river')
+      ? ` · ${PHASE_LABEL[phase]}` : ''
     if (tournament) {
       const lvlIdx = tourRef.current.levelIdx
       const bbA = tourLevels[Math.min(lvlIdx, tourLevels.length - 1)]?.bb ?? (cfg.bb ?? 2)
       const startChips = tournament.startBB * (tourLevels[0]?.bb ?? 1)
       const avg = (tournament.field * startChips) / Math.max(1, tourRef.current.playersLeft)
       const place = estimateRank(heroS, avg, tourRef.current.playersLeft)
-      label = t('resume.tourLabel', { lvl: lvlIdx + 1, bb: Math.round(heroS / bbA), place, field: tournament.field })
-    } else {
-      label = t('resume.cashLabel', { stack: heroS.toLocaleString(), hand: prevHandNum + 1 })
+      return t('resume.tourLabel', { lvl: lvlIdx + 1, bb: Math.round(heroS / bbA), place, field: tournament.field }) + phaseSuffix
     }
+    return t('resume.cashLabel', { stack: heroS.toLocaleString(), hand: handNum }) + phaseSuffix
+  }
+
+  function persistLiveNow(): void {
+    if (!sessionFormat || simModeRef.current || savedSessionRef.current) return
+    const boundary = lastBoundaryRef.current
+    if (!boundary) return
+    const cur = gsRef.current
+    const baseCfg = { ...cfg } as Record<string, unknown>
+    delete baseCfg.resume
+    const isMidHand =
+      cur.phase === 'preflop' || cur.phase === 'flop' || cur.phase === 'turn' || cur.phase === 'river'
+    const seatsForLabel = isMidHand && cur.seats.length ? cur.seats : boundary.seats
+    const label = buildResumeLabel(seatsForLabel, cur.handNum || boundary.prevHandNum + 1, isMidHand ? cur.phase : undefined)
+    saveResumable(sessionFormat, {
+      cfg: baseCfg,
+      seats: boundary.seats.map(s => ({ ...s })),
+      dealerIdx: boundary.dealerIdx,
+      prevHandNum: boundary.prevHandNum,
+      live: isMidHand ? {
+        gs: cur as unknown as Record<string, unknown>,
+        handStartStacks: { ...handStartStacksRef.current },
+        handActions: [...currentHandActionsRef.current],
+        ranges: Object.fromEntries(Object.entries(rangeRef.current).map(([k, v]) => [k, { ...v }])),
+      } : undefined,
+      tour: tournament ? { ref: { ...tourRef.current } } : undefined,
+      label,
+      savedAt: Date.now(),
+    }, owner)
+  }
+
+  function checkpointSession(prevSeats: Seat[], dealerIdx: number, prevHandNum: number): void {
+    if (!sessionFormat) return
+    setActiveFormat(sessionFormat, owner)   // a hand is starting
+    lastBoundaryRef.current = { seats: prevSeats.map(s => ({ ...s })), dealerIdx, prevHandNum }
+    const baseCfg = { ...cfg } as Record<string, unknown>
+    delete baseCfg.resume
+    const label = buildResumeLabel(prevSeats, prevHandNum + 1)
     saveResumable(sessionFormat, {
       cfg: baseCfg,
       seats: prevSeats.map(s => ({ ...s })),
@@ -2306,6 +2370,12 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       tour: tournament ? { ref: { ...tourRef.current } } : undefined,
       label, savedAt: Date.now(),
     }, owner)
+    // Point the current history entry to the resumable session so F5 / reload
+    // drops the player back into this exact hand instead of starting a new table.
+    try {
+      const st = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {}
+      window.history.replaceState({ ...st, usr: resumeGame(sessionFormat) }, '')
+    } catch { /* ignore */ }
   }
 
   function startHand(prevSeats: Seat[], dealerIdx: number, prevHandNum: number) {
@@ -3583,6 +3653,24 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Continuously persist mid-hand state so F5, tab close, or leaving restores the exact situation.
+  useEffect(() => {
+    persistLiveNow()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gs])
+
+  useEffect(() => {
+    const flush = () => persistLiveNow()
+    window.addEventListener('beforeunload', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // ─── Cleanup on unmount ──────────────────────────────────────────────────
   useEffect(() => {
     life.open()
@@ -3598,22 +3686,14 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
   return (
     <div className="relative flex flex-col h-full overflow-hidden select-none" style={{background:'#0c0907'}}>
 
-      {/* Leave-table confirmation (cash/tournament). Session is already checkpointed. */}
-      <LeaveTableModal
-        open={confirmLeavePath !== null}
-        onStay={() => setConfirmLeavePath(null)}
-        onLeave={() => { const p = confirmLeavePath; setConfirmLeavePath(null); if (p) navigate(p) }}
-      />
-
       {/* ── HEADER (draggable title bar) ── */}
       <header className={`app-drag flex items-center border-b border-white/8 flex-shrink-0 relative z-30 ${compactTable ? 'gap-1 px-2 py-0' : 'gap-3 px-4 py-2'}`}
         style={{background:'rgba(5,8,16,0.97)'}}>
         <button onClick={() => {
             if (simMode) { exitSim(); return }
-            // Quit always returns to the lobby. Live cash/tournament hand in progress
-            // → confirm first; the session stays checkpointed and resumable.
-            if (sessionFormat && gsRef.current.phase !== 'idle') setConfirmLeavePath('/lobby')
-            else navigate('/lobby')
+            // Save the exact live state silently and return straight to the lobby — zero confirmation popup.
+            persistLiveNow()
+            navigate('/lobby')
           }}
           className="app-drag-none flex items-center gap-1.5 text-white/40 hover:text-white/70 transition-colors">
           <ArrowLeft size={15}/>

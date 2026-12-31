@@ -10,7 +10,14 @@
     "newBtn": "Nueva partida",
     "newNote": "La sesión anterior se sobrescribirá definitivamente.",
     "tourLabel": "Niv {{lvl}} · {{bb}} BB · {{place}}.º / {{field}}",
-    "cashLabel": "{{stack}} fichas · mano #{{hand}}"
+    "cashLabel": "{{stack}} fichas · mano #{{hand}}",
+    "lobbyHeading": "Partida en curso",
+    "lobbyCta": "Reanudar",
+    "discardTitle": "Eliminar esta partida guardada",
+    "justNow": "ahora mismo",
+    "minsAgo": "hace {{n}} min",
+    "hoursAgo": "hace {{n}} h",
+    "daysAgo": "hace {{n}} d"
   },
   "nav": {
     "lobby": "Inicio (Lobby)",

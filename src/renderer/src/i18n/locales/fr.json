@@ -10,7 +10,14 @@
     "newBtn": "Nouvelle partie",
     "newNote": "L'ancienne session sera définitivement écrasée.",
     "tourLabel": "Niv {{lvl}} · {{bb}} BB · {{place}}e / {{field}}",
-    "cashLabel": "{{stack}} jetons · main #{{hand}}"
+    "cashLabel": "{{stack}} jetons · main #{{hand}}",
+    "lobbyHeading": "Partie en cours",
+    "lobbyCta": "Reprendre",
+    "discardTitle": "Supprimer cette partie sauvegardée",
+    "justNow": "à l'instant",
+    "minsAgo": "il y a {{n}} min",
+    "hoursAgo": "il y a {{n}} h",
+    "daysAgo": "il y a {{n}} j"
   },
   "nav": {
     "lobby": "Accueil (Lobby)",
