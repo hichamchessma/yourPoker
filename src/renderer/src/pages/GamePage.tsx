@@ -372,16 +372,16 @@ function SeatPanel({ seat, style, isWinner, isShowdown, onRebuy, onAddChips, tur
         onClick={onTapCards}>
         <AnimatePresence>
           {hasCard0 && (
-            <motion.div key="c0" initial={{y:-30,opacity:0,scale:0.6}} animate={{y:0,opacity:1,scale:1}}
-              transition={{type:'spring',stiffness:400,damping:28}}>
+            <motion.div key="c0" initial={{y:-18,opacity:0,scale:0.86}} animate={{y:0,opacity:1,scale:1}}
+              transition={{type:'spring',stiffness:520,damping:30}}>
               {seat.cardsFaceUp&&seat.holeCards[0]
                 ? <PlayingCard rank={seat.holeCards[0].rank} suit={seat.holeCards[0].suit} w={56} h={78}/>
                 : <FaceDown w={40} h={56}/>}
             </motion.div>
           )}
           {hasCard1 && (
-            <motion.div key="c1" initial={{y:-30,opacity:0,scale:0.6}} animate={{y:0,opacity:1,scale:1}}
-              transition={{type:'spring',stiffness:400,damping:28,delay:0.1}} style={{marginLeft:-18,marginTop:-4}}>
+            <motion.div key="c1" initial={{y:-18,opacity:0,scale:0.86}} animate={{y:0,opacity:1,scale:1}}
+              transition={{type:'spring',stiffness:520,damping:30}} style={{marginLeft:-18,marginTop:-4}}>
               {seat.cardsFaceUp&&seat.holeCards[1]
                 ? <PlayingCard rank={seat.holeCards[1].rank} suit={seat.holeCards[1].suit} w={56} h={78}/>
                 : <FaceDown w={40} h={56}/>}
@@ -2389,6 +2389,9 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     }
     const isMidHand =
       cur.phase === 'preflop' || cur.phase === 'flop' || cur.phase === 'turn' || cur.phase === 'river'
+    // Never write to localStorage on every card dealt during 'dealing' (avoids 10-18 sync JSON stalls/hand)
+    // and never overwrite the clean pre-deal boundary with a half-dealt hand.
+    if (!isMidHand) return
     const seatsForLabel = isMidHand && cur.seats.length ? cur.seats : boundary.seats
     const label = buildResumeLabel(seatsForLabel, cur.handNum || boundary.prevHandNum + 1, isMidHand ? cur.phase : undefined)
     saveResumable(sessionFormat, {
@@ -2829,30 +2832,37 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
 
     // Once every card is dealt, open the pre-flop betting round.
+    // GUARANTEE: atomically stamp EVERY assigned card onto cur.seats so no player (especially BTN/hero)
+    // can EVER enter preflop with a missing card even after tab throttling, lag, or pause.
+    const applyAllAssigned = (seats: Seat[]): Seat[] => seats.map(s => {
+      const mine = assigns.filter(a => a.seatIdx === s.idx)
+      if (!mine.length) return s
+      const hc = [...s.holeCards] as [Card | null, Card | null]
+      mine.forEach(a => { hc[a.cardIdx] = a.card })
+      return { ...s, holeCards: hc }
+    })
+
     const openPreflop = () => {
       const cur = gsRef.current
-      const { bbIdx } = findBlinds(cur.seats, cur.dealerIdx)
-      const firstToAct = numSeats === 2 ? cur.dealerIdx : (bbIdx + 1) % numSeats
-      const queue = buildActQueue(cur.seats, firstToAct)
+      const completeSeats = applyAllAssigned(cur.seats)
+      setHoleFlights([])
+      const { bbIdx } = findBlinds(completeSeats, cur.dealerIdx)
+      const aliveCount = completeSeats.filter(s => !s.isSittingOut && !s.isEliminated).length
+      const firstToAct = aliveCount === 2 ? cur.dealerIdx : (bbIdx + 1) % numSeats
+      const queue = buildActQueue(completeSeats, firstToAct)
 
       recordAction({ phase: 'preflop', seatIdx: -1, name: '', isHero: false, actionType: 'PREFLOP', amount: 0 }, cur.pot)
 
-      const newState: GState = { ...cur, phase: 'preflop', actQueue: queue }
+      const newState: GState = { ...cur, seats: completeSeats, phase: 'preflop', actQueue: queue }
       setGs(newState); gsRef.current = newState
-      scheduleAutoNext(newState, 300)
+      scheduleAutoNext(newState, 220)
     }
 
     // Fast-forward: deal EVERY card in a single atomic update. Pitching one card at
     // a time via a shared ref races badly when the step is tiny (cards get lost), so
     // in fast mode we skip the animation and set all hole cards at once.
     if (fastFwdRef.current) {
-      const dealt = dealingSeats.map(s => {
-        const mine = assigns.filter(a => a.seatIdx === s.idx)
-        if (!mine.length) return s
-        const hc = [...s.holeCards] as [Card|null, Card|null]
-        mine.forEach(a => { hc[a.cardIdx] = a.card })
-        return { ...s, holeCards: hc }
-      })
+      const dealt = applyAllAssigned(dealingSeats)
       const ds: GState = { ...dealingState, seats: dealt }
       setGs(ds); gsRef.current = ds
       playSound('deal')
@@ -2865,21 +2875,15 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     // and visibly pitches 2 rounds of face-down cards clockwise from the shoe.
     const v2Timing = getDealTiming(dealerSpeedRef.current)
     const doShuffle = casinoV2 && v2Timing.shuffleMs > 0
-    const STEP = casinoV2 ? (v2Timing.holeStepMs > 0 ? Math.max(95, Math.round(v2Timing.holeStepMs * 1.45)) : 0) : 80
-    const pitchDurMs = casinoV2 && STEP > 0 ? Math.max(170, Math.round(v2Timing.holeFlightMs * 0.85)) : 0
+    const STEP = casinoV2 ? (v2Timing.holeStepMs > 0 ? Math.max(70, v2Timing.holeStepMs) : 0) : 65
+    const pitchDurMs = casinoV2 && STEP > 0 ? Math.max(150, Math.round(v2Timing.holeFlightMs * 0.72)) : 0
     const startDeal = () => {
       if (STEP === 0) {
         playSound('deal')
-        const dealt = dealingSeats.map(s => {
-          const mine = assigns.filter(a => a.seatIdx === s.idx)
-          if (!mine.length) return s
-          const hc = [...s.holeCards] as [Card|null, Card|null]
-          mine.forEach(a => { hc[a.cardIdx] = a.card })
-          return { ...s, holeCards: hc }
-        })
+        const dealt = applyAllAssigned(dealingSeats)
         const ds: GState = { ...dealingState, seats: dealt }
         setGs(ds); gsRef.current = ds
-        const finishT = life.later(openPreflop, 80)
+        const finishT = life.later(openPreflop, 60)
         dealTimeoutsRef.current.push(finishT)
         return
       }
@@ -2888,6 +2892,10 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
 
       const shoe = getShoePosPct(portraitTable, !portraitTable && numSeats % 2 === 0)
       assigns.forEach((a, i) => {
+        const launchAt = i * STEP
+        const landDelay = casinoV2 ? Math.round(pitchDurMs * 0.72) : 0
+        // Schedule flight launch AND card landing as independent sibling timers from t=0
+        // (never nested!) so timer jitter can never push a landing past openPreflop().
         const t = life.later(() => {
           if (casinoV2) {
             playSound('deal')
@@ -2909,32 +2917,23 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
             setHoleFlights(f => [...f, flight])
             const remT = life.later(() => setHoleFlights(f => f.filter(c => c.id !== fid)), pitchDurMs + 20)
             dealTimeoutsRef.current.push(remT)
-            // Land the real hole card cleanly as the flying card fades out.
-            const landT = life.later(() => {
-              const cur = gsRef.current
-              const seats = cur.seats.map(s => {
-                if (s.idx !== a.seatIdx) return s
-                const hc = [...s.holeCards] as [Card|null, Card|null]
-                hc[a.cardIdx] = a.card
-                return { ...s, holeCards: hc }
-              })
-              const ns = { ...cur, seats }
-              setGs(ns); gsRef.current = ns
-            }, Math.round(pitchDurMs * 0.72))
-            dealTimeoutsRef.current.push(landT)
-          } else {
-            const cur = gsRef.current
-            const seats = cur.seats.map(s => {
-              if (s.idx !== a.seatIdx) return s
-              const hc = [...s.holeCards] as [Card|null, Card|null]
-              hc[a.cardIdx] = a.card
-              return { ...s, holeCards: hc }
-            })
-            const ns = { ...cur, seats }
-            setGs(ns); gsRef.current = ns
           }
-        }, i * STEP)
+        }, launchAt)
         dealTimeoutsRef.current.push(t)
+
+        const landT = life.later(() => {
+          const cur = gsRef.current
+          if (cur.handNum !== dealingState.handNum) return
+          const seats = cur.seats.map(s => {
+            if (s.idx !== a.seatIdx) return s
+            const hc = [...s.holeCards] as [Card | null, Card | null]
+            hc[a.cardIdx] = a.card
+            return { ...s, holeCards: hc }
+          })
+          const ns = { ...cur, seats }
+          setGs(ns); gsRef.current = ns
+        }, launchAt + landDelay)
+        dealTimeoutsRef.current.push(landT)
       })
       if (casinoV2) {
         const settleT = life.later(() => {
@@ -2943,7 +2942,7 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         }, assigns.length * STEP + pitchDurMs)
         dealTimeoutsRef.current.push(settleT)
       }
-      const finishT = life.later(openPreflop, assigns.length * STEP + (casinoV2 ? pitchDurMs + 120 : 220))
+      const finishT = life.later(openPreflop, Math.max(0, assigns.length - 1) * STEP + (casinoV2 ? pitchDurMs + 90 : 120))
       dealTimeoutsRef.current.push(finishT)
     }
 
