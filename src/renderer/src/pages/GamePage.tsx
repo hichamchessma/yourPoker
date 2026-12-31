@@ -3082,18 +3082,30 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     }
   }
   function togglePause() { setPaused(!gsRef.current.paused) }
-  function cycleSpeed() {
-    // Cycle: Normal → Accéléré → Turbo → Normal.
-    let nf: boolean, nt: boolean
-    if (!fastFwdRef.current) { nf = true; nt = false }
-    else if (!turboRef.current && !noHelp) { nf = true; nt = true }  // no coach-peek turbo in a serious session
-    else { nf = false; nt = false }
+  function applySpeed(nf: boolean, nt: boolean) {
     fastFwdRef.current = nf; setFastFwd(nf); turboRef.current = nt; setTurbo(nt)
     const cur = gsRef.current
     // Only kick the loop when an action is actually queued. Firing mid-transition
     // (empty queue, board dealing) would re-enter endStreet → skip a betting round.
     if (nf) useOnboarding.getState().markPassport('speed')
     if (nf && !cur.paused && !manualModeRef.current && cur.actQueue.length > 0 && cur.phase !== 'idle' && cur.phase !== 'showdown') scheduleAutoNext(cur, 20)
+  }
+  function cycleSpeed() {
+    // Cycle: Normal → Accéléré → Turbo → Normal.
+    if (!fastFwdRef.current) applySpeed(true, false)
+    else if (!turboRef.current && !noHelp) applySpeed(true, true)  // no coach-peek turbo in a serious session
+    else applySpeed(false, false)
+  }
+  function toggleFastSpeed() {
+    // W: Rapide ⇄ Normal (also switches straight from Turbo → Rapide).
+    if (fastFwdRef.current && !turboRef.current) applySpeed(false, false)
+    else applySpeed(true, false)
+  }
+  function toggleTurboSpeed() {
+    // X: Turbo ⇄ Normal (disabled in serious `noHelp` sessions).
+    if (noHelp) return
+    if (turboRef.current) applySpeed(false, false)
+    else applySpeed(true, true)
   }
 
   // Tournament: opening the hand history pauses the game (and the blind clock, which
@@ -3559,9 +3571,13 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         if (hoverSeat !== hero.idx) { setCoachMinimized(false); setCoachDetails(true); setHoverSeat(hero.idx) }
         else setCoachDetails(v => !v)
       } else if (e.key.toLowerCase() === 'w') {
-        // W cycles game speed: Normal → Accéléré → Turbo → Normal.
+        // W toggles Rapide ⇄ Normal.
         e.preventDefault()
-        cycleSpeed()
+        toggleFastSpeed()
+      } else if (e.key.toLowerCase() === 'x') {
+        // X toggles Turbo ⇄ Normal.
+        e.preventDefault()
+        toggleTurboSpeed()
       } else if (e.key.toLowerCase() === 'v') {
         // V toggles Range Vision HUD.
         if (noHelp) return
@@ -3833,7 +3849,8 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
                 ['P', 'Sizing Pot'],
                 ['A', 'All-in'],
                 ['S', 'Suivre le coach'],
-                ['W', 'Vitesse : Normal → Rapide → Turbo'],
+                ['W', 'Rapide ⇄ Normal'],
+                ['X', 'Turbo ⇄ Normal'],
                 ['Espace', 'Ouvrir / fermer le Coach'],
                 ['D', 'Détails du Coach'],
                 ['V', 'Range Vision HUD'],
