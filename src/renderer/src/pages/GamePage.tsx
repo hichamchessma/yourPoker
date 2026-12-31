@@ -3536,18 +3536,21 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
         cancelOppGrace(); setFilmPinned(false)
         setHoverSeat(s => (s === hero.idx ? null : hero.idx))
       } else if (e.key.toLowerCase() === 'w') {
-        // W cycles the coach: 1st press = the advice, 2nd = its details, 3rd = closed.
-        if (!hero || noHelp) return
+        // W cycles game speed: Normal → Accéléré → Turbo → Normal.
         e.preventDefault()
-        cancelOppGrace(); setFilmPinned(false)
-        if (hoverSeat !== hero.idx) { setCoachMinimized(false); setCoachDetails(false); setHoverSeat(hero.idx) }
-        else if (!coachDetails) { setCoachMinimized(false); setCoachDetails(true) }
-        else { setCoachDetails(false); setHoverSeat(null); heroPanelHoverRef.current = false; setHeroPanelHover(false) }
-      } else if (e.key === 'Escape' && hoverSeat !== null) {
-        e.preventDefault()
-        setHoverSeat(null); setFilmPinned(false)
-        heroPanelHoverRef.current = false; setHeroPanelHover(false)
-        oppPanelHoverRef.current = false; setOppPanelHover(false)
+        cycleSpeed()
+      } else if (e.key === 'Escape') {
+        // Esc closes any open range/coach panel first; otherwise saves silently & returns to lobby.
+        if (hoverSeat !== null) {
+          e.preventDefault()
+          setHoverSeat(null); setFilmPinned(false)
+          heroPanelHoverRef.current = false; setHeroPanelHover(false)
+          oppPanelHoverRef.current = false; setOppPanelHover(false)
+        } else if (!e.defaultPrevented && !document.querySelector('[role="dialog"], [role="tooltip"]')) {
+          e.preventDefault()
+          if (simModeRef.current) exitSim()
+          else { persistLiveNow(); navigate('/lobby') }
+        }
       }
     }
     window.addEventListener('keydown', onKey)

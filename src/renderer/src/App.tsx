@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { MotionConfig } from 'framer-motion'
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AppLayout from './layouts/AppLayout'
 import SaveNotice from './components/SaveNotice'
@@ -97,6 +97,28 @@ function RouteTracker(): null {
   return null
 }
 
+// Global Escape → /lobby from any app page (closes open dialogs/tooltips first; /game handles its own).
+function GlobalEscapeToLobby(): null {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const session = useAuthStore(s => s.session)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
+      if (!session) return
+      if (pathname === '/lobby' || pathname === '/game' || pathname.startsWith('/admin') || pathname.startsWith('/legal') || pathname === '/welcome' || pathname === '/auth') return
+      const el = document.activeElement as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      if (document.querySelector('[role="dialog"], [role="tooltip"]')) return
+      e.preventDefault()
+      navigate('/lobby')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pathname, navigate, session])
+  return null
+}
+
 function App(): JSX.Element {
   const { session, loading, passwordRecovery } = useAuthStore()
 
@@ -118,6 +140,7 @@ function App(): JSX.Element {
   return (
     <MotionConfig reducedMotion="user">
     <RouteTracker />
+    <GlobalEscapeToLobby />
     <SaveNotice />
     <ChunkErrorBoundary>
     <Suspense fallback={<RouteFallback />}>
