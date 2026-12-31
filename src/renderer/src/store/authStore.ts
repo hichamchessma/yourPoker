@@ -5,6 +5,7 @@ import { isRefused } from '../lib/supabase'
 import { trackAppEvent } from '../lib/analytics'
 import { useGuest } from './guestStore'
 import { useWallet } from './walletStore'
+import { submitPendingReferral } from '../lib/referral'
 
 interface AuthState {
   session: Session | null
@@ -46,6 +47,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const guestGain = useGuest.getState().claimPendingOnSignup()
       if (guestGain > 0) useWallet.getState().creditGuestWinnings(guestGain)
       void useWallet.getState().pullFromCloud()
+      void submitPendingReferral(session?.access_token, id)
     }
   },
   setLoading: (loading) => set({ loading }),

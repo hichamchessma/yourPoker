@@ -10,6 +10,7 @@ import { useAuthStore } from './store/authStore'
 import { useSoundStore } from './store/soundStore'
 import { useIsPro } from './lib/entitlements'
 import { trackPageView } from './lib/analytics'
+import { captureReferralFromUrl } from './lib/referral'
 
 // ─── Route-level code splitting ──────────────────────────────────────────────
 // EAGER: the three surfaces a first-time visitor actually sees (landing → auth →
@@ -95,6 +96,7 @@ function Gated({ titleKey, descKey, children }: { titleKey: string; descKey: str
 
 function RouteTracker(): null {
   const { pathname } = useLocation()
+  useEffect(() => { captureReferralFromUrl() }, [])
   useEffect(() => { trackPageView(pathname) }, [pathname])
   return null
 }

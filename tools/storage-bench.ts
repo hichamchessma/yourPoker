@@ -2045,7 +2045,7 @@ async function main(): Promise<void> {
   const using = (re: RegExp): string[] => files.filter(f => re.test(readFileSync(join(src, f), 'utf8').replace(/\/\*\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''))).sort()
   // personal data goes through userStorage. These only keep device-wide / visitor keys.
   same('localStorage is only touched by device-wide modules', using(/\blocalStorage\b/), [
-    'i18n/index.ts', 'lib/analytics.ts', 'lib/authStorage.ts', 'lib/consent.ts', 'lib/demoScore.ts', 'lib/legacyArchive.ts', 'lib/legacyMigration.ts', 'lib/legacyRelease.ts', 'lib/tableV2Flag.ts', 'lib/userStorage.ts', 'main.tsx', 'pages/GamePage.tsx', 'store/fxStore.ts', 'store/guestStore.ts', 'store/soundStore.ts'])
+    'i18n/index.ts', 'lib/analytics.ts', 'lib/authStorage.ts', 'lib/consent.ts', 'lib/demoScore.ts', 'lib/legacyArchive.ts', 'lib/legacyMigration.ts', 'lib/legacyRelease.ts', 'lib/referral.ts', 'lib/tableV2Flag.ts', 'lib/userStorage.ts', 'main.tsx', 'pages/GamePage.tsx', 'store/fxStore.ts', 'store/guestStore.ts', 'store/soundStore.ts'])
   same('GamePage only keeps its two display toggles there',
     [...new Set([...readFileSync(join(src, 'pages/GamePage.tsx'), 'utf8').matchAll(/localStorage\.\w+\('([^']+)'/g)].map(m => m[1]))].sort(), ['yourpoker_range_hud', 'yp_coach_min'])
   same('the migration reads the old keys and writes nothing but its claims',

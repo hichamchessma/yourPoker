@@ -202,3 +202,79 @@ drop policy if exists "wallet update own" on public.wallets;
 create policy "wallet update own" on public.wallets for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 grant select, insert, update on public.wallets to authenticated;
 grant select, insert, update, delete on public.wallets to service_role;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- REFERRALS (+5 000 play-money chips credited server-side to the referrer).
+-- Written & executed ONLY by service_role via /api/referral (no client access).
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.referrals (
+  referee_id  uuid        primary key references auth.users(id) on delete cascade,
+  referrer_id uuid        not null references auth.users(id) on delete cascade,
+  bonus       bigint      not null default 5000 check (bonus > 0),
+  created_at  timestamptz not null default now(),
+  check (referee_id <> referrer_id)
+);
+create index if not exists referrals_referrer_idx on public.referrals (referrer_id, created_at desc);
+alter table public.referrals enable row level security;
+grant select, insert, delete on public.referrals to service_role;
+
+create or replace function public.claim_referral(p_referee uuid, p_code text, p_bonus bigint default 5000)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_code       text := lower(trim(coalesce(p_code, '')));
+  v_created_at timestamptz;
+  v_referrer   uuid;
+  v_inserted   int := 0;
+begin
+  if v_code !~ '^[a-f0-9]{8}$' or p_bonus <= 0 then
+    return 'invalid';
+  end if;
+
+  select created_at into v_created_at from auth.users where id = p_referee;
+  if v_created_at is null then
+    return 'not_found';
+  end if;
+  if v_created_at < now() - interval '48 hours' then
+    return 'too_old';
+  end if;
+
+  if exists (select 1 from public.referrals where referee_id = p_referee) then
+    return 'already_claimed';
+  end if;
+
+  select id into v_referrer
+  from auth.users
+  where lower(id::text) like v_code || '%'
+  order by created_at asc
+  limit 1;
+
+  if v_referrer is null then
+    return 'not_found';
+  end if;
+  if v_referrer = p_referee then
+    return 'self';
+  end if;
+
+  insert into public.referrals (referee_id, referrer_id, bonus)
+  values (p_referee, v_referrer, p_bonus)
+  on conflict (referee_id) do nothing;
+  get diagnostics v_inserted = row_count;
+  if v_inserted = 0 then
+    return 'already_claimed';
+  end if;
+
+  insert into public.wallets (user_id, balance, updated_at)
+  values (v_referrer, 10000 + p_bonus, now())
+  on conflict (user_id) do update
+    set balance = public.wallets.balance + p_bonus,
+        updated_at = now();
+
+  return 'credited';
+end;
+$$;
+revoke all on function public.claim_referral(uuid, text, bigint) from public, anon, authenticated;
+grant execute on function public.claim_referral(uuid, text, bigint) to service_role;
