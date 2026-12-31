@@ -784,8 +784,8 @@ export function scoreOf(v: Verdict, choice: MOpt): number {
 // ── villains ──
 const CALL_OPEN: Record<MTag, number> = { station: -1, maniac: 2, reg: 5, nit: 8 }
 const CALL_3B: Record<MTag, number> = { station: 4, maniac: 5, reg: 8, nit: 10 }
-const FOURBET: Record<MTag, number> = { station: 99, maniac: 9, reg: 12, nit: 13 }
-const THREEBET: Record<MTag, number> = { station: 99, maniac: 9, reg: 12, nit: 14 }
+const FOURBET: Record<MTag, number> = { station: 13, maniac: 9, reg: 12, nit: 13 }
+const THREEBET: Record<MTag, number> = { station: 14, maniac: 9, reg: 12, nit: 14 }
 const CALL_SHOVE: Record<MTag, number> = { station: 7, maniac: 6, reg: 9, nit: 11 }
 
 type VAct = { act: 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'shove'; to?: number }

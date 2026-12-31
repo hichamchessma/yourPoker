@@ -207,10 +207,12 @@ export function critiqueHeroMove(record: HandHistoryRecord, actionIdx: number, i
         const betFrac = Math.min(act.amount, effStack) / pot
         const sprNow = effStack / pot
         const isValue = adv.equity >= 0.6
-        if (isValue && betFrac > 1.15) {
+        const coachOverbet = (adv.betFrac ?? 0) > 1.15
+        const coachSmall = (adv.betFrac ?? 1) < 0.4
+        if (isValue && betFrac > 1.15 && !coachOverbet) {
           verdict = 'ok'; sizing = 'big'; headline = tc('crit.hSizeOverbet')
           lines.push(tc('crit.lSizeOverbet', { pct: Math.round(betFrac * 100), allin: act.actionType === 'ALL-IN' ? tc('crit.pAllinSuffix') : '', tail: sprNow <= 1.8 ? tc('crit.lSizeOverbetLowSpr', { spr: sprNow.toFixed(1) }) : tc('crit.lSizeOverbetHighSpr') }))
-        } else if (isValue && betFrac < 0.4) {
+        } else if (isValue && betFrac < 0.4 && !coachSmall) {
           verdict = 'ok'; sizing = 'small'; headline = tc('crit.hSizeTooSmall')
           lines.push(tc('crit.lSizeTooSmall', { pct: Math.round(betFrac * 100) }))
         }
@@ -221,7 +223,7 @@ export function critiqueHeroMove(record: HandHistoryRecord, actionIdx: number, i
       // CHECKING a LOCKED monster (full house+) multiway is a valid slow-play/trap, not
       // a leak: the hand needs no protection (board paired) and betting folds out the
       // air that would otherwise bluff/jam into you. Don't condemn it.
-      const monster = adv.madeCat >= 6 // full house, quads or straight flush — locked, language-agnostic
+      const monster = adv.madeCat >= 6 && !adv.playsBoard // locked full house+, NOT playing the board
       if (act.actionType === 'CHECK' && monster && opponents >= 2) {
         verdict = 'good'; headline = tc('crit.hSlowplayOK')
         lines.push(tc('crit.lSlowplayOK', { made: adv.madeHand }))
@@ -351,9 +353,10 @@ export function reconstructRanges(record: HandHistoryRecord, stepIdx: number): R
         priceBB: preflop && record.bb > 0 ? toCall / record.bb : 0,
       })
     }
+    const raisedBet = a.actionType !== 'FOLD' && a.actionType !== 'CHECK' && a.amount > currentBet + 1e-6
     if (a.actionType === 'FOLD') { /* stays */ }
     else if (a.actionType !== 'CHECK') { bet[a.seatIdx] = a.amount; if (a.amount > currentBet) currentBet = a.amount; pot = a.potAfter }
-    if (a.actionType === 'RAISE' || a.actionType === 'BET' || a.actionType === 'ALL-IN') preRaises++
+    if (raisedBet && (a.actionType === 'RAISE' || a.actionType === 'BET' || a.actionType === 'ALL-IN')) preRaises++
     else if (a.phase === 'preflop' && a.actionType === 'CALL' && preRaises === 0) limpers++
   }
   return ranges

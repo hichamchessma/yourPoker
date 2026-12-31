@@ -354,28 +354,44 @@ export interface ActionCtx {
   effBB?: number       // preflop: effective stack vs the raiser (BB) — the premium lock's depth cap
 }
 
-const RANK_BLOCK = (board: Card[]) => {
-  const m: Record<string, number> = {}
-  board.forEach(c => { m[c.rank + c.suit] = 1 })
-  return m
-}
-
 // Multiply a player's range by the likelihood of the observed action category.
 export function applyAction(range: RangeWeights, observed: ActCat, ctx: ActionCtx): RangeWeights {
   const p = policyFor(ctx.tier, ctx.human, ctx.mood)
   const out: RangeWeights = {}
   let total = 0, had = 0
+  const deadSet = !ctx.preflop && ctx.board.length > 0 ? new Set(ctx.board.map(c => c.rank + c.suit)) : null
   for (const h of HANDS) {
     const w = range[h.key] ?? 0
     if (w <= 0) { out[h.key] = 0; continue }
     had += w
     const [a, b] = h.rep
-    // Pre-flop: raw chart value (1..10); post-flop: made-hand strength (0..1).
-    const strength = ctx.preflop ? preflopStrength(a, b) : madeStrength([a, b], ctx.board)
-    const draw = ctx.preflop ? false : hasStrongDraw([a, b], ctx.board)
-    const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, { key: h.key, live: ctx.live, limpers: ctx.limpers, potOdds: ctx.potOdds, effBB: ctx.effBB })
-    const nw = w * probs[observed]
-    out[h.key] = nw; total += nw
+    const stArg = { key: h.key, live: ctx.live, limpers: ctx.limpers, potOdds: ctx.potOdds, effBB: ctx.effBB }
+    if (ctx.preflop) {
+      const strength = preflopStrength(a, b)
+      const probs = actionProbs(true, strength, false, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, stArg)
+      const nw = w * probs[observed]
+      out[h.key] = nw; total += nw
+    } else if (deadSet && h.key.endsWith('s')) {
+      // Eliminate the ♠♠ suit bias: average across ALL live suited combos of this key so
+      // heart/diamond/club flush draws get weighted accurately instead of 0% or 100%.
+      let sumP = 0, cnt = 0
+      for (const suit of SUITS) {
+        if (deadSet.has(a.rank + suit) || deadSet.has(b.rank + suit)) continue
+        const pair: [Card, Card] = [{ rank: a.rank, suit: suit as Card['suit'] }, { rank: b.rank, suit: suit as Card['suit'] }]
+        const strength = madeStrength(pair, ctx.board)
+        const draw = hasStrongDraw(pair, ctx.board)
+        const probs = actionProbs(false, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, stArg)
+        sumP += probs[observed]; cnt++
+      }
+      const nw = w * (cnt > 0 ? sumP / cnt : 0)
+      out[h.key] = nw; total += nw
+    } else {
+      const strength = madeStrength([a, b], ctx.board)
+      const draw = hasStrongDraw([a, b], ctx.board)
+      const probs = actionProbs(false, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, p, ctx.priorRaises, ctx.betFrac, ctx.priceBB, stArg)
+      const nw = w * probs[observed]
+      out[h.key] = nw; total += nw
+    }
   }
   // DEGENERATE OBSERVATION: the policy gives this action probability 0 for EVERY hand
   // still in range (e.g. a pot-committed player paying a 100bb jam with trash — the model
@@ -422,7 +438,7 @@ export function explainHandStep(handKey: string, observed: ActCat, ctx: ActionCt
   const pol = policyFor(ctx.tier, ctx.human, ctx.mood)
   const strength = ctx.preflop ? preflopStrength(a, b) : madeStrength([a, b], ctx.board)
   const draw = ctx.preflop ? false : hasStrongDraw([a, b], ctx.board)
-  const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, pol, ctx.priorRaises, ctx.betFrac, ctx.priceBB)
+  const probs = actionProbs(ctx.preflop, strength, draw, ctx.toCall, ctx.potOdds, ctx.posBonus, ctx.tier, pol, ctx.priorRaises, ctx.betFrac, ctx.priceBB, { key: h.key, live: ctx.live, limpers: ctx.limpers, potOdds: ctx.potOdds, effBB: ctx.effBB })
   const prob = probs[observed]
   const pc = (x: number) => `${Math.round(x * 100)}%`
   let reason = ''
@@ -481,18 +497,11 @@ export function explainHandStep(handKey: string, observed: ActCat, ctx: ActionCt
   return { prob, reason }
 }
 
-// Initial range: every hand weighted by its number of combos, minus board blockers.
+// Initial range: every hand weighted by its EXACT remaining combos after board blockers.
 export function initRange(board: Card[] = []): RangeWeights {
-  const used = RANK_BLOCK(board)
   const r: RangeWeights = {}
   for (const h of HANDS) {
-    // crude blocker discount: drop combos that use a board card of the rep ranks
-    let combos = h.combos
-    const usesA = Object.keys(used).some(k => k[0] === h.rep[0].rank)
-    const usesB = Object.keys(used).some(k => k[0] === h.rep[1].rank)
-    if (usesA) combos *= 0.6
-    if (usesB) combos *= 0.6
-    r[h.key] = combos
+    r[h.key] = board.length > 0 ? comboCount(h.key, board) : h.combos
   }
   return r
 }

@@ -68,6 +68,8 @@ export interface Advice {
   potOdds: number
   madeHand: string
   madeCat: number          // true made-hand category (0 high card … 8) — language-agnostic logic key
+  /** True when the hero's made category is carried by a paired/completed board rather than hole cards. */
+  playsBoard?: boolean
   draws: string[]
   strongDraw: boolean       // flush / open-ended (logic key, not a localized string)
   reasons: string[]
@@ -637,8 +639,9 @@ function textureClass(board: Card[]): TextureClass {
   const bySuit: Record<string, number> = {}; board.forEach(c => (bySuit[c.suit] = (bySuit[c.suit] ?? 0) + 1))
   const maxSuit = Math.max(...Object.values(bySuit))
   if (maxSuit >= 3) return 'monotone'                                   // 3+ to a flush → small (parabola)
-  const vals = [...new Set(board.map(c => RV[c.rank]))].sort((a, b) => a - b)
-  for (let lo = 2; lo <= 10; lo++) if (vals.filter(v => v >= lo && v < lo + 5).length >= 3) return 'connected' // straights live → size DOWN
+  const vals = [...new Set(board.map(c => RV[c.rank]))]
+  if (vals.includes(14)) vals.push(1) // include Ace-low wheel (A-2-3-4-5)
+  for (let lo = 1; lo <= 10; lo++) if (vals.filter(v => v >= lo && v < lo + 5).length >= 3) return 'connected' // straights live → size DOWN
   if (maxSuit === 2 && board.length < 5) return 'dynamic'              // two-tone = a flush DRAW to charge (only pre-river) → BIG
   return 'dry'                                                          // rainbow / no live draw → dry
 }
@@ -1101,14 +1104,15 @@ export function getPostflopAdvice(input: {
       // texture), turn the air into a BLUFF — checking just surrenders the pot. This
       // is the give-up-vs-bluff decision, and it's clearest on the turn/river.
       const lateStreet = board.length >= 4
-      const noSDV = cat === 0 && eq < 0.20            // basically nothing at showdown
+      const noSDV = (cat === 0 || boardOnlyPair) && eq < 0.20            // basically nothing at showdown
       // Board where big bets credibly rep the nuts: a flush is possible (3+ of a
-      // suit) OR a real straight texture (3+ board cards inside a 5-rank window).
+      // suit) OR a real straight texture (3+ board cards inside a 5-rank window, incl. wheel).
       const suitCount: Record<string, number> = {}; board.forEach(c => (suitCount[c.suit] = (suitCount[c.suit] ?? 0) + 1))
       const flushPossible = Math.max(0, ...Object.values(suitCount)) >= 3
       const bvals = [...new Set(board.map(c => RV[c.rank]))]
+      if (bvals.includes(14)) bvals.push(1)
       let straighty = false
-      for (let lo = 2; lo <= 10 && !straighty; lo++) { if (bvals.filter(v => v >= lo && v < lo + 5).length >= 3) straighty = true }
+      for (let lo = 1; lo <= 10 && !straighty; lo++) { if (bvals.filter(v => v >= lo && v < lo + 5).length >= 3) straighty = true }
       const repValue = flushPossible || straighty
       if (lateStreet && noSDV && villainGaveUp && repValue && inPosition && vLevel === 1) {
         action = 'CHECK'; sizingText = tt('cadv.szCheck')
@@ -1263,7 +1267,7 @@ export function getPostflopAdvice(input: {
     inPosition, opponents: Math.max(1, opponents), spr, aggression, capped: cappedActive, donkLead: !!input.donkLead, proPlan,
     villainLoose: looseRead,
   })
-  return { action, sizingText, equity: eq, potOdds, madeHand, madeCat: cat, draws, strongDraw, reasons, confidence, facePlan, proPlan, story, outs: outsList, betFrac, jam, ...(exploitOut ? { exploit: exploitOut } : {}) }
+  return { action, sizingText, equity: eq, potOdds, madeHand, madeCat: cat, playsBoard: boardOnlyPair || boardLeanTwoPair, draws, strongDraw, reasons, confidence, facePlan, proPlan, story, outs: outsList, betFrac, jam, ...(exploitOut ? { exploit: exploitOut } : {}) }
 }
 
 // PREFLOP "in a pro's head" — same idea, told from the preflop facts (position, what

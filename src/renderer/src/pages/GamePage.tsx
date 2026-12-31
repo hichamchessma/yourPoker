@@ -1575,7 +1575,14 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
     const potOdds = toCall > 0 ? toCall / (currentGs.pot + toCall) : 0
     const phaseActs = currentHandActionsRef.current.filter(a => a.phase === currentGs.phase && a.seatIdx >= 0)
     const numCallers = phaseActs.filter(a => a.actionType === 'CALL').length
-    const raisesSoFar = phaseActs.filter(a => a.actionType === 'RAISE' || a.actionType === 'BET' || a.actionType === 'ALL-IN').length
+    let maxSeen = preflop ? bbAmt : 0, raisesSoFar = 0
+    for (const a of phaseActs) {
+      if (a.actionType === 'SB' || a.actionType === 'BB') { if (a.amount > maxSeen) maxSeen = a.amount; continue }
+      if ((a.actionType === 'RAISE' || a.actionType === 'BET' || a.actionType === 'ALL-IN') && a.amount > maxSeen + 1e-6) {
+        raisesSoFar++
+        maxSeen = a.amount
+      }
+    }
     if (!rangeRef.current[seatIdx]) rangeRef.current[seatIdx] = initRange(board)
     // Seed the film with the starting range (all hands) as step 0 — keyed on the
     // HISTORY, not rangeRef (which may be pre-seeded with initRange at hand start).
@@ -1600,9 +1607,10 @@ export default function GamePage({ owner, config }: { owner: Uid; config: Partia
       // decide on it (preflopProbs priceBB); without it here the SHOWN range stayed wide
       // on exactly the spots that matter most (a 100bb shove).
       priceBB: preflop && bbAmt > 0 ? toCall / bbAmt : 0,
-      // size of a BET or RAISE as a fraction of the pot before it → a big size polarizes
+      // size of a BET or RAISE as a fraction of the pot before this action → a big size polarizes
       // the read (medium hands cut), a small one merges it (thin value included).
-      betFrac: !preflop && cat === 'aggr' && (currentGs.pot - seat.bet) > 0 ? seat.bet / (currentGs.pot - seat.bet) : undefined,
+      // Use `amount` (actual committed bet target), NOT stale `seat.bet` (0 on first postflop bet!).
+      betFrac: !preflop && cat === 'aggr' && currentGs.pot > 0 ? Math.max(0, (amount ?? seat.bet) - seat.bet) / currentGs.pot : undefined,
     }
     rangeRef.current[seatIdx] = applyAction(rangeRef.current[seatIdx], cat, ctx)
     const meta = actionSummary(cat, { preflop, numCallers, was3betPlus: cat === 'aggr' && raisesSoFar >= 1 })

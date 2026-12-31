@@ -280,7 +280,8 @@ function judgeBarrelRaw(scn: MScenario, st: MState, mode: BMMode): Verdict {
   // the flush draw of the turn MISSED: his calling range is full of busted draws — 3rd barrel, polarised
   const sc4: Record<string, number> = {}; board.slice(0, 4).forEach(c => (sc4[c.suit] = (sc4[c.suit] ?? 0) + 1))
   const drawSuit = Object.keys(sc4).find(x => sc4[x] === 2)
-  if (barreled('flop') && barreled('turn') && drawSuit && river.suit !== drawSuit && sc4[drawSuit] === 2 && board.slice(0, 3).filter(c => c.suit === drawSuit).length === 2) {
+  const blocksMissed = !!drawSuit && scn.hole.some(c => c.suit === drawSuit)
+  if (barreled('flop') && barreled('turn') && drawSuit && river.suit !== drawSuit && !blocksMissed && sc4[drawSuit] === 2 && board.slice(0, 3).filter(c => c.suit === drawSuit).length === 2) {
     p.card = river.rank + river.suit
     return V('bet100', 'mb.wRiverMissed', { bet66: 50, shove: 50, check: 10 })
   }
