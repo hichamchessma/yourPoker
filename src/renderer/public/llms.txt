@@ -1,21 +1,24 @@
 # PokerBrio
 
-> PokerBrio (https://pokerbrio.com) is a Texas Hold'em poker training and real-time coaching web application (FR / EN / ES). No real-money gambling — educational coaching tool only.
+> PokerBrio (https://pokerbrio.com) is a Texas Hold'em poker training and real-time AI coaching web application (FR / EN / ES). 100% educational — play-money chips only, zero real-money gambling or cash-out.
 
 ## Core Features
+- Try instantly without signup: 20-hand Guest Mode (/guest) with pending winnings vault transferred upon signup
 - Real-time GTO & PRO Exploit AI coach (preflop ranges, postflop sizing, equity vs range, pot odds, board texture)
-- Live Cash Game & MTT Tournament tables (6-max & 9-max, configurable blinds, bot profiles, dealer animations, instant resume)
+- Unified play-money bankroll: 10,000 starting chips, 7-day daily bonus ladder, anti-broke rescue, and 4 Stakes Salons (Bronze, Silver, Gold, Macau VIP)
+- Live Cash Game & MTT Tournament tables (6-max & 9-max, animated dealer, instant mid-hand resume)
 - Hand Trainer (preflop RFI, defense, borderline spots, Barrel Mastery, Marrakech Turbo Sim)
 - Hand History Replay & Quantified BB Debrief
 - Interactive Poker Glossary (47 terms explained simply in FR, EN, ES)
 
 ## Pricing
-- Free: 8 hands/day + live table & Hand Trainer
-- PRO Monthly: €14.99/month
+- Free: Live Cash Game & Tournaments (play-money bankroll + daily bonuses) + daily Hand Trainer
+- PRO Monthly: €14.99/month (unlimited AI coaching, PRO Exploit, Barrel Mastery, Marrakech Sim, Custom Scenarios)
 - PRO Yearly: €89/year (€7.42/month)
 
 ## Key Pages
 - Home: https://pokerbrio.com/
+- Guest Trial (20 hands, no signup): https://pokerbrio.com/guest
 - Pricing: https://pokerbrio.com/pricing
 - Glossary (FR): https://pokerbrio.com/glossaire-poker.html
 - Glossary (EN): https://pokerbrio.com/poker-glossary.html

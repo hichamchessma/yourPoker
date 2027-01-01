@@ -12,6 +12,7 @@ import { getRoster } from '../lib/leaderboard'
 import { useDevice } from '../lib/useDevice'
 import { useIsPro } from '../lib/entitlements'
 import { currentUid } from '../lib/userStorage'
+import { useAuthStore } from '../store/authStore'
 import { useWallet } from '../store/walletStore'
 import { nextDailyBonusInfo, canClaimRescue, nextSalonOf, REFERRAL_BONUS, RESCUE_AMOUNT } from '../lib/walletCore'
 import { useLiveSession, type LiveFormat, type ResumableSession } from '../store/liveSessionStore'
@@ -312,6 +313,13 @@ export default function LobbyPage(): JSX.Element {
   const { t } = useTranslation()
   const { reduceFx } = useDevice()
   const isPro = useIsPro()
+  const authUser = useAuthStore(s => s.user)
+  const firstName = useMemo(() => {
+    const raw = (authUser?.user_metadata?.full_name || authUser?.user_metadata?.name || authUser?.email?.split('@')[0] || '').trim()
+    return raw ? raw.split(/\s+/)[0].slice(0, 18) : 'Champion'
+  }, [authUser])
+  const cashSaved = useLiveSession(s => s.cash)
+  const tourSaved = useLiveSession(s => s.tournament)
   const [heroRef, heroScale] = useFitScale()
   const history = useHistory()
   const stats = useMemo(() => computePlayerStats(4), [history.version])
@@ -363,118 +371,107 @@ export default function LobbyPage(): JSX.Element {
       <div className="flex-1 flex flex-col md:flex-row overflow-y-auto overflow-x-hidden md:overflow-hidden">
 
         {/* ── CENTER ── */}
-        <div className="flex-none md:flex-1 flex flex-col p-4 gap-4 min-w-0 md:overflow-hidden">
+        <div className="flex-none md:flex-1 flex flex-col p-4 gap-4 min-w-0 md:overflow-y-auto">
 
-          {/* Hero */}
-          <div ref={heroRef} className="flex-1 relative rounded-2xl overflow-hidden min-h-[260px] md:min-h-0" style={{ background: 'radial-gradient(ellipse at 50% 35%, #0d2a4a 0%, #071020 50%, #04080e 100%)' }}>
-            {/* ── ENHANCED BACKGROUND ── */}
-            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 600 350" preserveAspectRatio="xMidYMid slice">
-              <defs>
-                <filter id="lGlow" x="-30%" y="-30%" width="160%" height="160%">
-                  <feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-                </filter>
-                <filter id="nGlow" x="-120%" y="-120%" width="340%" height="340%">
-                  <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-                </filter>
-                <radialGradient id="bgCenter" cx="50%" cy="52%" r="55%">
-                  <stop offset="0%" stopColor="#0e3a6a" stopOpacity="0.85"/>
-                  <stop offset="55%" stopColor="#071828" stopOpacity="0.35"/>
-                  <stop offset="100%" stopColor="transparent" stopOpacity="0"/>
-                </radialGradient>
-              </defs>
+          {/* Luxury Club Hero Banner */}
+          <div className="relative flex-shrink-0 rounded-2xl border border-[#c9a227]/30 overflow-hidden"
+            style={{
+              background: 'radial-gradient(90% 140% at 80% 50%, rgba(16,44,78,0.88) 0%, rgba(8,16,30,0.96) 52%, rgba(4,7,14,0.99) 100%)',
+              boxShadow: '0 18px 48px -24px rgba(0,0,0,0.95), inset 0 1px 0 rgba(240,208,96,0.28)',
+            }}>
+            {/* Top champagne rim light + subtle ambient halos */}
+            <span className="pointer-events-none absolute inset-x-10 top-0 h-px"
+              style={{ background: 'linear-gradient(90deg, transparent, rgba(240,208,96,0.7), transparent)' }} />
+            <div className="pointer-events-none absolute -top-24 -left-16 w-72 h-72 rounded-full opacity-25"
+              style={{ background: 'radial-gradient(circle, rgba(201,162,39,0.55), transparent 70%)', filter: 'blur(40px)' }} />
+            <div className="pointer-events-none absolute -bottom-24 right-8 w-80 h-80 rounded-full opacity-30"
+              style={{ background: 'radial-gradient(circle, rgba(0,212,255,0.42), transparent 70%)', filter: 'blur(48px)' }} />
+            {/* Subtle card-suit watermark pattern */}
+            <span className="pointer-events-none absolute right-6 top-3 text-[110px] leading-none font-serif text-white/[0.025] select-none">♠</span>
 
-              {/* Central atmosphere */}
-              <ellipse cx="300" cy="182" rx="230" ry="155" fill="url(#bgCenter)"/>
+            <div className="relative z-10 flex flex-col md:flex-row items-stretch md:items-center gap-4 px-5 py-5 md:px-7 md:py-5">
+              {/* Left: Club Identity, Live HUD Pills & Primary CTAs */}
+              <div className="flex-1 min-w-0 flex flex-col justify-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#c9a227]/40 bg-[#c9a227]/12 text-[10px] font-black uppercase tracking-[0.2em] text-[#f0d060]">
+                    {isPro ? <><Crown size={11} /> {t('lobby.heroBadgePro')}</> : <><Spade size={10} /> {t('lobby.heroBadge')}</>}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-white/10 bg-black/35 text-[10.5px] font-bold text-white/80">
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: salonInfo.current.accent }} />
+                    {salonLabel(salonInfo.current.id)}
+                    <span className="text-[#f0d060] font-mono ml-0.5">{wallet.balance.toLocaleString()}</span>
+                  </span>
+                  {bonusInfo.canClaim ? (
+                    <button
+                      type="button"
+                      onClick={handleClaimBonus}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-[10.5px] font-black text-emerald-300 hover:bg-emerald-500/25 transition-colors">
+                      <Gift size={11} /> +{bonusInfo.amount.toLocaleString()}
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-white/10 bg-black/35 text-[10.5px] font-bold text-white/60">
+                      <Flame size={11} className="text-amber-400" /> J{bonusInfo.dayNum}/7
+                    </span>
+                  )}
+                </div>
 
-              {/* ── LEFT TEAL ARCS (émanent de la carte gauche) ── */}
-              <path id="lp1" d="M 238,125 C 185,85 118,50 32,16" stroke="#00d4ff" strokeWidth="1.4" fill="none" strokeDasharray="5 9" opacity="0.55" filter="url(#lGlow)"/>
-              <circle r="3" fill="#66eeff" filter="url(#nGlow)"><animateMotion dur="3.2s" repeatCount="indefinite" href="#lp1"/></circle>
+                <div>
+                  <h1 className="text-xl sm:text-2xl md:text-[26px] font-black tracking-tight text-white leading-tight">
+                    {t('lobby.heroGreeting', { name: firstName })}
+                  </h1>
+                  <p className="text-[12.5px] text-white/60 mt-1 leading-snug max-w-lg">
+                    {t('lobby.heroSub')}
+                  </p>
+                </div>
 
-              <path id="lp2" d="M 225,160 L 148,160 L 148,112 L 72,92 L 14,82" stroke="#00d4ff" strokeWidth="1.1" fill="none" strokeDasharray="4 8" opacity="0.5" filter="url(#lGlow)"/>
-              <circle cx="148" cy="112" r="4.5" fill="#00d4ff" opacity="0.85" filter="url(#nGlow)"/>
-              <circle cx="148" cy="160" r="2.5" fill="#00d4ff" opacity="0.6"/>
-              <circle r="2.5" fill="#88f4ff" filter="url(#nGlow)"><animateMotion dur="4s" repeatCount="indefinite" begin="0.9s" href="#lp2"/></circle>
+                <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                  {cashSaved || tourSaved ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/game', { state: resumeGame(cashSaved ? 'cash' : 'tournament') })}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[12px] font-black uppercase tracking-wider text-[#07120e] transition-all hover:brightness-110 active:scale-[0.98]"
+                      style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)', boxShadow: '0 8px 24px -10px rgba(240,208,96,0.75)' }}>
+                      <Play size={14} fill="currentColor" /> {t('lobby.heroResumeCta')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/training')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[12px] font-black uppercase tracking-wider text-[#07120e] transition-all hover:brightness-110 active:scale-[0.98]"
+                      style={{ background: 'linear-gradient(135deg,#f0d060,#c9a227)', boxShadow: '0 8px 24px -10px rgba(240,208,96,0.75)' }}>
+                      <Play size={14} fill="currentColor" /> {t('lobby.heroPlayCta')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/handtrainer')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/15 bg-white/[0.04] text-[12px] font-bold text-white/90 hover:bg-white/10 hover:border-[#00d4ff]/50 transition-all active:scale-[0.98]">
+                    <Target size={14} className="text-[#00d4ff]" /> {t('lobby.scHandTrainer')}
+                  </button>
+                </div>
+              </div>
 
-              <path id="lp3" d="M 232,192 C 170,222 105,260 24,292" stroke="#00d4ff" strokeWidth="1.1" fill="none" strokeDasharray="5 10" opacity="0.42" filter="url(#lGlow)"/>
-              <circle r="2.5" fill="#00d4ff" filter="url(#nGlow)"><animateMotion dur="4.8s" repeatCount="indefinite" begin="1.6s" href="#lp3"/></circle>
-
-              <path id="lp4" d="M 220,205 L 145,205 L 145,252 L 58,272 L 6,266" stroke="#00d4ff" strokeWidth="0.8" fill="none" strokeDasharray="3 9" opacity="0.32"/>
-              <circle cx="145" cy="252" r="3.5" fill="#00d4ff" opacity="0.75" filter="url(#nGlow)"/>
-              <rect x="55" y="269" width="6" height="6" rx="1.5" fill="#00d4ff" opacity="0.65" filter="url(#nGlow)"/>
-
-              {/* Labels left */}
-              <text x="74" y="87" fill="#00d4ff" fontSize="7" opacity="0.5" fontFamily="monospace">EVx:+0.74</text>
-              <text x="150" y="108" fill="#00d4ff" fontSize="7" opacity="0.55" fontFamily="monospace">+EV</text>
-              <text x="28" y="108" fill="#00d4ff" fontSize="7" opacity="0.35" fontFamily="monospace">POT</text>
-
-              {/* Suits left */}
-              <text x="14" y="52" fill="#00d4ff" fontSize="28" opacity="0.55" fontFamily="serif" filter="url(#lGlow)">♥</text>
-              <text x="5"  y="278" fill="#00d4ff" fontSize="22" opacity="0.38" fontFamily="serif">♣</text>
-              <text x="22" y="310" fill="#00d4ff" fontSize="16" opacity="0.25" fontFamily="serif">♦</text>
-
-              {/* ── RIGHT GOLD ARCS (émanent de la carte droite) ── */}
-              <path id="rp1" d="M 362,125 C 415,85 482,50 568,16" stroke="#c9a227" strokeWidth="1.4" fill="none" strokeDasharray="5 9" opacity="0.5" filter="url(#lGlow)"/>
-              <circle r="3" fill="#f0d060" filter="url(#nGlow)"><animateMotion dur="3.2s" repeatCount="indefinite" begin="0.5s" href="#rp1"/></circle>
-
-              <path id="rp2" d="M 375,160 L 452,160 L 452,112 L 528,92 L 586,82" stroke="#c9a227" strokeWidth="1.1" fill="none" strokeDasharray="4 8" opacity="0.45" filter="url(#lGlow)"/>
-              <circle cx="452" cy="112" r="4.5" fill="#c9a227" opacity="0.85" filter="url(#nGlow)"/>
-              <circle cx="452" cy="160" r="2.5" fill="#c9a227" opacity="0.6"/>
-              <circle r="2.5" fill="#f0d060" filter="url(#nGlow)"><animateMotion dur="4s" repeatCount="indefinite" begin="1.4s" href="#rp2"/></circle>
-
-              <path id="rp3" d="M 368,192 C 430,222 495,260 576,292" stroke="#c9a227" strokeWidth="1.1" fill="none" strokeDasharray="5 10" opacity="0.38" filter="url(#lGlow)"/>
-              <circle r="2.5" fill="#c9a227" filter="url(#nGlow)"><animateMotion dur="4.8s" repeatCount="indefinite" begin="2.2s" href="#rp3"/></circle>
-
-              <path id="rp4" d="M 380,205 L 455,205 L 455,252 L 542,272 L 594,266" stroke="#c9a227" strokeWidth="0.8" fill="none" strokeDasharray="3 9" opacity="0.28"/>
-              <circle cx="455" cy="252" r="3.5" fill="#c9a227" opacity="0.75" filter="url(#nGlow)"/>
-              <rect x="539" y="269" width="6" height="6" rx="1.5" fill="#c9a227" opacity="0.65" filter="url(#nGlow)"/>
-
-              {/* Labels right */}
-              <text x="496" y="87" fill="#c9a227" fontSize="7" opacity="0.45" fontFamily="monospace">KA:88%</text>
-              <text x="454" y="108" fill="#c9a227" fontSize="7" opacity="0.5" fontFamily="monospace">RAISE</text>
-              <text x="540" y="108" fill="#c9a227" fontSize="7" opacity="0.32" fontFamily="monospace">3BET</text>
-
-              {/* Suits right */}
-              <text x="558" y="52" fill="#c9a227" fontSize="28" opacity="0.5" fontFamily="serif" filter="url(#lGlow)">♠</text>
-              <text x="568" y="278" fill="#c9a227" fontSize="22" opacity="0.35" fontFamily="serif">♦</text>
-              <text x="558" y="310" fill="#c9a227" fontSize="16" opacity="0.22" fontFamily="serif">♣</text>
-
-              {/* ── CENTER PULSE ── */}
-              <circle cx="300" cy="175" r="7" fill="none" stroke="#00d4ff" strokeWidth="0.8" opacity="0.35">
-                <animate attributeName="r" values="6;12;6" dur="3s" repeatCount="indefinite"/>
-                <animate attributeName="opacity" values="0.35;0.08;0.35" dur="3s" repeatCount="indefinite"/>
-              </circle>
-              <circle cx="300" cy="175" r="3" fill="#00d4ff" opacity="0.5" filter="url(#nGlow)">
-                <animate attributeName="opacity" values="0.3;0.9;0.3" dur="2s" repeatCount="indefinite"/>
-              </circle>
-
-              {/* Ambient dashed rings */}
-              <circle cx="300" cy="175" r="100" fill="none" stroke="#00d4ff" strokeWidth="0.3" strokeDasharray="2 16" opacity="0.15"/>
-              <circle cx="300" cy="175" r="190" fill="none" stroke="#00d4ff" strokeWidth="0.2" strokeDasharray="1 20" opacity="0.08"/>
-            </svg>
-            {/* Top glow */}
-            <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-40 opacity-40" style={{ background: 'radial-gradient(ellipse at 50% 0%, #1a5080 0%, transparent 70%)' }} />
-
-            {/* Cards + chips composition */}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="relative flex-shrink-0" style={{ width: HERO_W, height: HERO_H, transform: `scale(${heroScale})` }}>
-                {/* A card — behind, tilted left */}
-                <motion.div className="absolute" style={{ left: 55, top: 15, zIndex: 1 }}
-                  animate={reduceFx ? { y: 0 } : { y: [-8, 8, -8] }}
-                  transition={reduceFx ? { duration: 0 } : { duration: 7, repeat: Infinity, ease: 'easeInOut' }}>
-                  <AceCard rotation={-14} glow="rgba(0,212,255,0.6)" />
-                </motion.div>
-                {/* K card — in front, tilted right */}
-                <motion.div className="absolute" style={{ right: 55, top: 15, zIndex: 2 }}
-                  animate={reduceFx ? { y: 0 } : { y: [8, -8, 8] }}
-                  transition={reduceFx ? { duration: 0 } : { duration: 7, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}>
-                  <KingCard rotation={13} glow="rgba(201,162,39,0.6)" />
-                </motion.div>
-                {/* 3 chip piles — spread across cards (centred with framer's `x`: a CSS transform would be overwritten by the `y` animation) */}
-                <motion.div className="absolute" style={{ bottom: 4, left: '50%', x: '-50%', zIndex: 3 }}
-                  animate={reduceFx ? { y: 0 } : { y: [-5, 5, -5] }}
-                  transition={reduceFx ? { duration: 0 } : { duration: 5, repeat: Infinity, ease: 'easeInOut', delay: 0.3 }}>
-                  <ChipStack />
-                </motion.div>
+              {/* Right: Iconic A♠ / K♠ + ChipStack Showcase */}
+              <div ref={heroRef} className="relative flex-shrink-0 w-full md:w-[270px] lg:w-[320px] h-[155px] md:h-[188px] flex items-center justify-center">
+                <div className="pointer-events-none absolute inset-x-4 bottom-2 h-16 rounded-full"
+                  style={{ background: 'radial-gradient(ellipse at center, rgba(201,162,39,0.22) 0%, rgba(0,212,255,0.12) 45%, transparent 72%)', filter: 'blur(12px)' }} />
+                <div className="relative flex-shrink-0" style={{ width: HERO_W, height: HERO_H, transform: `scale(${heroScale})` }}>
+                  <motion.div className="absolute" style={{ left: 55, top: 15, zIndex: 1 }}
+                    animate={reduceFx ? { y: 0 } : { y: [-6, 6, -6] }}
+                    transition={reduceFx ? { duration: 0 } : { duration: 7, repeat: Infinity, ease: 'easeInOut' }}>
+                    <AceCard rotation={-14} glow="rgba(0,212,255,0.55)" />
+                  </motion.div>
+                  <motion.div className="absolute" style={{ right: 55, top: 15, zIndex: 2 }}
+                    animate={reduceFx ? { y: 0 } : { y: [6, -6, 6] }}
+                    transition={reduceFx ? { duration: 0 } : { duration: 7, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}>
+                    <KingCard rotation={13} glow="rgba(201,162,39,0.6)" />
+                  </motion.div>
+                  <motion.div className="absolute" style={{ bottom: 4, left: '50%', x: '-50%', zIndex: 3 }}
+                    animate={reduceFx ? { y: 0 } : { y: [-4, 4, -4] }}
+                    transition={reduceFx ? { duration: 0 } : { duration: 5, repeat: Infinity, ease: 'easeInOut', delay: 0.3 }}>
+                    <ChipStack />
+                  </motion.div>
+                </div>
               </div>
             </div>
           </div>

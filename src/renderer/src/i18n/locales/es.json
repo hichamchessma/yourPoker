@@ -235,6 +235,12 @@
   },
   "lobby": {
     "launchTraining": "Iniciar un entrenamiento",
+    "heroBadge": "Club Privado",
+    "heroBadgePro": "Club Privado · PRO",
+    "heroGreeting": "¿Listo para dominar la mesa, {{name}}?",
+    "heroSub": "Coach IA en tiempo real, rangos GTO y Pro Exploit — cada decisión explicada al instante.",
+    "heroPlayCta": "Jugar Cash Game",
+    "heroResumeCta": "Reanudar partida",
     "viewProfile": "Ver mi perfil",
     "balance": "Saldo",
     "balanceUnit": "fichas de práctica",

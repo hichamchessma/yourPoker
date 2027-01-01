@@ -235,6 +235,12 @@
   },
   "lobby": {
     "launchTraining": "Start a training",
+    "heroBadge": "Private Club",
+    "heroBadgePro": "Private Club · PRO",
+    "heroGreeting": "Ready to own the table, {{name}}?",
+    "heroSub": "Real-time AI coach, GTO & Pro Exploit ranges — every decision explained instantly.",
+    "heroPlayCta": "Play Cash Game",
+    "heroResumeCta": "Resume game",
     "viewProfile": "View my profile",
     "balance": "Balance",
     "balanceUnit": "practice chips",
